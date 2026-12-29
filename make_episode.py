@@ -1,9 +1,5 @@
 import argparse
 import asyncio
-import base64
-import functools
-import http.server
-import io
 import json
 import math
 import os
@@ -12,8 +8,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
-import threading
 import time
 import wave
 from pathlib import Path
@@ -89,822 +83,757 @@ CAST_STYLE = {
     },
 }
 
-# ---------- EMBEDDED THREE.JS r188 3D SCENE ENGINE ----------
-SCENE_HTML = r"""<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <style>
-    html, body { margin: 0; padding: 0; overflow: hidden; background: #1c222d; }
-    canvas { display: block; }
-  </style>
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
-      }
-    }
-  </script>
-</head>
-<body>
-  <canvas id="c"></canvas>
-  <script type="module">
-    import * as THREE from "three";
-
-    function rgbHex(arr) {
-      return (arr[0] << 16) | (arr[1] << 8) | arr[2];
-    }
-
-    function makeCanvasTexture(w, h, drawFn, repeatX = 1, repeatY = 1) {
-      const cvs = document.createElement("canvas");
-      cvs.width = w;
-      cvs.height = h;
-      const ctx = cvs.getContext("2d");
-      drawFn(ctx, w, h);
-      const tex = new THREE.CanvasTexture(cvs);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      if (repeatX !== 1 || repeatY !== 1) {
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.RepeatWrapping;
-        tex.repeat.set(repeatX, repeatY);
-      }
-      return tex;
-    }
-
-    function boxMesh(w, h, d, mat, x, y, z, cast = true, recv = true) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-      m.position.set(x, y, z);
-      m.castShadow = cast;
-      m.receiveShadow = recv;
-      return m;
-    }
-
-    function buildDeskUnit(x, z, accentHex = 0x5c82d6, withNotebook = true) {
-      const g = new THREE.Group();
-      const woodTop = new THREE.MeshLambertMaterial({ color: 0xc89258 });
-      const woodFront = new THREE.MeshLambertMaterial({ color: 0xaa7440 });
-      const metal = new THREE.MeshPhongMaterial({ color: 0x454c58, shininess: 35 });
-
-      // Chair positioned slightly behind desk
-      const chairSeat = new THREE.MeshLambertMaterial({ color: 0x546880 });
-      g.add(boxMesh(0.78, 0.08, 0.72, chairSeat, 0, 0.50, -0.76, true, true));
-      g.add(boxMesh(0.76, 0.62, 0.08, chairSeat, 0, 0.84, -1.09, true, true));
-      for (const lx of [-0.32, 0.32]) {
-        for (const lz of [-1.04, -0.48]) {
-          g.add(boxMesh(0.06, 0.50, 0.06, metal, lx, 0.25, lz, true, false));
-        }
-      }
-
-      // Desk top + front modesty panel (naturally occludes seated laps in 3D)
-      g.add(boxMesh(1.70, 0.07, 0.72, woodTop, 0, 0.86, 0.0, true, true));
-      g.add(boxMesh(1.58, 0.58, 0.06, woodFront, 0, 0.54, 0.30, true, true));
-      for (const lx of [-0.76, 0.76]) {
-        for (const lz of [-0.28, 0.28]) {
-          g.add(boxMesh(0.07, 0.84, 0.07, metal, lx, 0.42, lz, true, false));
-        }
-      }
-
-      if (withNotebook) {
-        const nb = new THREE.Group();
-        nb.add(boxMesh(0.46, 0.025, 0.34, new THREE.MeshLambertMaterial({ color: accentHex }), 0, 0.012, 0, true, true));
-        nb.add(boxMesh(0.41, 0.022, 0.29, new THREE.MeshLambertMaterial({ color: 0xf7f5eb }), 0, 0.028, 0, false, true));
-        nb.position.set(-0.32, 0.895, -0.02);
-        nb.rotation.y = 0.14;
-        g.add(nb);
-
-        // Pencil
-        const pencil = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.014, 0.014, 0.24, 8),
-          new THREE.MeshLambertMaterial({ color: 0xf2c23a })
-        );
-        pencil.rotation.z = Math.PI / 2;
-        pencil.rotation.y = 0.42;
-        pencil.position.set(0.28, 0.908, -0.04);
-        pencil.castShadow = true;
-        g.add(pencil);
-
-        // Small cup
-        const cup = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.065, 0.055, 0.14, 12),
-          new THREE.MeshPhongMaterial({ color: 0xeeeeee, shininess: 40 })
-        );
-        cup.position.set(0.56, 0.965, -0.10);
-        cup.castShadow = true;
-        g.add(cup);
-      }
-
-      g.position.set(x, 0, z);
-      return g;
-    }
-
-    function createClassroom() {
-      const group = new THREE.Group();
-
-      // Wood plank floor texture
-      const floorTex = makeCanvasTexture(512, 512, (ctx, w, h) => {
-        ctx.fillStyle = "#c9a678";
-        ctx.fillRect(0, 0, w, h);
-        const plankH = 64;
-        for (let r = 0; r < h / plankH; r++) {
-          ctx.fillStyle = r % 2 === 0 ? "#c8a373" : "#bf9868";
-          ctx.fillRect(0, r * plankH, w, plankH - 2);
-          ctx.fillStyle = "#9d784d";
-          ctx.fillRect(0, r * plankH + plankH - 2, w, 2);
-          const offset = (r % 2) * 128;
-          for (let c = offset; c < w; c += 256) {
-            ctx.fillRect(c, r * plankH, 2, plankH);
-          }
-        }
-      }, 3, 2);
-      const floor = new THREE.Mesh(
-        new THREE.PlaneGeometry(16, 12),
-        new THREE.MeshLambertMaterial({ map: floorTex })
-      );
-      floor.rotation.x = -Math.PI / 2;
-      floor.position.set(0, 0, 0.2);
-      floor.receiveShadow = true;
-      group.add(floor);
-
-      // Walls & baseboard
-      const wallMat = new THREE.MeshLambertMaterial({ color: 0xede3cf });
-      const sideWallMat = new THREE.MeshLambertMaterial({ color: 0xe2d6be });
-      const trimMat = new THREE.MeshLambertMaterial({ color: 0xa4805a });
-      const ceilMat = new THREE.MeshLambertMaterial({ color: 0xf4f0e6 });
-
-      group.add(boxMesh(16, 5.0, 0.25, wallMat, 0, 2.5, -4.35, false, true));
-      group.add(boxMesh(16, 0.28, 0.08, trimMat, 0, 0.14, -4.19, false, true));
-      group.add(boxMesh(0.25, 5.0, 12, sideWallMat, -5.8, 2.5, 0.4, false, true));
-      group.add(boxMesh(0.25, 5.0, 12, sideWallMat, 5.8, 2.5, 0.4, false, true));
-      group.add(boxMesh(16, 0.2, 12, ceilMat, 0, 4.9, 0.4, false, false));
-
-      // Ceiling light panels
-      const lightPanelMat = new THREE.MeshBasicMaterial({ color: 0xfffce8 });
-      for (const lx of [-2.4, 2.4]) {
-        group.add(boxMesh(1.9, 0.06, 0.55, lightPanelMat, lx, 4.78, -0.8, false, false));
-      }
-
-      // Left sunlit windows
-      const frameMat = new THREE.MeshLambertMaterial({ color: 0x8e7254 });
-      const skyMat = new THREE.MeshBasicMaterial({ color: 0xaedcf8 });
-      for (const wz of [-2.2, 0.35]) {
-        group.add(boxMesh(0.14, 2.15, 1.65, frameMat, -5.64, 2.45, wz, false, false));
-        group.add(boxMesh(0.06, 1.88, 1.38, skyMat, -5.56, 2.45, wz, false, false));
-        group.add(boxMesh(0.09, 1.92, 0.07, frameMat, -5.54, 2.45, wz, false, false));
-        group.add(boxMesh(0.09, 0.07, 1.44, frameMat, -5.54, 2.45, wz, false, false));
-        group.add(boxMesh(0.26, 0.09, 1.80, frameMat, -5.52, 1.36, wz, true, true));
-      }
-
-      // Whiteboard on back wall
-      const boardTex = makeCanvasTexture(1024, 420, (ctx, w, h) => {
-        ctx.fillStyle = "#f9faf6";
-        ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = "#2b4257";
-        ctx.font = "bold 72px sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText("Welcome, Room 7!", w / 2, 165);
-        ctx.fillStyle = "#3f7d6e";
-        ctx.font = "bold 46px sans-serif";
-        ctx.fillText("Be someone's good day.", w / 2, 245);
-        ctx.fillStyle = "#f0be4d";
-        ctx.fillRect(140, 305, 110, 82);
-        ctx.fillStyle = "#95d3bd";
-        ctx.fillRect(780, 295, 120, 76);
-      });
-      group.add(boxMesh(4.9, 2.08, 0.12, new THREE.MeshPhongMaterial({ color: 0x7c8a96, shininess: 25 }), 0, 2.25, -4.16, false, true));
-      const boardFace = new THREE.Mesh(
-        new THREE.PlaneGeometry(4.62, 1.84),
-        new THREE.MeshLambertMaterial({ map: boardTex })
-      );
-      boardFace.position.set(0, 2.25, -4.09);
-      boardFace.receiveShadow = true;
-      group.add(boardFace);
-      group.add(boxMesh(3.8, 0.08, 0.18, new THREE.MeshPhongMaterial({ color: 0x8e9aa6 }), 0, 1.24, -4.06, true, true));
-
-      // Wall clock left of whiteboard
-      const clockTex = makeCanvasTexture(256, 256, (ctx, w, h) => {
-        ctx.fillStyle = "#fffdf8";
-        ctx.beginPath(); ctx.arc(128, 128, 118, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = "#3c4654"; ctx.lineWidth = 14; ctx.stroke();
-        ctx.fillStyle = "#2c3440";
-        for (let i = 0; i < 12; i++) {
-          const a = (i / 12) * Math.PI * 2;
-          ctx.beginPath(); ctx.arc(128 + Math.sin(a) * 90, 128 - Math.cos(a) * 90, 6, 0, Math.PI * 2); ctx.fill();
-        }
-        ctx.strokeStyle = "#222933"; ctx.lineWidth = 10; ctx.lineCap = "round";
-        ctx.beginPath(); ctx.moveTo(128, 128); ctx.lineTo(128, 66); ctx.stroke();
-        ctx.lineWidth = 7;
-        ctx.beginPath(); ctx.moveTo(128, 128); ctx.lineTo(182, 142); ctx.stroke();
-      });
-      const clock = new THREE.Mesh(
-        new THREE.CircleGeometry(0.38, 24),
-        new THREE.MeshLambertMaterial({ map: clockTex })
-      );
-      clock.position.set(-3.45, 3.25, -4.16);
-      group.add(clock);
-
-      // Cork bulletin board right of whiteboard
-      group.add(boxMesh(2.05, 1.55, 0.10, new THREE.MeshLambertMaterial({ color: 0x7a5436 }), 3.85, 2.25, -4.16, false, true));
-      group.add(boxMesh(1.86, 1.36, 0.06, new THREE.MeshLambertMaterial({ color: 0xc28f5c }), 3.85, 2.25, -4.12, false, true));
-      group.add(boxMesh(0.55, 0.62, 0.02, new THREE.MeshLambertMaterial({ color: 0xf7e686 }), 3.45, 2.42, -4.08, false, true));
-      group.add(boxMesh(0.62, 0.50, 0.02, new THREE.MeshLambertMaterial({ color: 0x9fdcc8 }), 4.22, 2.30, -4.08, false, true));
-      group.add(boxMesh(0.68, 0.44, 0.02, new THREE.MeshLambertMaterial({ color: 0xf7b2ba }), 3.86, 1.88, -4.08, false, true));
-
-      // Back row desks for depth
-      group.add(buildDeskUnit(-2.6, -2.5, 0xd8b24c, false));
-      group.add(buildDeskUnit(2.6, -2.5, 0x6ea998, false));
-
-      // Front row desks for seated Mia & Leo (real 3D occlusion in front of seated characters)
-      group.add(buildDeskUnit(-1.65, 0.72, 0x5c82d6, true));
-      group.add(buildDeskUnit(1.65, 0.72, 0xd67648, true));
-
-      // Lights
-      const hemi = new THREE.HemisphereLight(0xf6f4ea, 0x8d7252, 0.95);
-      group.add(hemi);
-
-      const sun = new THREE.DirectionalLight(0xfff1d6, 1.35);
-      sun.position.set(-5.2, 6.2, 4.8);
-      sun.castShadow = true;
-      sun.shadow.mapSize.set(1024, 1024);
-      sun.shadow.camera.near = 1;
-      sun.shadow.camera.far = 20;
-      sun.shadow.camera.left = -6.5;
-      sun.shadow.camera.right = 6.5;
-      sun.shadow.camera.top = 5.5;
-      sun.shadow.camera.bottom = -2.5;
-      sun.shadow.bias = -0.0009;
-      group.add(sun);
-
-      const fill = new THREE.DirectionalLight(0xb8d4f5, 0.48);
-      fill.position.set(5.0, 3.2, 4.5);
-      group.add(fill);
-
-      return group;
-    }
-
-    function createHallway() {
-      const group = new THREE.Group();
-
-      // Checkered vinyl floor
-      const tileTex = makeCanvasTexture(512, 512, (ctx, w, h) => {
-        const s = 128;
-        for (let y = 0; y < h; y += s) {
-          for (let x = 0; x < w; x += s) {
-            const alt = ((x / s) + (y / s)) % 2 === 0;
-            ctx.fillStyle = alt ? "#bcc6d0" : "#a8b3be";
-            ctx.fillRect(x, y, s, s);
-          }
-        }
-      }, 4, 3);
-      const floor = new THREE.Mesh(
-        new THREE.PlaneGeometry(16, 12),
-        new THREE.MeshLambertMaterial({ map: tileTex })
-      );
-      floor.rotation.x = -Math.PI / 2;
-      floor.position.set(0, 0, 0.4);
-      floor.receiveShadow = true;
-      group.add(floor);
-
-      // Walls
-      const upperMat = new THREE.MeshLambertMaterial({ color: 0xe3e8ed });
-      const lowerMat = new THREE.MeshLambertMaterial({ color: 0x7b95b0 });
-      const trimMat = new THREE.MeshLambertMaterial({ color: 0x4b5c6e });
-      const ceilMat = new THREE.MeshLambertMaterial({ color: 0xdfe4ea });
-
-      group.add(boxMesh(16, 5.0, 0.25, upperMat, 0, 2.5, -3.95, false, true));
-      group.add(boxMesh(16, 1.35, 0.06, lowerMat, 0, 0.675, -3.82, false, true));
-      group.add(boxMesh(16, 0.10, 0.09, trimMat, 0, 1.36, -3.81, false, true));
-      group.add(boxMesh(0.25, 5.0, 12, upperMat, -6.2, 2.5, 0.4, false, true));
-      group.add(boxMesh(0.25, 5.0, 12, upperMat, 6.2, 2.5, 0.4, false, true));
-      group.add(boxMesh(16, 0.2, 12, ceilMat, 0, 4.75, 0.4, false, false));
-
-      // Ceiling lights
-      const glowMat = new THREE.MeshBasicMaterial({ color: 0xfefce8 });
-      for (const lx of [-2.8, 0, 2.8]) {
-        group.add(boxMesh(1.5, 0.08, 0.55, glowMat, lx, 4.62, -1.2, false, false));
-      }
-
-      // Center double classroom door
-      const doorFrame = new THREE.MeshLambertMaterial({ color: 0x524030 });
-      const doorWood = new THREE.MeshLambertMaterial({ color: 0xb68a5e });
-      const glassMat = new THREE.MeshPhongMaterial({ color: 0xaed4e8, shininess: 80 });
-      const metalMat = new THREE.MeshPhongMaterial({ color: 0xc8ced6, shininess: 90 });
-
-      group.add(boxMesh(2.45, 2.95, 0.14, doorFrame, 0, 1.475, -3.79, false, true));
-      for (const side of [-1, 1]) {
-        const dx = side * 0.55;
-        group.add(boxMesh(1.06, 2.80, 0.10, doorWood, dx, 1.42, -3.74, true, true));
-        group.add(boxMesh(0.62, 0.96, 0.04, glassMat, dx, 1.98, -3.68, false, false));
-        group.add(boxMesh(0.76, 0.07, 0.08, metalMat, dx, 1.12, -3.66, false, false));
-      }
-      // Room 7 sign above door
-      const signTex = makeCanvasTexture(512, 140, (ctx, w, h) => {
-        ctx.fillStyle = "#2b425c";
-        ctx.fillRect(0, 0, w, h);
-        ctx.strokeStyle = "#f2c864";
-        ctx.lineWidth = 10;
-        ctx.strokeRect(8, 8, w - 16, h - 16);
-        ctx.fillStyle = "#ffffff";
-        ctx.font = "bold 74px sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("ROOM 7", w / 2, h / 2 + 4);
-      });
-      const signMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(1.5, 0.42, 0.08),
-        new THREE.MeshLambertMaterial({ map: signTex })
-      );
-      signMesh.position.set(0, 3.30, -3.72);
-      group.add(signMesh);
-
-      // Locker banks left & right
-      const lockerBody = new THREE.MeshPhongMaterial({ color: 0x4b77a8, shininess: 30 });
-      const lockerDoor = new THREE.MeshPhongMaterial({ color: 0x5d8bbf, shininess: 35 });
-      const ventMat = new THREE.MeshLambertMaterial({ color: 0x2a4362 });
-      const lockerXs = [-5.0, -4.15, -3.3, -2.45, 2.45, 3.3, 4.15, 5.0];
-      for (const lx of lockerXs) {
-        group.add(boxMesh(0.82, 2.65, 0.56, lockerBody, lx, 1.325, -3.52, true, true));
-        group.add(boxMesh(0.74, 2.50, 0.04, lockerDoor, lx, 1.325, -3.22, false, true));
-        for (const vy of [2.25, 2.13, 2.01]) {
-          group.add(boxMesh(0.46, 0.05, 0.03, ventMat, lx, vy, -3.19, false, false));
-        }
-        group.add(boxMesh(0.06, 0.14, 0.06, metalMat, lx + 0.25, 1.32, -3.18, false, false));
-      }
-
-      // Lights
-      group.add(new THREE.HemisphereLight(0xf0f4fa, 0x76808a, 1.0));
-      const key = new THREE.DirectionalLight(0xfffaf0, 1.25);
-      key.position.set(2.5, 6.2, 5.4);
-      key.castShadow = true;
-      key.shadow.mapSize.set(1024, 1024);
-      key.shadow.camera.near = 1;
-      key.shadow.camera.far = 20;
-      key.shadow.camera.left = -6.5;
-      key.shadow.camera.right = 6.5;
-      key.shadow.camera.top = 5.5;
-      key.shadow.camera.bottom = -2.5;
-      key.shadow.bias = -0.0009;
-      group.add(key);
-
-      const rim = new THREE.DirectionalLight(0xaad0ff, 0.45);
-      rim.position.set(-4.5, 3.0, 3.0);
-      group.add(rim);
-
-      return group;
-    }
-
-    function createCharacter(id, style) {
-      const root = new THREE.Group();
-      const skinMat = new THREE.MeshLambertMaterial({ color: rgbHex(style.skin) });
-      const shirtMat = new THREE.MeshLambertMaterial({ color: rgbHex(style.shirt) });
-      const hairMat = new THREE.MeshPhongMaterial({ color: rgbHex(style.hair), shininess: 22 });
-      const pantsMat = new THREE.MeshLambertMaterial({ color: rgbHex(style.pants || [54, 62, 82]) });
-      const shoeMat = new THREE.MeshPhongMaterial({ color: rgbHex(style.shoes || [232, 236, 244]), shininess: 25 });
-      const accentMat = new THREE.MeshPhongMaterial({ color: rgbHex(style.accent || style.tag_color), shininess: 35 });
-
-      // Hip / body pivot at y=0.68 so standing feet sit exactly on y=0.0
-      const hipPivot = new THREE.Group();
-      hipPivot.position.set(0, 0.68, 0);
-      root.add(hipPivot);
-
-      // Legs (hip -> thigh -> knee -> shin -> shoe)
-      function makeLeg(sideX) {
-        const legPivot = new THREE.Group();
-        legPivot.position.set(sideX, 0, 0);
-        const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.105, 0.17, 6, 12), pantsMat);
-        thigh.position.set(0, -0.17, 0);
-        thigh.castShadow = true;
-        thigh.receiveShadow = true;
-        legPivot.add(thigh);
-
-        const kneePivot = new THREE.Group();
-        kneePivot.position.set(0, -0.34, 0);
-        const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.16, 6, 12), pantsMat);
-        shin.position.set(0, -0.14, 0);
-        shin.castShadow = true;
-        shin.receiveShadow = true;
-        kneePivot.add(shin);
-
-        const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.11, 0.30), shoeMat);
-        shoe.position.set(0, -0.285, 0.055);
-        shoe.castShadow = true;
-        shoe.receiveShadow = true;
-        kneePivot.add(shoe);
-
-        legPivot.add(kneePivot);
-        return { legPivot, kneePivot };
-      }
-      const leftLeg = makeLeg(-0.135);
-      const rightLeg = makeLeg(0.135);
-      hipPivot.add(leftLeg.legPivot, rightLeg.legPivot);
-
-      // Upper body / hoodie torso
-      const bodyPivot = new THREE.Group();
-      hipPivot.add(bodyPivot);
-
-      const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.255, 0.34, 8, 16), shirtMat);
-      torso.scale.set(1.06, 1.0, 0.84);
-      torso.position.set(0, 0.31, 0);
-      torso.castShadow = true;
-      torso.receiveShadow = true;
-      bodyPivot.add(torso);
-
-      // Hoodie front pocket + collar + drawstrings
-      const pocket = boxMesh(0.30, 0.16, 0.08, shirtMat, 0, 0.18, 0.19, false, true);
-      bodyPivot.add(pocket);
-      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.045, 8, 18), shirtMat);
-      collar.rotation.x = Math.PI / 2;
-      collar.position.set(0, 0.62, 0.01);
-      bodyPivot.add(collar);
-      const cordMat = new THREE.MeshLambertMaterial({ color: 0xf4f5f8 });
-      for (const sx of [-0.055, 0.055]) {
-        bodyPivot.add(boxMesh(0.022, 0.16, 0.022, cordMat, sx, 0.50, 0.215, false, false));
-      }
-
-      // Arms
-      function makeArm(sideX) {
-        const armPivot = new THREE.Group();
-        armPivot.position.set(sideX, 0.55, 0);
-        const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.082, 0.28, 6, 12), shirtMat);
-        sleeve.position.set(0, -0.21, 0);
-        sleeve.castShadow = true;
-        armPivot.add(sleeve);
-        const hand = new THREE.Mesh(new THREE.SphereGeometry(0.082, 12, 10), skinMat);
-        hand.position.set(0, -0.42, 0);
-        hand.castShadow = true;
-        armPivot.add(hand);
-        return armPivot;
-      }
-      const leftArm = makeArm(-0.335);
-      const rightArm = makeArm(0.335);
-      bodyPivot.add(leftArm, rightArm);
-
-      // Neck & Head pivot
-      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.095, 0.16, 12), skinMat);
-      neck.position.set(0, 0.66, 0);
-      bodyPivot.add(neck);
-
-      const headPivot = new THREE.Group();
-      headPivot.position.set(0, 0.99, 0);
-      bodyPivot.add(headPivot);
-
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.315, 22, 18), skinMat);
-      head.scale.set(1.0, 1.04, 0.96);
-      head.castShadow = true;
-      head.receiveShadow = true;
-      headPivot.add(head);
-
-      // Ears
-      for (const sx of [-0.305, 0.305]) {
-        const ear = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 10), skinMat);
-        ear.position.set(sx, -0.02, -0.01);
-        headPivot.add(ear);
-      }
-
-      // Cute subtle nose
-      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), skinMat);
-      nose.position.set(0, -0.02, 0.302);
-      headPivot.add(nose);
-
-      // Sculpted stylized hair
-      const cap = new THREE.Mesh(
-        new THREE.SphereGeometry(0.335, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.56),
-        hairMat
-      );
-      cap.position.set(0, 0.03, -0.015);
-      cap.rotation.x = -0.18;
-      cap.castShadow = true;
-      headPivot.add(cap);
-
-      if (id === "MIA") {
-        // Shoulder-length back hair + side curls + hair clip
-        const backHair = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.28, 8, 16), hairMat);
-        backHair.scale.set(1.36, 1.0, 0.72);
-        backHair.position.set(0, -0.11, -0.14);
-        backHair.castShadow = true;
-        headPivot.add(backHair);
-
-        for (const sx of [-0.24, 0.24]) {
-          const lock = new THREE.Mesh(new THREE.CapsuleGeometry(0.10, 0.26, 6, 10), hairMat);
-          lock.position.set(sx, -0.10, 0.02);
-          lock.castShadow = true;
-          headPivot.add(lock);
-        }
-        const bangs = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 12), hairMat);
-        bangs.scale.set(1.5, 0.45, 0.55);
-        bangs.position.set(-0.04, 0.22, 0.20);
-        bangs.rotation.z = -0.18;
-        headPivot.add(bangs);
-
-        const clip = boxMesh(0.11, 0.045, 0.04, accentMat, 0.19, 0.19, 0.24, false, false);
-        clip.rotation.z = -0.25;
-        headPivot.add(clip);
-      } else {
-        // Leo: short tousled hair tufts
-        const tuftOffsets = [[-0.08, 0.30, 0.14, 0.3], [0.06, 0.32, 0.11, -0.2], [0.16, 0.27, 0.14, -0.5]];
-        for (const [tx, ty, tz, rz] of tuftOffsets) {
-          const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.10, 0.20, 10), hairMat);
-          tuft.position.set(tx, ty, tz);
-          tuft.rotation.set(0.55, 0, rz);
-          tuft.castShadow = true;
-          headPivot.add(tuft);
-        }
-        const backCap = new THREE.Mesh(new THREE.SphereGeometry(0.32, 18, 14), hairMat);
-        backCap.scale.set(0.98, 0.85, 0.72);
-        backCap.position.set(0, 0.02, -0.10);
-        headPivot.add(backCap);
-      }
-
-      // Eyes (with glossy highlights)
-      const scleraMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-      const pupilMat = new THREE.MeshPhongMaterial({ color: 0x1e2028, shininess: 90 });
-      const shineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-      function makeEye(ex) {
-        const eg = new THREE.Group();
-        eg.position.set(ex, 0.025, 0.278);
-        const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.062, 12, 10), scleraMat);
-        sclera.scale.set(1.0, 1.08, 0.45);
-        const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.044, 12, 10), pupilMat);
-        pupil.scale.set(1.0, 1.12, 0.45);
-        pupil.position.set(0, -0.002, 0.015);
-        const shine = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 8), shineMat);
-        shine.position.set(-0.015, 0.018, 0.032);
-        eg.add(sclera, pupil, shine);
-        return eg;
-      }
-      const eyeL = makeEye(-0.112);
-      const eyeR = makeEye(0.112);
-      headPivot.add(eyeL, eyeR);
-
-      // Eyebrows
-      const browMat = new THREE.MeshLambertMaterial({ color: rgbHex(style.hair) });
-      const browL = boxMesh(0.115, 0.030, 0.032, browMat, -0.112, 0.135, 0.285, false, false);
-      const browR = boxMesh(0.115, 0.030, 0.032, browMat, 0.112, 0.135, 0.285, false, false);
-      headPivot.add(browL, browR);
-
-      // Mouth shapes
-      const mouthGroup = new THREE.Group();
-      mouthGroup.position.set(0, -0.135, 0.275);
-      headPivot.add(mouthGroup);
-
-      const mouthLineMat = new THREE.MeshLambertMaterial({ color: 0x382026 });
-      const mouthSmile = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.014, 8, 18, Math.PI), mouthLineMat);
-      mouthSmile.rotation.z = Math.PI;
-      mouthSmile.position.set(0, 0.02, 0.012);
-
-      const mouthFrown = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.014, 8, 18, Math.PI), mouthLineMat);
-      mouthFrown.position.set(0, -0.032, 0.012);
-
-      const mouthFlat = boxMesh(0.105, 0.024, 0.020, mouthLineMat, 0, -0.004, 0.012, false, false);
-
-      const mouthOpen = new THREE.Group();
-      const cavity = new THREE.Mesh(
-        new THREE.SphereGeometry(0.062, 12, 10),
-        new THREE.MeshLambertMaterial({ color: 0x993440 })
-      );
-      cavity.scale.set(1.18, 0.92, 0.42);
-      const teeth = boxMesh(0.092, 0.026, 0.022, new THREE.MeshBasicMaterial({ color: 0xfdfcf8 }), 0, 0.028, 0.024, false, false);
-      mouthOpen.add(cavity, teeth);
-      mouthOpen.position.set(0, -0.01, 0.008);
-
-      mouthGroup.add(mouthSmile, mouthFrown, mouthFlat, mouthOpen);
-
-      return {
-        root,
-        hipPivot,
-        bodyPivot,
-        headPivot,
-        leftArm,
-        rightArm,
-        leftLeg,
-        rightLeg,
-        eyeL,
-        eyeR,
-        browL,
-        browR,
-        mouthSmile,
-        mouthFrown,
-        mouthFlat,
-        mouthOpen,
-      };
+# ---------- EMBEDDED BLENDER 4.x / 5.x HEADLESS 3D ENGINE ----------
+# Coordinate convention (Blender Z-up):
+#   X: left (-) to right (+)   |   Y: camera (-) to back wall (+)   |   Z: floor (0) to ceiling (+)
+#   Mia sits/stands at -X, Leo at +X. Both face -Y (toward camera).
+BLENDER_WORKER_PY = r'''
+import json
+import math
+import os
+import sys
+from pathlib import Path
+
+import bmesh
+import bpy
+from mathutils import Vector
+
+
+def srgb_to_lin(c: float) -> float:
+    c = max(0.0, min(1.0, c))
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def rgb_lin(rgb_255):
+    return (
+        srgb_to_lin(rgb_255[0] / 255.0),
+        srgb_to_lin(rgb_255[1] / 255.0),
+        srgb_to_lin(rgb_255[2] / 255.0),
+        1.0,
+    )
+
+
+def hex_lin(hex_val: int):
+    return rgb_lin(((hex_val >> 16) & 255, (hex_val >> 8) & 255, hex_val & 255))
+
+
+_MAT_CACHE = {}
+
+
+def make_mat(name: str, rgba_lin, roughness: float = 0.65, metallic: float = 0.0):
+    key = (name, tuple(round(v, 4) for v in rgba_lin), round(roughness, 2), round(metallic, 2))
+    if key in _MAT_CACHE:
+        return _MAT_CACHE[key]
+    mat = bpy.data.materials.new(name=name)
+    mat.diffuse_color = rgba_lin
+    mat.roughness = roughness
+    mat.metallic = metallic
+    try:
+        mat.use_nodes = True
+        bsdf = mat.node_tree.nodes.get("Principled BSDF")
+        if bsdf is not None:
+            bsdf.inputs["Base Color"].default_value = rgba_lin
+            bsdf.inputs["Roughness"].default_value = roughness
+            bsdf.inputs["Metallic"].default_value = metallic
+    except Exception:
+        pass
+    _MAT_CACHE[key] = mat
+    return mat
+
+
+def new_collection(name: str):
+    col = bpy.data.collections.new(name)
+    bpy.context.scene.collection.children.link(col)
+    return col
+
+
+def _finish_mesh(bm, name: str, mat, col, loc=(0, 0, 0), rot=(0, 0, 0), smooth=True, parent=None):
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    for poly in mesh.polygons:
+        poly.use_smooth = smooth
+    if mat is not None:
+        mesh.materials.append(mat)
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = loc
+    obj.rotation_euler = rot
+    col.objects.link(obj)
+    if parent is not None:
+        obj.parent = parent
+    return obj
+
+
+def add_box(name, size_xyz, mat, col, loc=(0, 0, 0), rot=(0, 0, 0), parent=None):
+    bm = bmesh.new()
+    ret = bmesh.ops.create_cube(bm, size=1.0)
+    bmesh.ops.scale(bm, vec=size_xyz, verts=ret["verts"])
+    return _finish_mesh(bm, name, mat, col, loc=loc, rot=rot, smooth=False, parent=parent)
+
+
+def add_cyl(name, r1, r2, depth, segs, mat, col, loc=(0, 0, 0), rot=(0, 0, 0), smooth=True, parent=None):
+    bm = bmesh.new()
+    bmesh.ops.create_cone(
+        bm,
+        cap_ends=True,
+        cap_tris=False,
+        segments=segs,
+        radius1=r1,
+        radius2=r2,
+        depth=depth,
+    )
+    return _finish_mesh(bm, name, mat, col, loc=loc, rot=rot, smooth=smooth, parent=parent)
+
+
+def add_sphere(name, radius, mat, col, loc=(0, 0, 0), scale=(1, 1, 1), rot=(0, 0, 0), u=18, v=14, parent=None):
+    bm = bmesh.new()
+    ret = bmesh.ops.create_uvsphere(bm, u_segments=u, v_segments=v, radius=radius)
+    if scale != (1, 1, 1):
+        bmesh.ops.scale(bm, vec=scale, verts=ret["verts"])
+    return _finish_mesh(bm, name, mat, col, loc=loc, rot=rot, smooth=True, parent=parent)
+
+
+def add_capsule(name, radius, body_len, mat, col, loc=(0, 0, 0), scale=(1, 1, 1), rot=(0, 0, 0), parent=None):
+    bm = bmesh.new()
+    bmesh.ops.create_cone(
+        bm, cap_ends=True, cap_tris=False, segments=14,
+        radius1=radius, radius2=radius, depth=body_len,
+    )
+    half = body_len * 0.5
+    top = bmesh.ops.create_uvsphere(bm, u_segments=14, v_segments=8, radius=radius)
+    bmesh.ops.translate(bm, vec=(0, 0, half), verts=top["verts"])
+    bot = bmesh.ops.create_uvsphere(bm, u_segments=14, v_segments=8, radius=radius)
+    bmesh.ops.translate(bm, vec=(0, 0, -half), verts=bot["verts"])
+    if scale != (1, 1, 1):
+        bmesh.ops.scale(bm, vec=scale, verts=bm.verts)
+    return _finish_mesh(bm, name, mat, col, loc=loc, rot=rot, smooth=True, parent=parent)
+
+
+def add_torus(name, major_r, minor_r, maj_segs, min_segs, mat, col, loc=(0, 0, 0), rot=(0, 0, 0), parent=None):
+    bm = bmesh.new()
+    rings = []
+    for i in range(maj_segs):
+        theta = (i / maj_segs) * math.tau
+        ct, st = math.cos(theta), math.sin(theta)
+        ring = []
+        for j in range(min_segs):
+            phi = (j / min_segs) * math.tau
+            cp, sp = math.cos(phi), math.sin(phi)
+            r = major_r + minor_r * cp
+            ring.append(bm.verts.new((r * ct, r * st, minor_r * sp)))
+        rings.append(ring)
+    for i in range(maj_segs):
+        r0 = rings[i]
+        r1 = rings[(i + 1) % maj_segs]
+        for j in range(min_segs):
+            jn = (j + 1) % min_segs
+            bm.faces.new((r0[j], r1[j], r1[jn], r0[jn]))
+    return _finish_mesh(bm, name, mat, col, loc=loc, rot=rot, smooth=True, parent=parent)
+
+
+def add_mouth_arc(name, radius, tube_r, smile_sign, mat, col, loc=(0, 0, 0), parent=None):
+    """Builds a smile (smile_sign=-1) or frown (smile_sign=+1) arc facing -Y."""
+    bm = bmesh.new()
+    arc_segs = 12
+    ring_segs = 8
+    rings = []
+    for i in range(arc_segs + 1):
+        a = (i / arc_segs) * math.pi
+        cx = -math.cos(a) * radius
+        cz = smile_sign * math.sin(a) * radius * 0.72
+        # Tangent along arc in XZ plane
+        tx = math.sin(a)
+        tz = smile_sign * math.cos(a) * 0.72
+        tlen = max(1e-6, math.hypot(tx, tz))
+        nx, nz = -tz / tlen, tx / tlen
+        ring = []
+        for j in range(ring_segs):
+            phi = (j / ring_segs) * math.tau
+            cp, sp = math.cos(phi), math.sin(phi)
+            ring.append(bm.verts.new((cx + nx * tube_r * cp, tube_r * sp, cz + nz * tube_r * cp)))
+        rings.append(ring)
+    for i in range(arc_segs):
+        for j in range(ring_segs):
+            jn = (j + 1) % ring_segs
+            bm.faces.new((rings[i][j], rings[i + 1][j], rings[i + 1][jn], rings[i][jn]))
+    return _finish_mesh(bm, name, mat, col, loc=loc, smooth=True, parent=parent)
+
+
+def add_text_3d(name, body, size, mat, col, loc=(0, 0, 0), extrude=0.012, parent=None):
+    curve = bpy.data.curves.new(name=name, type="FONT")
+    curve.body = body
+    curve.size = size
+    curve.align_x = "CENTER"
+    curve.align_y = "CENTER"
+    curve.extrude = extrude
+    curve.materials.append(mat)
+    obj = bpy.data.objects.new(name, curve)
+    obj.location = loc
+    # Rotate from flat XY (+Z normal) to upright facing -Y (toward camera)
+    obj.rotation_euler = (math.pi / 2, 0.0, 0.0)
+    col.objects.link(obj)
+    if parent is not None:
+        obj.parent = parent
+    return obj
+
+
+def add_empty(name, col, loc=(0, 0, 0), parent=None):
+    obj = bpy.data.objects.new(name, None)
+    obj.location = loc
+    col.objects.link(obj)
+    if parent is not None:
+        obj.parent = parent
+    return obj
+
+
+def build_desk_unit(col, prefix, cx, cy, accent_hex, with_notebook=True):
+    root = add_empty(f"{prefix}_root", col, loc=(cx, cy, 0.0))
+    wood_top = make_mat("WoodTop", hex_lin(0xC89258), roughness=0.55)
+    wood_front = make_mat("WoodFront", hex_lin(0xAA7440), roughness=0.62)
+    metal = make_mat("DeskMetal", hex_lin(0x454C58), roughness=0.35, metallic=0.6)
+    chair_mat = make_mat("ChairBlue", hex_lin(0x546880), roughness=0.5)
+
+    # Chair behind desk (+Y side, facing -Y)
+    add_box(f"{prefix}_seat", (0.78, 0.72, 0.08), chair_mat, col, loc=(0, 0.06, 0.50), parent=root)
+    add_box(f"{prefix}_back", (0.76, 0.08, 0.62), chair_mat, col, loc=(0, 0.39, 0.84), parent=root)
+    for lx in (-0.32, 0.32):
+        for ly in (-0.24, 0.34):
+            add_box(f"{prefix}_cl_{lx}_{ly}", (0.06, 0.06, 0.50), metal, col, loc=(lx, ly, 0.25), parent=root)
+
+    # Desk in front of chair (-Y side, occluding seated character's lap)
+    add_box(f"{prefix}_dtop", (1.70, 0.72, 0.07), wood_top, col, loc=(0, -0.72, 0.86), parent=root)
+    add_box(f"{prefix}_dfront", (1.58, 0.06, 0.58), wood_front, col, loc=(0, -1.02, 0.54), parent=root)
+    for lx in (-0.76, 0.76):
+        for ly in (-1.00, -0.44):
+            add_box(f"{prefix}_dl_{lx}_{ly}", (0.07, 0.07, 0.84), metal, col, loc=(lx, ly, 0.42), parent=root)
+
+    if with_notebook:
+        nb_cov = make_mat(f"NBCov_{accent_hex:x}", hex_lin(accent_hex), roughness=0.6)
+        paper = make_mat("Paper", hex_lin(0xF7F5EB), roughness=0.85)
+        pencil_m = make_mat("Pencil", hex_lin(0xF2C23A), roughness=0.5)
+        cup_m = make_mat("Cup", hex_lin(0xEEEEEE), roughness=0.3)
+
+        add_box(f"{prefix}_nb1", (0.46, 0.34, 0.025), nb_cov, col, loc=(-0.32, -0.70, 0.908), rot=(0, 0, -0.14), parent=root)
+        add_box(f"{prefix}_nb2", (0.41, 0.29, 0.022), paper, col, loc=(-0.32, -0.70, 0.925), rot=(0, 0, -0.14), parent=root)
+        add_cyl(f"{prefix}_pen", 0.015, 0.015, 0.24, 8, pencil_m, col, loc=(0.28, -0.68, 0.910), rot=(0, math.pi / 2, -0.42), parent=root)
+        add_cyl(f"{prefix}_cup", 0.056, 0.066, 0.14, 12, cup_m, col, loc=(0.56, -0.62, 0.965), parent=root)
+
+
+def build_classroom(col):
+    wood_a = make_mat("FloorWoodA", hex_lin(0xC8A373), roughness=0.65)
+    wood_b = make_mat("FloorWoodB", hex_lin(0xBB9464), roughness=0.65)
+    wall_back = make_mat("WallBack", hex_lin(0xEDE3CF), roughness=0.85)
+    wall_side = make_mat("WallSide", hex_lin(0xE2D6BE), roughness=0.85)
+    trim = make_mat("TrimWood", hex_lin(0xA4805A), roughness=0.65)
+    ceil = make_mat("Ceiling", hex_lin(0xF4F0E6), roughness=0.9)
+    light_p = make_mat("CeilLight", hex_lin(0xFFFCE8), roughness=0.2)
+    win_frame = make_mat("WinFrame", hex_lin(0x8E7254), roughness=0.6)
+    sky = make_mat("SkyBlue", hex_lin(0xAEDCF8), roughness=0.2)
+
+    # Wood plank floor
+    plank_w = 1.0
+    for i in range(-8, 8):
+        add_box(f"cr_plank_{i}", (plank_w - 0.01, 12.0, 0.08), wood_a if i % 2 == 0 else wood_b, col, loc=(i + 0.5, -0.2, -0.04))
+
+    # Walls, baseboard, ceiling
+    add_box("cr_wall_back", (16.0, 0.25, 5.0), wall_back, col, loc=(0, 4.35, 2.5))
+    add_box("cr_trim", (16.0, 0.08, 0.28), trim, col, loc=(0, 4.19, 0.14))
+    add_box("cr_wall_l", (0.25, 12.0, 5.0), wall_side, col, loc=(-5.8, -0.4, 2.5))
+    add_box("cr_wall_r", (0.25, 12.0, 5.0), wall_side, col, loc=(5.8, -0.4, 2.5))
+    add_box("cr_ceil", (16.0, 12.0, 0.2), ceil, col, loc=(0, -0.4, 4.9))
+    for lx in (-2.4, 2.4):
+        add_box(f"cr_light_{lx}", (1.9, 0.55, 0.06), light_p, col, loc=(lx, 0.8, 4.78))
+
+    # Sunlit left windows
+    for wy in (2.2, -0.35):
+        add_box(f"cr_wf_{wy}", (0.14, 1.65, 2.15), win_frame, col, loc=(-5.64, wy, 2.45))
+        add_box(f"cr_ws_{wy}", (0.06, 1.38, 1.88), sky, col, loc=(-5.56, wy, 2.45))
+        add_box(f"cr_wv_{wy}", (0.09, 0.07, 1.92), win_frame, col, loc=(-5.54, wy, 2.45))
+        add_box(f"cr_wh_{wy}", (0.09, 1.44, 0.07), win_frame, col, loc=(-5.54, wy, 2.45))
+        add_box(f"cr_wsill_{wy}", (0.26, 1.80, 0.09), win_frame, col, loc=(-5.52, wy, 1.36))
+
+    # Whiteboard + crisp 3D text
+    wb_frame = make_mat("WBFrame", hex_lin(0x7C8A96), roughness=0.4, metallic=0.4)
+    wb_face = make_mat("WBFace", hex_lin(0xF9FAF6), roughness=0.35)
+    txt_dark = make_mat("WBTxtDark", hex_lin(0x2B4257), roughness=0.5)
+    txt_teal = make_mat("WBTxtTeal", hex_lin(0x3F7D6E), roughness=0.5)
+    note_y = make_mat("NoteY", hex_lin(0xF0BE4D), roughness=0.75)
+    note_g = make_mat("NoteG", hex_lin(0x95D3BD), roughness=0.75)
+    note_p = make_mat("NoteP", hex_lin(0xF7B2BA), roughness=0.75)
+
+    add_box("cr_wb_frame", (4.9, 0.12, 2.08), wb_frame, col, loc=(0, 4.16, 2.25))
+    add_box("cr_wb_face", (4.62, 0.06, 1.84), wb_face, col, loc=(0, 4.10, 2.25))
+    add_box("cr_wb_tray", (3.8, 0.18, 0.08), wb_frame, col, loc=(0, 4.06, 1.24))
+    add_text_3d("cr_wb_t1", "Welcome, Room 7!", 0.42, txt_dark, col, loc=(0, 4.05, 2.55), extrude=0.015)
+    add_text_3d("cr_wb_t2", "Be someone's good day.", 0.25, txt_teal, col, loc=(0, 4.05, 2.02), extrude=0.012)
+    add_box("cr_wb_st1", (0.48, 0.02, 0.36), note_y, col, loc=(-1.62, 4.05, 1.62))
+    add_box("cr_wb_st2", (0.50, 0.02, 0.34), note_g, col, loc=(1.58, 4.05, 1.62))
+
+    # Wall clock left of whiteboard
+    clk_ring = make_mat("ClkRing", hex_lin(0x3C4654), roughness=0.4)
+    clk_face = make_mat("ClkFace", hex_lin(0xFFFDF8), roughness=0.4)
+    add_cyl("cr_clk_b", 0.40, 0.40, 0.08, 24, clk_ring, col, loc=(-3.45, 4.18, 3.25), rot=(math.pi / 2, 0, 0))
+    add_cyl("cr_clk_f", 0.34, 0.34, 0.04, 24, clk_face, col, loc=(-3.45, 4.14, 3.25), rot=(math.pi / 2, 0, 0))
+    add_box("cr_clk_h1", (0.03, 0.02, 0.18), clk_ring, col, loc=(-3.45, 4.10, 3.33))
+    add_box("cr_clk_h2", (0.20, 0.02, 0.026), clk_ring, col, loc=(-3.36, 4.10, 3.24), rot=(0, 0.2, 0))
+
+    # Cork bulletin board right of whiteboard
+    cork_f = make_mat("CorkFrame", hex_lin(0x7A5436), roughness=0.65)
+    cork_b = make_mat("CorkBody", hex_lin(0xC28F5C), roughness=0.9)
+    add_box("cr_cork_f", (2.05, 0.10, 1.55), cork_f, col, loc=(3.85, 4.16, 2.25))
+    add_box("cr_cork_b", (1.86, 0.06, 1.36), cork_b, col, loc=(3.85, 4.12, 2.25))
+    add_box("cr_cork_n1", (0.55, 0.02, 0.62), note_y, col, loc=(3.45, 4.07, 2.42))
+    add_box("cr_cork_n2", (0.62, 0.02, 0.50), note_g, col, loc=(4.22, 4.07, 2.30))
+    add_box("cr_cork_n3", (0.68, 0.02, 0.44), note_p, col, loc=(3.86, 4.07, 1.88))
+
+    # Back row & front row desks
+    build_desk_unit(col, "cr_bk_l", -2.6, 2.5, 0xD8B24C, with_notebook=False)
+    build_desk_unit(col, "cr_bk_r", 2.6, 2.5, 0x6EA998, with_notebook=False)
+    build_desk_unit(col, "cr_fr_l", -1.65, 0.0, 0x5C82D6, with_notebook=True)
+    build_desk_unit(col, "cr_fr_r", 1.65, 0.0, 0xD67648, with_notebook=True)
+
+    # Lights (used when engine is EEVEE or Cycles)
+    key = bpy.data.lights.new("cr_sun", type="SUN")
+    key.energy = 3.2
+    key.color = (1.0, 0.95, 0.86)
+    ko = bpy.data.objects.new("cr_sun", key)
+    ko.rotation_euler = (0.78, 0.25, -0.58)
+    col.objects.link(ko)
+
+    fill = bpy.data.lights.new("cr_fill", type="AREA")
+    fill.energy = 140.0
+    fill.size = 4.0
+    fill.color = (0.78, 0.88, 1.0)
+    fo = bpy.data.objects.new("cr_fill", fill)
+    fo.location = (4.5, -3.5, 3.8)
+    fo.rotation_euler = (0.95, 0.0, 0.72)
+    col.objects.link(fo)
+
+
+def build_hallway(col):
+    tile_a = make_mat("TileA", hex_lin(0xBCC6D0), roughness=0.45)
+    tile_b = make_mat("TileB", hex_lin(0xA6B2BE), roughness=0.45)
+    upper = make_mat("HWallUp", hex_lin(0xE3E8ED), roughness=0.8)
+    lower = make_mat("HWallLo", hex_lin(0x7B95B0), roughness=0.75)
+    trim = make_mat("HTrim", hex_lin(0x4B5C6E), roughness=0.6)
+    ceil = make_mat("HCeil", hex_lin(0xDFE4EA), roughness=0.9)
+    glow = make_mat("HGlow", hex_lin(0xFEFCE8), roughness=0.2)
+
+    # Checkered vinyl floor tiles
+    for ix in range(-6, 6):
+        for iy in range(-5, 4):
+            mat = tile_a if (ix + iy) % 2 == 0 else tile_b
+            add_box(f"hw_t_{ix}_{iy}", (1.35, 1.35, 0.08), mat, col, loc=(ix * 1.35 + 0.67, iy * 1.35 + 0.67, -0.04))
+
+    add_box("hw_back_up", (16.0, 0.25, 5.0), upper, col, loc=(0, 3.95, 2.5))
+    add_box("hw_back_lo", (16.0, 0.06, 1.35), lower, col, loc=(0, 3.82, 0.675))
+    add_box("hw_trim", (16.0, 0.09, 0.10), trim, col, loc=(0, 3.81, 1.36))
+    add_box("hw_wall_l", (0.25, 12.0, 5.0), upper, col, loc=(-6.2, -0.4, 2.5))
+    add_box("hw_wall_r", (0.25, 12.0, 5.0), upper, col, loc=(6.2, -0.4, 2.5))
+    add_box("hw_ceil", (16.0, 12.0, 0.2), ceil, col, loc=(0, -0.4, 4.75))
+    for lx in (-2.8, 0.0, 2.8):
+        add_box(f"hw_lg_{lx}", (1.5, 0.55, 0.08), glow, col, loc=(lx, 1.2, 4.62))
+
+    # Double classroom doors + Room 7 sign
+    dframe = make_mat("DoorFrame", hex_lin(0x524030), roughness=0.6)
+    dwood = make_mat("DoorWood", hex_lin(0xB68A5E), roughness=0.55)
+    glass = make_mat("DoorGlass", hex_lin(0xAED4E8), roughness=0.15)
+    metal = make_mat("HMetal", hex_lin(0xC8CED6), roughness=0.25, metallic=0.8)
+    sign_bg = make_mat("SignBG", hex_lin(0x2B425C), roughness=0.45)
+    sign_gold = make_mat("SignGold", hex_lin(0xF2C864), roughness=0.35)
+    white = make_mat("SignWhite", hex_lin(0xFFFFFF), roughness=0.4)
+
+    add_box("hw_df", (2.45, 0.14, 2.95), dframe, col, loc=(0, 3.79, 1.475))
+    for side in (-1, 1):
+        dx = side * 0.55
+        add_box(f"hw_dw_{side}", (1.06, 0.10, 2.80), dwood, col, loc=(dx, 3.74, 1.42))
+        add_box(f"hw_dg_{side}", (0.62, 0.04, 0.96), glass, col, loc=(dx, 3.68, 1.98))
+        add_box(f"hw_dh_{side}", (0.76, 0.08, 0.07), metal, col, loc=(dx, 3.66, 1.12))
+
+    add_box("hw_sign_frame", (1.62, 0.07, 0.50), sign_gold, col, loc=(0, 3.74, 3.32))
+    add_box("hw_sign_bg", (1.48, 0.06, 0.38), sign_bg, col, loc=(0, 3.71, 3.32))
+    add_text_3d("hw_sign_txt", "ROOM 7", 0.25, white, col, loc=(0, 3.66, 3.32), extrude=0.015)
+
+    # Blue locker banks
+    lk_body = make_mat("LkBody", hex_lin(0x4B77A8), roughness=0.45, metallic=0.3)
+    lk_door = make_mat("LkDoor", hex_lin(0x5D8BBF), roughness=0.42, metallic=0.3)
+    lk_vent = make_mat("LkVent", hex_lin(0x2A4362), roughness=0.6)
+    for lx in (-5.0, -4.15, -3.3, -2.45, 2.45, 3.3, 4.15, 5.0):
+        add_box(f"hw_lkb_{lx}", (0.82, 0.56, 2.65), lk_body, col, loc=(lx, 3.52, 1.325))
+        add_box(f"hw_lkd_{lx}", (0.74, 0.04, 2.50), lk_door, col, loc=(lx, 3.22, 1.325))
+        for vz in (2.25, 2.13, 2.01):
+            add_box(f"hw_lkv_{lx}_{vz}", (0.46, 0.03, 0.05), lk_vent, col, loc=(lx, 3.19, vz))
+        add_box(f"hw_lkh_{lx}", (0.06, 0.06, 0.14), metal, col, loc=(lx + 0.25, 3.18, 1.32))
+
+    # Lights (EEVEE / Cycles)
+    key = bpy.data.lights.new("hw_key", type="SUN")
+    key.energy = 2.8
+    ko = bpy.data.objects.new("hw_key", key)
+    ko.rotation_euler = (0.72, -0.25, 0.35)
+    col.objects.link(ko)
+
+
+def build_character(char_id: str, style: dict, col):
+    skin = make_mat(f"{char_id}_skin", rgb_lin(style["skin"]), roughness=0.62)
+    shirt = make_mat(f"{char_id}_shirt", rgb_lin(style["shirt"]), roughness=0.72)
+    hair = make_mat(f"{char_id}_hair", rgb_lin(style["hair"]), roughness=0.45)
+    pants = make_mat(f"{char_id}_pants", rgb_lin(style.get("pants", [54, 62, 82])), roughness=0.75)
+    shoes = make_mat(f"{char_id}_shoes", rgb_lin(style.get("shoes", [232, 236, 244])), roughness=0.45)
+    accent = make_mat(f"{char_id}_acc", rgb_lin(style.get("accent", style["tag_color"])), roughness=0.4)
+    cord = make_mat(f"{char_id}_cord", hex_lin(0xF4F5F8), roughness=0.75)
+    sclera = make_mat("EyeSclera", hex_lin(0xFFFFFF), roughness=0.2)
+    pupil = make_mat("EyePupil", hex_lin(0x1E2028), roughness=0.1)
+    mouth_dark = make_mat("MouthDark", hex_lin(0x382026), roughness=0.65)
+    mouth_in = make_mat("MouthIn", hex_lin(0x993440), roughness=0.7)
+    teeth_m = make_mat("Teeth", hex_lin(0xFDFCF8), roughness=0.25)
+
+    root = add_empty(f"{char_id}_root", col, loc=(0, 0, 0))
+    hip = add_empty(f"{char_id}_hip", col, loc=(0, 0, 0.68), parent=root)
+
+    def make_leg(side_name, sx):
+        lp = add_empty(f"{char_id}_leg_{side_name}", col, loc=(sx, 0, 0), parent=hip)
+        add_capsule(f"{char_id}_thigh_{side_name}", 0.105, 0.17, pants, col, loc=(0, 0, -0.17), parent=lp)
+        kp = add_empty(f"{char_id}_knee_{side_name}", col, loc=(0, 0, -0.34), parent=lp)
+        add_capsule(f"{char_id}_shin_{side_name}", 0.095, 0.16, pants, col, loc=(0, 0, -0.14), parent=kp)
+        add_box(f"{char_id}_shoe_{side_name}", (0.19, 0.30, 0.11), shoes, col, loc=(0, -0.055, -0.285), parent=kp)
+        return lp, kp
+
+    l_leg, l_knee = make_leg("L", -0.135)
+    r_leg, r_knee = make_leg("R", 0.135)
+
+    body = add_empty(f"{char_id}_body", col, loc=(0, 0, 0), parent=hip)
+    add_capsule(f"{char_id}_torso", 0.255, 0.34, shirt, col, loc=(0, 0, 0.31), scale=(1.06, 0.84, 1.0), parent=body)
+    add_box(f"{char_id}_pocket", (0.30, 0.08, 0.16), shirt, col, loc=(0, -0.19, 0.18), parent=body)
+    add_torus(f"{char_id}_collar", 0.15, 0.044, 18, 8, shirt, col, loc=(0, -0.01, 0.62), parent=body)
+    for sx in (-0.055, 0.055):
+        add_box(f"{char_id}_cord_{sx}", (0.022, 0.022, 0.16), cord, col, loc=(sx, -0.215, 0.50), parent=body)
+
+    def make_arm(side_name, sx):
+        ap = add_empty(f"{char_id}_arm_{side_name}", col, loc=(sx, 0, 0.55), parent=body)
+        add_capsule(f"{char_id}_slv_{side_name}", 0.082, 0.28, shirt, col, loc=(0, 0, -0.21), parent=ap)
+        add_sphere(f"{char_id}_hand_{side_name}", 0.082, skin, col, loc=(0, 0, -0.42), u=12, v=10, parent=ap)
+        return ap
+
+    l_arm = make_arm("L", -0.335)
+    r_arm = make_arm("R", 0.335)
+
+    add_cyl(f"{char_id}_neck", 0.095, 0.085, 0.16, 12, skin, col, loc=(0, 0, 0.66), parent=body)
+    head_p = add_empty(f"{char_id}_head_p", col, loc=(0, 0, 0.99), parent=body)
+
+    add_sphere(f"{char_id}_head", 0.315, skin, col, loc=(0, 0, 0), scale=(1.0, 0.96, 1.04), u=22, v=16, parent=head_p)
+    for sx in (-0.305, 0.305):
+        add_sphere(f"{char_id}_ear_{sx}", 0.068, skin, col, loc=(sx, 0.01, -0.02), u=10, v=8, parent=head_p)
+    add_sphere(f"{char_id}_nose", 0.042, skin, col, loc=(0, -0.302, -0.02), u=10, v=8, parent=head_p)
+
+    # Hair
+    add_sphere(f"{char_id}_haircap", 0.325, hair, col, loc=(0, 0.04, 0.065), scale=(1.02, 0.95, 0.92), u=20, v=14, parent=head_p)
+    if char_id == "MIA":
+        add_capsule(f"{char_id}_hback", 0.24, 0.28, hair, col, loc=(0, 0.14, -0.11), scale=(1.34, 0.72, 1.0), parent=head_p)
+        for sx in (-0.24, 0.24):
+            add_capsule(f"{char_id}_hlock_{sx}", 0.10, 0.26, hair, col, loc=(sx, -0.02, -0.10), parent=head_p)
+        add_sphere(f"{char_id}_bangs", 0.19, hair, col, loc=(-0.04, -0.20, 0.22), scale=(1.45, 0.55, 0.45), rot=(0, -0.18, 0), u=14, v=10, parent=head_p)
+        add_box(f"{char_id}_clip", (0.11, 0.04, 0.045), accent, col, loc=(0.19, -0.24, 0.19), rot=(0, -0.25, 0), parent=head_p)
+    else:
+        for idx, (tx, ty, tz, ry) in enumerate(((-0.08, -0.13, 0.30, 0.30), (0.06, -0.11, 0.32, -0.20), (0.16, -0.14, 0.27, -0.48))):
+            add_cyl(f"{char_id}_tuft_{idx}", 0.095, 0.01, 0.20, 10, hair, col, loc=(tx, ty, tz), rot=(-0.45, ry, 0), parent=head_p)
+
+    # Eyes
+    def make_eye(name_s, ex):
+        eg = add_empty(f"{char_id}_eye_{name_s}", col, loc=(ex, -0.278, 0.025), parent=head_p)
+        add_sphere(f"{char_id}_sc_{name_s}", 0.062, sclera, col, scale=(1.0, 0.45, 1.08), u=12, v=10, parent=eg)
+        add_sphere(f"{char_id}_pu_{name_s}", 0.044, pupil, col, loc=(0, -0.015, -0.002), scale=(1.0, 0.45, 1.12), u=12, v=10, parent=eg)
+        add_sphere(f"{char_id}_sh_{name_s}", 0.016, sclera, col, loc=(-0.015, -0.032, 0.018), u=8, v=6, parent=eg)
+        return eg
+
+    eye_l = make_eye("L", -0.112)
+    eye_r = make_eye("R", 0.112)
+
+    brow_l = add_box(f"{char_id}_brow_L", (0.115, 0.032, 0.030), hair, col, loc=(-0.112, -0.285, 0.135), parent=head_p)
+    brow_r = add_box(f"{char_id}_brow_R", (0.115, 0.032, 0.030), hair, col, loc=(0.112, -0.285, 0.135), parent=head_p)
+
+    # Mouth shapes
+    mouth_p = add_empty(f"{char_id}_mouth_p", col, loc=(0, -0.282, -0.132), parent=head_p)
+    m_smile = add_mouth_arc(f"{char_id}_m_smile", 0.062, 0.013, -1.0, mouth_dark, col, loc=(0, -0.006, 0.018), parent=mouth_p)
+    m_frown = add_mouth_arc(f"{char_id}_m_frown", 0.056, 0.013, +1.0, mouth_dark, col, loc=(0, -0.006, -0.032), parent=mouth_p)
+    m_flat = add_box(f"{char_id}_m_flat", (0.105, 0.020, 0.022), mouth_dark, col, loc=(0, -0.008, -0.004), parent=mouth_p)
+
+    m_open = add_empty(f"{char_id}_m_open", col, loc=(0, -0.008, -0.008), parent=mouth_p)
+    m_cav = add_sphere(f"{char_id}_m_cav", 0.062, mouth_in, col, scale=(1.18, 0.42, 0.92), u=12, v=10, parent=m_open)
+    m_teeth = add_box(f"{char_id}_m_teeth", (0.092, 0.022, 0.024), teeth_m, col, loc=(0, -0.022, 0.026), parent=m_open)
+
+    return {
+        "col": col,
+        "root": root,
+        "body": body,
+        "head": head_p,
+        "l_arm": l_arm,
+        "r_arm": r_arm,
+        "l_leg": l_leg,
+        "l_knee": l_knee,
+        "r_leg": r_leg,
+        "r_knee": r_knee,
+        "eye_l": eye_l,
+        "eye_r": eye_r,
+        "brow_l": brow_l,
+        "brow_r": brow_r,
+        "m_smile": m_smile,
+        "m_frown": m_frown,
+        "m_flat": m_flat,
+        "m_open_objs": [m_cav, m_teeth],
+        "m_open": m_open,
     }
 
-    const SLOT_COORDS = {
-      left_seat:    { x: -1.65, z: 0.00, rotY: 0.22 },
-      right_seat:   { x:  1.65, z: 0.00, rotY: -0.22 },
-      left_stand:   { x: -1.55, z: 0.05, rotY: 0.24 },
-      center_stand: { x:  0.00, z: 0.15, rotY: 0.00 },
-      right_stand:  { x:  1.55, z: 0.05, rotY: -0.24 },
-    };
 
-    let renderer, scene, camera;
-    const rooms = {};
-    const chars = {};
+def set_vis(objs, visible: bool):
+    for o in objs:
+        o.hide_render = not visible
+        o.hide_viewport = not visible
 
-    function computeCamera(roomName, shotIdx, speakerId, cast, progress) {
-      const ease = 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Math.max(0, progress)));
-      const speakerMember = cast.find(m => m.id.toUpperCase() === speakerId);
-      const spSlot = speakerMember ? (SLOT_COORDS[speakerMember.slot] || SLOT_COORDS.center_stand) : null;
 
-      if (speakerId === "NARRATOR" || !spSlot) {
-        // Gentle cinematic establishing dolly/drift
-        const dir = shotIdx % 2 === 0 ? 1 : -1;
-        const startX = -0.55 * dir;
-        const endX = 0.55 * dir;
-        const z = roomName === "hallway" ? 5.15 - ease * 0.48 : 5.35 - ease * 0.45;
-        return {
-          pos: [startX + (endX - startX) * ease, roomName === "hallway" ? 1.85 : 1.92, z],
-          target: [0, 1.32, -0.35],
-        };
-      }
+def set_col_vis(col, visible: bool):
+    set_vis(col.objects, visible)
 
-      const mode = shotIdx % 3;
-      if (mode === 0 && cast.length >= 2) {
-        // Two-shot biased slightly toward the speaker
-        const sx = spSlot.x;
-        const camX = -sx * 0.35 + (sx * 0.18 * ease);
-        return {
-          pos: [camX, 1.72, 4.35 - ease * 0.32],
-          target: [sx * 0.26, 1.38, 0.0],
-        };
-      }
-      if (mode === 1 || cast.length === 1) {
-        // Speaker medium close-up with gentle push-in
-        const headY = (speakerMember.pose === "sit") ? 1.48 : 1.60;
-        const camOffset = spSlot.x >= 0 ? -0.42 : 0.42;
-        return {
-          pos: [spSlot.x + camOffset, headY + 0.16, 3.05 - ease * 0.30],
-          target: [spSlot.x, headY - 0.05, spSlot.z],
-        };
-      }
-      // Subtle side-angle medium two-shot
-      const sign = spSlot.x >= 0 ? 1 : -1;
-      return {
-        pos: [sign * 1.15 - sign * 0.28 * ease, 1.78, 4.55],
-        target: [sign * 0.12, 1.38, -0.15],
-      };
+
+SLOT_COORDS = {
+    "left_seat":    (-1.65, 0.00, +0.22),
+    "right_seat":   ( 1.65, 0.00, -0.22),
+    "left_stand":   (-1.55, -0.05, +0.24),
+    "center_stand": ( 0.00, -0.15,  0.00),
+    "right_stand":  ( 1.55, -0.05, -0.24),
+}
+
+
+def compute_camera(room_name, shot_idx, speaker_id, cast, progress):
+    ease = 0.5 - 0.5 * math.cos(math.pi * max(0.0, min(1.0, progress)))
+    sp_member = next((m for m in cast if m.get("id", "").upper() == speaker_id), None)
+    sp_slot = SLOT_COORDS.get(sp_member.get("slot"), SLOT_COORDS["center_stand"]) if sp_member else None
+
+    if speaker_id == "NARRATOR" or sp_slot is None:
+        direction = 1.0 if shot_idx % 2 == 0 else -1.0
+        sx = -0.55 * direction
+        ex = 0.55 * direction
+        y = -(5.15 - ease * 0.48) if room_name == "hallway" else -(5.35 - ease * 0.45)
+        z = 1.85 if room_name == "hallway" else 1.92
+        return (sx + (ex - sx) * ease, y, z), (0.0, 0.35, 1.32)
+
+    mode = shot_idx % 3
+    if mode == 0 and len(cast) >= 2:
+        x0 = sp_slot[0]
+        cam_x = -x0 * 0.35 + (x0 * 0.18 * ease)
+        return (cam_x, -(4.35 - ease * 0.32), 1.72), (x0 * 0.26, 0.0, 1.38)
+    if mode == 1 or len(cast) == 1:
+        head_z = 1.48 if sp_member.get("pose") == "sit" else 1.60
+        cam_off = -0.42 if sp_slot[0] >= 0 else 0.42
+        return (sp_slot[0] + cam_off, -(3.05 - ease * 0.30), head_z + 0.16), (sp_slot[0], sp_slot[1], head_z - 0.05)
+
+    sign = 1.0 if sp_slot[0] >= 0 else -1.0
+    return (sign * 1.15 - sign * 0.28 * ease, -4.55, 1.78), (sign * 0.12, 0.15, 1.38)
+
+
+def apply_character(rig, member, is_speaker, t, mouth_level, blink_phase):
+    slot = SLOT_COORDS.get(member.get("slot"), SLOT_COORDS["center_stand"])
+    is_sit = member.get("pose") == "sit"
+    eyes = member.get("eyes", "open")
+
+    hop = math.sin((t / 0.20) * math.pi) * 0.07 if (is_speaker and t < 0.20) else 0.0
+    breathe = math.sin(t * 2.1 + blink_phase) * 0.016
+
+    rig["root"].location = (slot[0], slot[1], (-0.14 if is_sit else 0.0) + hop)
+    rig["root"].rotation_euler = (0.0, 0.0, slot[2])
+
+    # Seated vs standing leg rotations
+    if is_sit:
+        rig["l_leg"].rotation_euler = (-math.pi / 2, 0.0, 0.0)
+        rig["r_leg"].rotation_euler = (-math.pi / 2, 0.0, 0.0)
+        rig["l_knee"].rotation_euler = (math.pi / 2, 0.0, 0.0)
+        rig["r_knee"].rotation_euler = (math.pi / 2, 0.0, 0.0)
+    else:
+        rig["l_leg"].rotation_euler = (0.0, 0.0, 0.0)
+        rig["r_leg"].rotation_euler = (0.0, 0.0, 0.0)
+        rig["l_knee"].rotation_euler = (0.0, 0.0, 0.0)
+        rig["r_knee"].rotation_euler = (0.0, 0.0, 0.0)
+
+    rig["body"].location = (0.0, 0.0, breathe)
+    rig["body"].rotation_euler = (0.03 + mouth_level * 0.04 if is_speaker else 0.0, 0.0, 0.0)
+    rig["head"].rotation_euler = (
+        math.sin(t * 4.5) * 0.045 * mouth_level if is_speaker else math.sin(t * 1.4 + blink_phase) * 0.02,
+        0.0,
+        math.sin(t * 1.7) * 0.07 if is_speaker else math.sin(t * 0.8 + blink_phase) * 0.04,
+    )
+
+    swing = (0.14 + mouth_level * 0.22) * math.sin(t * 5.2) if is_speaker else 0.0
+    rig["l_arm"].rotation_euler = (-0.42 + swing * 0.5 if is_sit else swing, -0.14 - (0.06 if is_speaker else 0.0), 0.0)
+    rig["r_arm"].rotation_euler = (-0.42 - swing * 0.5 if is_sit else -0.06 - swing, 0.14 + (0.06 if is_speaker else 0.0), 0.0)
+
+    # Blinking
+    is_blink = ((t + blink_phase) % 3.8) < 0.125
+    ez = 0.10 if is_blink else (0.62 if eyes == "happy" else 1.0)
+    rig["eye_l"].scale = (1.0, 1.0, ez)
+    rig["eye_r"].scale = (1.0, 1.0, ez)
+
+    # Eyebrows
+    if eyes == "worried":
+        rig["brow_l"].rotation_euler = (0.0, -0.28, 0.0)
+        rig["brow_r"].rotation_euler = (0.0, 0.28, 0.0)
+        rig["brow_l"].location.z = 0.142
+        rig["brow_r"].location.z = 0.142
+    elif eyes == "happy":
+        rig["brow_l"].rotation_euler = (0.0, 0.08, 0.0)
+        rig["brow_r"].rotation_euler = (0.0, -0.08, 0.0)
+        rig["brow_l"].location.z = 0.156
+        rig["brow_r"].location.z = 0.156
+    else:
+        rig["brow_l"].rotation_euler = (0.0, 0.0, 0.0)
+        rig["brow_r"].rotation_euler = (0.0, 0.0, 0.0)
+        rig["brow_l"].location.z = 0.135
+        rig["brow_r"].location.z = 0.135
+
+    # Mouth visibility + lip-sync scale
+    speaking_open = is_speaker and mouth_level > 0.08
+    set_vis([rig["m_smile"]], (not speaking_open) and eyes == "happy")
+    set_vis([rig["m_frown"]], (not speaking_open) and eyes == "worried")
+    set_vis([rig["m_flat"]], (not speaking_open) and eyes not in ("happy", "worried"))
+    set_vis(rig["m_open_objs"], speaking_open)
+    if speaking_open:
+        rig["m_open"].scale = (0.95 + mouth_level * 0.22, 1.0, 0.35 + mouth_level * 0.95)
+
+
+def configure_render_engine(scene, engine_req: str):
+    available = {e.identifier for e in scene.render.bl_rna.properties["engine"].enum_items}
+    req = (engine_req or "workbench").lower()
+    if "cycle" in req:
+        scene.render.engine = "CYCLES"
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = 16
+        scene.cycles.use_denoising = False
+    elif "eevee" in req:
+        scene.render.engine = "BLENDER_EEVEE" if "BLENDER_EEVEE" in available else "BLENDER_EEVEE_NEXT"
+        if hasattr(scene.eevee, "taa_render_samples"):
+            scene.eevee.taa_render_samples = 16
+    else:
+        scene.render.engine = "BLENDER_WORKBENCH"
+        scene.view_settings.view_transform = "Standard"
+        if hasattr(scene.view_settings, "look"):
+            scene.view_settings.look = "None"
+        sh = scene.display.shading
+        sh.light = "STUDIO"
+        sh.color_type = "MATERIAL"
+        sh.show_shadows = True
+        if hasattr(sh, "shadow_intensity"):
+            sh.shadow_intensity = 0.40
+        sh.show_object_outline = True
+        if hasattr(sh, "object_outline_color"):
+            sh.object_outline_color = (0.14, 0.14, 0.18)
+        if hasattr(sh, "show_cavity"):
+            sh.show_cavity = True
+        if hasattr(sh, "background_type"):
+            sh.background_type = "WORLD"
+        if hasattr(scene.display, "light_direction"):
+            scene.display.light_direction = (0.45, -0.45, 0.78)
+
+
+def main():
+    argv = sys.argv[sys.argv.index("--") + 1:]
+    job_path = Path(argv[0])
+    job = json.loads(job_path.read_text(encoding="utf-8"))
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+
+    rw, rh = int(job["width"]), int(job["height"])
+    fps = int(job["fps"])
+
+    scene.render.resolution_x = rw
+    scene.render.resolution_y = rh
+    scene.render.resolution_percentage = 100
+    scene.render.fps = fps
+    scene.render.image_settings.file_format = "JPEG"
+    scene.render.image_settings.color_mode = "RGB"
+    scene.render.image_settings.quality = 92
+    scene.render.use_file_extension = True
+
+    world = bpy.data.worlds.new("World")
+    scene.world = world
+    try:
+        world.use_nodes = False
+    except Exception:
+        pass
+    world.color = hex_lin(0x3B4450)
+
+    configure_render_engine(scene, job.get("engine", "workbench"))
+
+    # Camera
+    cam_data = bpy.data.cameras.new("Cam")
+    cam_data.lens = 36.0
+    cam_data.sensor_width = 36.0
+    cam_data.clip_start = 0.1
+    cam_data.clip_end = 60.0
+    cam_obj = bpy.data.objects.new("Cam", cam_data)
+    scene.collection.objects.link(cam_obj)
+    scene.camera = cam_obj
+
+    print(f"BLENDER_READY version={bpy.app.version_string} engine={scene.render.engine} res={rw}x{rh}@{fps}", flush=True)
+
+    rooms = {
+        "classroom_wide": new_collection("room_classroom"),
+        "hallway": new_collection("room_hallway"),
     }
+    build_classroom(rooms["classroom_wide"])
+    build_hallway(rooms["hallway"])
 
-    function applyCharacter(rig, member, isSpeaker, t, mouthLevel, blinkPhase) {
-      const slot = SLOT_COORDS[member.slot] || SLOT_COORDS.center_stand;
-      const isSit = member.pose === "sit";
-      const eyes = member.eyes || "open";
+    rigs = {}
+    for cid, style in job["cast_styles"].items():
+        if cid == "NARRATOR":
+            continue
+        rigs[cid] = build_character(cid, style, new_collection(f"char_{cid}"))
 
-      // Hop gently on start of speaking line
-      const hop = (isSpeaker && t < 0.20) ? Math.sin((t / 0.20) * Math.PI) * 0.07 : 0;
-      const breathe = Math.sin(t * 2.1 + blinkPhase) * 0.016;
+    shots = job["shots"]
+    for s_info in shots:
+        idx = int(s_info["idx"])
+        room_name = s_info["room"] if s_info["room"] in rooms else "classroom_wide"
+        speaker = s_info["speaker"].upper()
+        cast = s_info["cast"]
+        mouth_levels = s_info["mouth_levels"]
+        frames_dir = Path(s_info["frames_dir"])
+        frames_dir.mkdir(parents=True, exist_ok=True)
+        total_frames = len(mouth_levels)
 
-      rig.root.position.set(slot.x, (isSit ? -0.12 : 0.0) + hop, slot.z);
-      rig.root.rotation.y = slot.rotY;
+        for rname, rcol in rooms.items():
+            set_col_vis(rcol, rname == room_name)
+        world.color = hex_lin(0x26303D if room_name == "hallway" else 0x3B4450)
 
-      // Seated vs standing leg posture
-      if (isSit) {
-        rig.leftLeg.legPivot.rotation.x = -Math.PI / 2;
-        rig.rightLeg.legPivot.rotation.x = -Math.PI / 2;
-        rig.leftLeg.kneePivot.rotation.x = Math.PI / 2;
-        rig.rightLeg.kneePivot.rotation.x = Math.PI / 2;
-      } else {
-        rig.leftLeg.legPivot.rotation.x = 0;
-        rig.rightLeg.legPivot.rotation.x = 0;
-        rig.leftLeg.kneePivot.rotation.x = 0;
-        rig.rightLeg.kneePivot.rotation.x = 0;
-      }
+        for rig in rigs.values():
+            set_col_vis(rig["col"], False)
 
-      // Subtle torso breathing & talk nod
-      rig.bodyPivot.position.y = breathe;
-      rig.bodyPivot.rotation.x = isSpeaker ? 0.03 + mouthLevel * 0.04 : 0.0;
-      rig.headPivot.rotation.x = isSpeaker
-        ? Math.sin(t * 4.5) * 0.045 * mouthLevel
-        : Math.sin(t * 1.4 + blinkPhase) * 0.02;
-      rig.headPivot.rotation.y = isSpeaker
-        ? Math.sin(t * 1.7) * 0.07
-        : Math.sin(t * 0.8 + blinkPhase) * 0.04;
+        active_cast = []
+        for c_idx, member in enumerate(cast):
+            cid = member.get("id", "").upper()
+            if cid in rigs:
+                set_col_vis(rigs[cid]["col"], True)
+                active_cast.append((cid, rigs[cid], member, 1.3 + c_idx * 1.15))
 
-      // Arm gestures
-      const talkSwing = isSpeaker ? (0.14 + mouthLevel * 0.22) * Math.sin(t * 5.2) : 0;
-      rig.leftArm.rotation.z = -0.14 - (isSpeaker ? 0.06 : 0);
-      rig.rightArm.rotation.z = 0.14 + (isSpeaker ? 0.06 : 0);
-      rig.leftArm.rotation.x = isSit ? -0.42 + talkSwing * 0.5 : talkSwing;
-      rig.rightArm.rotation.x = isSit ? -0.42 - talkSwing * 0.5 : -0.06 - talkSwing;
+        for f_idx in range(total_frames):
+            t = f_idx / float(fps)
+            prog = f_idx / float(max(1, total_frames - 1))
+            ml = float(mouth_levels[f_idx])
 
-      // Blinking
-      const blinkCycle = (t + blinkPhase) % 3.8;
-      const isBlink = blinkCycle < 0.125;
-      const eyeScaleY = isBlink ? 0.10 : (eyes === "happy" ? 0.62 : 1.0);
-      rig.eyeL.scale.y = eyeScaleY;
-      rig.eyeR.scale.y = eyeScaleY;
+            for cid, rig, member, bphase in active_cast:
+                apply_character(rig, member, cid == speaker, t, ml, bphase)
 
-      // Eyebrow expression
-      if (eyes === "worried") {
-        rig.browL.rotation.z = 0.28;
-        rig.browR.rotation.z = -0.28;
-        rig.browL.position.y = 0.142;
-        rig.browR.position.y = 0.142;
-      } else if (eyes === "happy") {
-        rig.browL.rotation.z = 0.08;
-        rig.browR.rotation.z = -0.08;
-        rig.browL.position.y = 0.156;
-        rig.browR.position.y = 0.156;
-      } else {
-        rig.browL.rotation.z = 0;
-        rig.browR.rotation.z = 0;
-        rig.browL.position.y = 0.135;
-        rig.browR.position.y = 0.135;
-      }
+            c_pos, c_tgt = compute_camera(room_name, idx, speaker, cast, prog)
+            cam_obj.location = Vector(c_pos)
+            direction = Vector(c_tgt) - cam_obj.location
+            cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
 
-      // Continuous lip-sync mouth
-      const speakingOpen = isSpeaker && mouthLevel > 0.08;
-      rig.mouthOpen.visible = speakingOpen;
-      rig.mouthSmile.visible = !speakingOpen && eyes === "happy";
-      rig.mouthFrown.visible = !speakingOpen && eyes === "worried";
-      rig.mouthFlat.visible = !speakingOpen && eyes !== "happy" && eyes !== "worried";
-      if (speakingOpen) {
-        rig.mouthOpen.scale.set(0.95 + mouthLevel * 0.22, 0.35 + mouthLevel * 0.95, 1.0);
-      }
-    }
+            scene.render.filepath = str(frames_dir / f"f_{f_idx:05d}")
+            bpy.ops.render.render(write_still=True)
 
-    window.__scene = {
-      init(width, height, castStyles) {
-        try {
-          const canvas = document.getElementById("c");
-          renderer = new THREE.WebGLRenderer({
-            canvas,
-            antialias: false,
-            powerPreference: "default",
-            preserveDrawingBuffer: true,
-          });
-          renderer.setPixelRatio(1);
-          renderer.setSize(width, height, false);
-          renderer.outputColorSpace = THREE.SRGBColorSpace;
-          renderer.toneMapping = THREE.ACESFilmicToneMapping;
-          renderer.toneMappingExposure = 1.08;
-          renderer.shadowMap.enabled = true;
-          renderer.shadowMap.type = THREE.PCFShadowMap;
+        print(f"SHOT_DONE {idx} {total_frames}", flush=True)
 
-          scene = new THREE.Scene();
-          scene.background = new THREE.Color(0x283242);
-          scene.fog = new THREE.Fog(0x283242, 11, 24);
 
-          camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 45);
-
-          rooms.classroom_wide = createClassroom();
-          rooms.hallway = createHallway();
-          scene.add(rooms.classroom_wide);
-          scene.add(rooms.hallway);
-
-          for (const [id, st] of Object.entries(castStyles)) {
-            if (id === "NARRATOR") continue;
-            const rig = createCharacter(id, st);
-            rig.root.visible = false;
-            chars[id] = rig;
-            scene.add(rig.root);
-          }
-
-          window.__sceneReady = true;
-          return { ok: true };
-        } catch (err) {
-          window.__sceneError = String(err && err.stack ? err.stack : err);
-          return { ok: false, error: window.__sceneError };
-        }
-      },
-
-      renderFrame(p) {
-        const roomName = rooms[p.room] ? p.room : "classroom_wide";
-        rooms.classroom_wide.visible = (roomName === "classroom_wide");
-        rooms.hallway.visible = (roomName === "hallway");
-
-        const bgCol = roomName === "hallway" ? 0x26303d : 0x3b4450;
-        scene.background.setHex(bgCol);
-        scene.fog.color.setHex(bgCol);
-
-        for (const rig of Object.values(chars)) {
-          rig.root.visible = false;
-        }
-
-        const cast = p.cast || [];
-        const sp = (p.speaker || "NARRATOR").toUpperCase();
-        cast.forEach((member, idx) => {
-          const id = member.id.toUpperCase();
-          const rig = chars[id];
-          if (!rig) return;
-          rig.root.visible = true;
-          applyCharacter(rig, member, id === sp, p.t, p.mouthLevel || 0, 1.3 + idx * 1.15);
-        });
-
-        const camPose = computeCamera(roomName, p.shotIdx || 0, sp, cast, p.progress || 0);
-        camera.position.set(camPose.pos[0], camPose.pos[1], camPose.pos[2]);
-        camera.lookAt(camPose.target[0], camPose.target[1], camPose.target[2]);
-
-        renderer.render(scene, camera);
-        return renderer.domElement.toDataURL("image/jpeg", 0.94);
-      },
-    };
-
-    window.__moduleLoaded = true;
-  </script>
-</body>
-</html>
-"""
+if __name__ == "__main__":
+    main()
+'''
 
 
 # ---------- UTILITIES ----------
@@ -913,9 +842,11 @@ def log(msg: str):
     print(msg, flush=True)
 
 
-def check_ffmpeg():
+def check_deps():
     if not shutil.which("ffmpeg"):
-        sys.exit("ERROR: ffmpeg not found on PATH. Install FFmpeg and restart your terminal.")
+        sys.exit("ERROR: ffmpeg not found on PATH. Install FFmpeg and restart.")
+    if not shutil.which("blender"):
+        sys.exit("ERROR: blender not found on PATH. Install Blender (e.g. apt install blender).")
 
 
 def load_font(size: int):
@@ -932,115 +863,6 @@ def load_font(size: int):
         if os.path.exists(path):
             return ImageFont.truetype(path, size)
     return ImageFont.load_default()
-
-
-# ---------- THREE.JS HEADLESS RENDERER ----------
-class QuietHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, format, *args):
-        pass
-
-
-class Scene3DRenderer:
-    """Keeps one headless Chromium + Three.js WebGL2 page alive for all shots."""
-
-    def __init__(self, render_w: int, render_h: int):
-        self.render_w = render_w
-        self.render_h = render_h
-        self._tmpdir = None
-        self._server = None
-        self._pw = None
-        self._browser = None
-        self.page = None
-
-    def start(self):
-        from playwright.sync_api import sync_playwright
-
-        self._tmpdir = tempfile.TemporaryDirectory()
-        html_path = Path(self._tmpdir.name) / "scene.html"
-        html_path.write_text(SCENE_HTML, encoding="utf-8")
-
-        handler = functools.partial(QuietHandler, directory=self._tmpdir.name)
-        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-        port = self._server.server_address[1]
-        threading.Thread(target=self._server.serve_forever, daemon=True).start()
-        url = f"http://127.0.0.1:{port}/scene.html"
-
-        self._pw = sync_playwright().start()
-
-        arg_tiers = [
-            ["--no-sandbox", "--disable-dev-shm-usage", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
-            ["--no-sandbox", "--disable-dev-shm-usage", "--use-gl=angle", "--use-angle=swiftshader-webgl", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
-            ["--no-sandbox", "--disable-dev-shm-usage", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
-        ]
-
-        last_err = None
-        for tier_idx, launch_args in enumerate(arg_tiers, 1):
-            log(f"Launching headless Chromium (SwiftShader WebGL tier {tier_idx}/{len(arg_tiers)})...")
-            browser = None
-            try:
-                browser = self._pw.chromium.launch(headless=True, args=launch_args)
-                page = browser.new_page(viewport={"width": self.render_w, "height": self.render_h})
-                console_errors = []
-                page.on("pageerror", lambda err: console_errors.append(str(err)))
-                page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
-
-                page.goto(url, wait_until="domcontentloaded", timeout=60000)
-                page.wait_for_function("window.__moduleLoaded === true", timeout=60000)
-                res = page.evaluate(
-                    "([w, h, styles]) => window.__scene.init(w, h, styles)",
-                    [self.render_w, self.render_h, CAST_STYLE],
-                )
-                if not res or not res.get("ok"):
-                    raise RuntimeError(res.get("error") if res else "WebGL scene init failed.")
-                self._browser = browser
-                self.page = page
-                log(f"WebGL 3D scene ready ({self.render_w}x{self.render_h} -> {W}x{H}).")
-                return
-            except Exception as exc:
-                last_err = exc
-                log(f"  [3D] Tier {tier_idx} failed: {exc}")
-                if browser is not None:
-                    try:
-                        browser.close()
-                    except Exception:
-                        pass
-
-        self.close()
-        raise RuntimeError(f"Could not start headless WebGL 3D renderer: {last_err}")
-
-    def render_frame_rgb(self, payload: dict) -> Image.Image:
-        data_url = self.page.evaluate("p => window.__scene.renderFrame(p)", payload)
-        raw_jpg = base64.b64decode(data_url.split(",", 1)[1])
-        img = Image.open(io.BytesIO(raw_jpg)).convert("RGB")
-        if img.size != (W, H):
-            img = img.resize((W, H), Image.Resampling.BILINEAR)
-        return img
-
-    def close(self):
-        if self._browser is not None:
-            try:
-                self._browser.close()
-            except Exception:
-                pass
-            self._browser = None
-        if self._pw is not None:
-            try:
-                self._pw.stop()
-            except Exception:
-                pass
-            self._pw = None
-        if self._server is not None:
-            try:
-                self._server.shutdown()
-            except Exception:
-                pass
-            self._server = None
-        if self._tmpdir is not None:
-            try:
-                self._tmpdir.cleanup()
-            except Exception:
-                pass
-            self._tmpdir = None
 
 
 # ---------- STORY GENERATION ----------
@@ -1255,8 +1077,7 @@ def synthesize_line(text: str, speaker: str, wav_path: Path, tts_engine: str) ->
         return _normalize_audio_to_wav(raw_wav, wav_path)
 
     raise RuntimeError(
-        f"All Edge TTS attempts failed ({last_err}). Re-run later or add `gtts` to `pip install` in "
-        "`.github/workflows/render_episode.yml` for an automatic backup voice."
+        f"All Edge TTS attempts failed ({last_err}). Re-run later or use --tts gtts / espeak / kokoro."
     )
 
 
@@ -1337,14 +1158,9 @@ def make_caption_pill(speaker: str, text: str) -> Image.Image:
     return pill
 
 
-# ---------- SHOT RENDERING & CONCAT ----------
-def render_shot_3d(idx: int, shot: dict, wav_path: Path, dur: float, out_mp4: Path, renderer: Scene3DRenderer, fps: int):
-    total_frames = max(1, math.ceil(dur * fps))
+# ---------- COMPOSITING + ENCODING ----------
+def encode_shot_from_frames(idx: int, shot: dict, frames_dir: Path, total_frames: int, wav_path: Path, out_mp4: Path, fps: int):
     speaker = shot.get("speaker", "NARRATOR").upper()
-    room = shot.get("room", "classroom_wide")
-    cast = shot.get("cast", [])
-
-    mouth_levels = compute_mouth_levels(wav_path, total_frames, fps)
     caption_pill = make_caption_pill(speaker, shot.get("text", ""))
     pill_y = H - caption_pill.height - 8
 
@@ -1366,19 +1182,16 @@ def render_shot_3d(idx: int, shot: dict, wav_path: Path, dur: float, out_mp4: Pa
 
     try:
         for f_idx in range(total_frames):
-            t = f_idx / float(fps)
-            progress = f_idx / float(max(1, total_frames - 1))
-            frame = renderer.render_frame_rgb({
-                "room": room,
-                "speaker": speaker,
-                "cast": cast,
-                "shotIdx": idx,
-                "t": t,
-                "progress": progress,
-                "mouthLevel": mouth_levels[f_idx],
-            })
-            frame.paste(caption_pill, (0, pill_y), caption_pill)
-            enc.stdin.write(frame.tobytes())
+            jpg = frames_dir / f"f_{f_idx:05d}.jpg"
+            if not jpg.exists():
+                jpg = frames_dir / f"f_{f_idx:05d}.jpeg"
+            if not jpg.exists():
+                raise FileNotFoundError(f"Missing rendered frame: {frames_dir}/f_{f_idx:05d}.jpg")
+            img = Image.open(jpg).convert("RGB")
+            if img.size != (W, H):
+                img = img.resize((W, H), Image.Resampling.BILINEAR)
+            img.paste(caption_pill, (0, pill_y), caption_pill)
+            enc.stdin.write(img.tobytes())
         enc.stdin.close()
     except BrokenPipeError:
         pass
@@ -1387,6 +1200,108 @@ def render_shot_3d(idx: int, shot: dict, wav_path: Path, dur: float, out_mp4: Pa
     enc.stderr.close()
     if enc.wait() != 0:
         raise RuntimeError(f"FFmpeg encode failed on shot {idx}: {enc_err}")
+
+
+def render_with_blender(shots, wavs, durs, rw, rh, fps, engine, keep_temp) -> list[Path]:
+    worker_py = BUILD_DIR / "_blender_worker.py"
+    job_json = BUILD_DIR / "_blender_job.json"
+    worker_py.write_text(BLENDER_WORKER_PY, encoding="utf-8")
+
+    job_shots = []
+    frame_dirs = {}
+    shot_mp4s = [None] * len(shots)
+
+    for i, (shot, wp, dur) in enumerate(zip(shots, wavs, durs)):
+        total_frames = max(1, math.ceil(dur * fps))
+        fdir = BUILD_DIR / f"frames_{i:03d}"
+        if fdir.exists():
+            shutil.rmtree(fdir)
+        frame_dirs[i] = fdir
+        job_shots.append({
+            "idx": i,
+            "room": shot.get("room", "classroom_wide"),
+            "speaker": shot.get("speaker", "NARRATOR").upper(),
+            "cast": shot.get("cast", []),
+            "mouth_levels": compute_mouth_levels(wp, total_frames, fps),
+            "frames_dir": str(fdir),
+        })
+
+    job_json.write_text(
+        json.dumps({
+            "engine": engine,
+            "width": rw,
+            "height": rh,
+            "fps": fps,
+            "cast_styles": CAST_STYLE,
+            "shots": job_shots,
+        }),
+        encoding="utf-8",
+    )
+
+    blender_cmd = ["blender", "-b", "--factory-startup", "--python", str(worker_py), "--", str(job_json)]
+    if engine in ("workbench", "eevee") and not os.environ.get("DISPLAY") and shutil.which("xvfb-run"):
+        cmd = ["xvfb-run", "-a", "--server-args=-screen 0 1280x720x24"] + blender_cmd
+        log("Starting headless Blender under xvfb-run virtual display...")
+    else:
+        cmd = blender_cmd
+        log("Starting headless Blender...")
+
+    t0_all = time.time()
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+
+    tail_lines = []
+    for raw_line in proc.stdout:
+        line = raw_line.rstrip("\r\n")
+        if not line:
+            continue
+        tail_lines.append(line)
+        if len(tail_lines) > 40:
+            tail_lines.pop(0)
+
+        if line.startswith("BLENDER_READY"):
+            log(f"  {line}")
+        elif line.startswith("SHOT_DONE "):
+            parts = line.split()
+            idx = int(parts[1])
+            nframes = int(parts[2])
+            mp4 = BUILD_DIR / f"shot_{idx:03d}.mp4"
+            log(f"Encoding shot {idx + 1}/{len(shots)} ({nframes} frames @ {fps}fps)...")
+            encode_shot_from_frames(idx, shots[idx], frame_dirs[idx], nframes, wavs[idx], mp4, fps)
+            shot_mp4s[idx] = mp4
+            if not keep_temp:
+                shutil.rmtree(frame_dirs[idx], ignore_errors=True)
+            log(f"  Shot {idx + 1}/{len(shots)} done ({time.time() - t0_all:.1f}s elapsed)")
+        elif any(k in line for k in ("Error", "ERROR", "Traceback", "Unable to open a display", "Exception")):
+            log(f"  [blender] {line}")
+
+    rc = proc.wait()
+    if rc != 0:
+        hint = ""
+        joined = "\n".join(tail_lines)
+        if any(k in joined for k in ("Unable to open a display", "OpenGL", "EGL", "GLEW", "GLX")):
+            hint = (
+                "\nHINT: Workbench/EEVEE needs OpenGL/EGL on headless Linux. "
+                "Install `xvfb libegl1 libgl1 libgl1-mesa-dri` in your workflow, or pass `--engine cycles`."
+            )
+        raise RuntimeError(
+            f"Blender exited with code {rc}.{hint}\nLast output lines:\n" + "\n".join(tail_lines[-20:])
+        )
+
+    missing = [i for i, p in enumerate(shot_mp4s) if p is None]
+    if missing:
+        raise RuntimeError(f"Blender finished without rendering shots: {missing}")
+
+    if not keep_temp:
+        worker_py.unlink(missing_ok=True)
+        job_json.unlink(missing_ok=True)
+
+    return shot_mp4s
 
 
 def concat_shots(shot_paths: list[Path], out_mp4: Path):
@@ -1404,27 +1319,42 @@ def concat_shots(shot_paths: list[Path], out_mp4: Path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Automated True 3D (Three.js) long-form video builder.")
+    parser = argparse.ArgumentParser(description="Automated True 3D (Blender) long-form video builder.")
     parser.add_argument("--mode", choices=["demo", "file", "auto"], default="demo")
     parser.add_argument("--tts", choices=["edge", "kokoro", "gtts", "espeak"], default="edge")
     parser.add_argument("--story", type=str, help="Path to story.json (for --mode file)")
     parser.add_argument("--topic", type=str, default="The Mystery Note Left in Room 7")
     parser.add_argument("--target-min", type=float, default=10.0)
     parser.add_argument("--target-max", type=float, default=12.0)
-    parser.add_argument("--fps", type=int, default=15, help="Frames per second (15 fast default; 24 full cinema)")
-    parser.add_argument("--render-scale", type=float, default=0.75, help="3D WebGL scale vs 1280x720 (0.75 = 960x540 -> 720p captions)")
+    parser.add_argument("--engine", type=str, default="workbench", help="workbench, eevee, or cycles")
+    parser.add_argument("--render-fps", type=int, default=None, help="Alias for --fps (workflow compatibility)")
+    parser.add_argument("--fps", type=int, default=24, help="Frames per second (default 24; use 15 for faster CPU renders)")
+    parser.add_argument("--scale", type=float, default=None, help="Render scale % (1-100) or multiplier (0.5-1.0)")
+    parser.add_argument("--render-scale", type=float, default=1.0, help="3D scale vs 1280x720 (0.5-1.0)")
     parser.add_argument("--test", action="store_true", help="Quick ~30-second test run")
     parser.add_argument("--out", type=str, default=str(OUT_DIR / "episode.mp4"))
     parser.add_argument("--keep-temp", action="store_true")
     args = parser.parse_args()
 
-    fps = max(8, min(60, int(args.fps)))
-    scale = max(0.5, min(1.0, float(args.render_scale)))
+    eng_raw = args.engine.strip().lower()
+    if "cycle" in eng_raw:
+        engine = "cycles"
+    elif "eevee" in eng_raw:
+        engine = "eevee"
+    else:
+        engine = "workbench"
+
+    fps = max(8, min(60, int(args.render_fps if args.render_fps is not None else args.fps)))
+    if args.scale is not None:
+        scale = float(args.scale) / 100.0 if float(args.scale) > 2.0 else float(args.scale)
+    else:
+        scale = float(args.render_scale)
+    scale = max(0.5, min(1.0, scale))
     rw = max(320, int(round(W * scale / 2)) * 2)
     rh = max(180, int(round(H * scale / 2)) * 2)
 
     t_start = time.time()
-    check_ffmpeg()
+    check_deps()
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -1453,25 +1383,13 @@ def main():
             time.sleep(random.uniform(0.25, 0.55))
 
     total_sec = sum(durs)
-    log(f"Total audio length: {total_sec / 60:.2f} minutes ({total_sec:.1f}s) | 3D output: {rw}x{rh} -> {W}x{H} @ {fps}fps")
+    log(f"Total audio length: {total_sec / 60:.2f} minutes ({total_sec:.1f}s) | Blender ({engine}): {rw}x{rh} -> {W}x{H} @ {fps}fps")
     if not args.test and total_sec < args.target_min * 60:
         log(f"WARNING: Under {args.target_min} min! Add more shots (about ~150 words/min) to hit {args.target_min}-{args.target_max} min.")
     elif not args.test and total_sec > args.target_max * 60:
         log(f"WARNING: Over {args.target_max} min! Trim a few shots if you want to stay under {args.target_max} min.")
 
-    renderer = Scene3DRenderer(rw, rh)
-    shot_mp4s = []
-    try:
-        renderer.start()
-        for i, (shot, wp, dur) in enumerate(zip(shots, wavs, durs)):
-            s_t0 = time.time()
-            mp4 = BUILD_DIR / f"shot_{i:03d}.mp4"
-            log(f"Rendering 3D shot {i + 1}/{len(shots)} ({dur:.1f}s)...")
-            render_shot_3d(i, shot, wp, dur, mp4, renderer, fps)
-            log(f"  Shot {i + 1}/{len(shots)} finished in {time.time() - s_t0:.1f}s")
-            shot_mp4s.append(mp4)
-    finally:
-        renderer.close()
+    shot_mp4s = render_with_blender(shots, wavs, durs, rw, rh, fps, engine, args.keep_temp)
 
     out_path = Path(args.out).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
