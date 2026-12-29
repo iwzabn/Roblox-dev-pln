@@ -15,6 +15,10 @@ import bpy
 import bmesh
 from mathutils import Matrix, Vector
 
+# ---------------------------------------------------------------------------
+# UTILITIES & VERSION-SAFE HELPERS
+# ---------------------------------------------------------------------------
+
 _TEX_DIR: Path | None = None
 _USE_TEXTURES = False
 _MAT_CACHE = {}
@@ -31,6 +35,7 @@ def srgb_ch_to_linear(c: float) -> float:
 
 
 def _normalize_hex(hex_str: str) -> tuple[str, float | None]:
+    """Returns (6-char uppercase RGB hex, optional alpha 0..1)."""
     h = str(hex_str).strip().lstrip("#").upper()
     if len(h) == 3:
         h = "".join(c * 2 for c in h)
@@ -72,10 +77,7 @@ def ease_out_back(u: float, overshoot: float = 1.35) -> float:
 
 
 def clear_scene():
-    for attr in (
-        "objects", "meshes", "materials", "images", "cameras",
-        "lights", "armatures", "actions", "worlds", "node_groups", "collections",
-    ):
+    for attr in ("objects", "meshes", "materials", "images", "cameras", "lights", "armatures", "actions", "collections"):
         block = getattr(bpy.data, attr, None)
         if block is None:
             continue
@@ -96,44 +98,32 @@ def set_bsdf_input(bsdf, names, value):
     return False
 
 
-def _resolve_tex_path(tex_name: str) -> Path | None:
-    if not tex_name or _TEX_DIR is None:
-        return None
-    root = _TEX_DIR.resolve()
-    fp = (root / tex_name).resolve()
-    try:
-        fp.relative_to(root)
-    except ValueError:
-        log(f"WARN: Ignoring texture path outside tex_dir: {tex_name!r}")
-        return None
-    return fp if fp.is_file() else None
-
-
 def _load_or_make_image(tex_name: str | None, hex_color: str, alpha: float = 1.0):
-    """Returns (bpy.types.Image, is_file_texture)."""
-    fp = _resolve_tex_path(tex_name) if tex_name else None
-    if fp is not None:
-        key = ("file", str(fp))
+    """Returns a bpy.types.Image for Workbench TEXTURE mode (zero white-outs)."""
+    if tex_name and _TEX_DIR is not None:
+        key = ("file", tex_name)
         if key in _IMG_CACHE:
-            return _IMG_CACHE[key], True
-        try:
-            img = bpy.data.images.load(str(fp), check_existing=True)
-        except Exception as exc:
-            log(f"WARN: Failed to load texture {fp}: {exc}")
-            img = None
-        if img is not None:
+            return _IMG_CACHE[key]
+        fp = _TEX_DIR / tex_name
+        if fp.exists():
             try:
-                img.pack()
+                img = bpy.data.images.load(str(fp), check_existing=True)
             except Exception as exc:
-                log(f"WARN: Could not pack texture {fp.name}: {exc}")
-            _IMG_CACHE[key] = img
-            return img, True
+                log(f"WARN: Failed to load texture {fp}: {exc}")
+                img = None
+            if img is not None:
+                try:
+                    img.pack()
+                except Exception as exc:
+                    log(f"WARN: Could not pack texture {fp.name}: {exc}")
+                _IMG_CACHE[key] = img
+                return img
 
     norm_hex, hex_alpha = _normalize_hex(hex_color)
     eff_alpha = clamp(alpha if hex_alpha is None else alpha * hex_alpha, 0.0, 1.0)
     key = ("solid", norm_hex, round(eff_alpha, 2))
     if key in _IMG_CACHE:
-        return _IMG_CACHE[key], False
+        return _IMG_CACHE[key]
     r, g, b, a = hex_to_rgba(f"#{norm_hex}", alpha=eff_alpha, linear=False)
     img = bpy.data.images.new(
         name=f"solid_{norm_hex}_{int(round(a * 100))}",
@@ -152,7 +142,7 @@ def _load_or_make_image(tex_name: str | None, hex_color: str, alpha: float = 1.0
     except Exception:
         pass
     _IMG_CACHE[key] = img
-    return img, False
+    return img
 
 
 def make_mat(
@@ -163,13 +153,9 @@ def make_mat(
     emission: float = 0.0,
     alpha: float = 1.0,
     tex_name: str | None = None,
-    specular: float = 0.65,
 ) -> bpy.types.Material:
     norm_hex, hex_alpha = _normalize_hex(hex_color)
     eff_alpha = clamp(alpha if hex_alpha is None else alpha * hex_alpha, 0.0, 1.0)
-    roughness = clamp(float(roughness), 0.0, 1.0)
-    metallic = clamp(float(metallic), 0.0, 1.0)
-    specular = clamp(float(specular), 0.0, 1.0)
     key = (
         name,
         norm_hex,
@@ -177,10 +163,8 @@ def make_mat(
         round(metallic, 2),
         round(emission, 2),
         round(eff_alpha, 2),
-        round(specular, 2),
         tex_name or "",
         _USE_TEXTURES,
-        str(_TEX_DIR.resolve()) if (_USE_TEXTURES and tex_name and _TEX_DIR) else "",
     )
     if key in _MAT_CACHE:
         return _MAT_CACHE[key]
@@ -204,30 +188,22 @@ def make_mat(
             set_bsdf_input(bsdf, ["Base Color"], rgba)
             set_bsdf_input(bsdf, ["Roughness"], roughness)
             set_bsdf_input(bsdf, ["Metallic"], metallic)
-            set_bsdf_input(bsdf, ["Specular IOR Level", "Specular"], specular)
+            set_bsdf_input(bsdf, ["Specular IOR Level", "Specular"], 0.65)
             set_bsdf_input(bsdf, ["Alpha"], eff_alpha)
             if emission > 0.0:
                 set_bsdf_input(bsdf, ["Emission Color", "Emission"], rgba)
                 set_bsdf_input(bsdf, ["Emission Strength"], emission)
 
             if _USE_TEXTURES:
-                img, is_file_tex = _load_or_make_image(tex_name, f"#{norm_hex}", alpha=eff_alpha)
+                img = _load_or_make_image(tex_name, f"#{norm_hex}", alpha=eff_alpha)
                 if img is not None:
                     tex_node = nt.nodes.new("ShaderNodeTexImage")
                     tex_node.image = img
-                    tex_node.location = (-420, 260)
+                    tex_node.location = (-360, 260)
                     nt.links.new(tex_node.outputs["Color"], bsdf.inputs["Base Color"])
-                    if is_file_tex and "Alpha" in bsdf.inputs:
-                        if eff_alpha < 0.99:
-                            mult = nt.nodes.new("ShaderNodeMath")
-                            mult.operation = "MULTIPLY"
-                            mult.location = (-180, 120)
-                            mult.inputs[1].default_value = eff_alpha
-                            nt.links.new(tex_node.outputs["Alpha"], mult.inputs[0])
-                            nt.links.new(mult.outputs["Value"], bsdf.inputs["Alpha"])
-                        else:
-                            nt.links.new(tex_node.outputs["Alpha"], bsdf.inputs["Alpha"])
-                    if emission > 0.0 and is_file_tex:
+                    if tex_name and eff_alpha < 0.99 and "Alpha" in bsdf.inputs:
+                        nt.links.new(tex_node.outputs["Alpha"], bsdf.inputs["Alpha"])
+                    if emission > 0.0 and tex_name:
                         em_sock = bsdf.inputs.get("Emission Color") or bsdf.inputs.get("Emission")
                         if em_sock is not None:
                             nt.links.new(tex_node.outputs["Color"], em_sock)
@@ -244,11 +220,6 @@ def make_mat(
                 mat.blend_method = "BLEND"
             except Exception:
                 pass
-            if hasattr(mat, "shadow_method"):
-                try:
-                    mat.shadow_method = "NONE"
-                except Exception:
-                    pass
 
     _MAT_CACHE[key] = mat
     return mat
@@ -337,9 +308,7 @@ def create_box(
     uv_scale: float = 2.0,
     uv_fit_front: bool = False,
 ):
-    sx, sy, sz = (float(c) for c in size)
-    if sx <= 0.0 or sy <= 0.0 or sz <= 0.0:
-        raise ValueError(f"create_box({name!r}): dimensions must be positive, got {size!r}")
+    sx, sy, sz = size
     ox, oy, oz = pivot_offset
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=1.0)
@@ -410,12 +379,9 @@ def create_cylinder(
             radius2=r2,
             depth=depth,
         )
-    half_d = abs(depth) * 0.5
-    eps = max(1e-5, half_d * 1e-4)
+    bm.normal_update()
     for f in bm.faces:
-        on_top = all(abs(v.co.z - half_d) < eps for v in f.verts)
-        on_bot = all(abs(v.co.z + half_d) < eps for v in f.verts)
-        f.smooth = not (on_top or on_bot)
+        f.smooth = len(f.verts) <= 4 and abs(f.normal.z) < 0.99
     return _finalize_mesh(name, bm, mat, col, location, rotation, parent)
 
 
@@ -479,25 +445,19 @@ def create_ring(
         for j in range(minor_segs):
             nj = (j + 1) % minor_segs
             v0, v1 = j / minor_segs, (j + 1) / minor_segs
-            face = bm.faces.new(
-                (ring_verts[i][j], ring_verts[i][nj], ring_verts[ni][nj], ring_verts[ni][j])
-            )
+            face = bm.faces.new((ring_verts[i][j], ring_verts[ni][j], ring_verts[ni][nj], ring_verts[i][nj]))
             face.smooth = True
-            for loop, uv in zip(face.loops, ((u0, v0), (u0, v1), (u1, v1), (u1, v0))):
+            for loop, uv in zip(face.loops, ((u0, v0), (u1, v0), (u1, v1), (u0, v1))):
                 loop[uv_layer].uv = uv
     return _finalize_mesh(name, bm, mat, col, location, rotation, parent)
 
 
-def create_empty(
-    name: str,
-    location=(0.0, 0.0, 0.0),
-    col=None,
-    parent=None,
-    display_size: float = 0.25,
-):
+def create_empty(name: str, location=(0.0, 0.0, 0.0), col=None, parent=None):
     obj = bpy.data.objects.new(name, None)
     obj.location = location
-    obj.empty_display_size = display_size
     if parent is not None:
         obj.parent = parent
     return link_obj(obj, col)
+
+
+# Keep CHAR_ALIASES, CHARACTER_DEFS, and the rest of blender_scene.py unchanged below.
