@@ -16,12 +16,15 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import textwrap
 import time
+import traceback
+import warnings
 import wave
 from pathlib import Path
 from typing import Literal, get_args
@@ -34,6 +37,7 @@ W, H = 1280, 720
 OUT_FPS = 24
 SR = 44100
 EDGE_TIMEOUT_SEC = 30.0
+KOKORO_REPO_ID = "hexgrad/Kokoro-82M"
 
 BASE_DIR = Path(__file__).parent.resolve()
 BLENDER_SCRIPT = BASE_DIR / "blender_scene.py"
@@ -41,6 +45,7 @@ BUILD_DIR = BASE_DIR / "build"
 OUT_DIR = BASE_DIR / "output"
 MUSIC_DIR = BASE_DIR / "music"
 AUDIO_EXTS = (".wav", ".mp3", ".ogg", ".m4a", ".flac")
+IMAGE_EXTS = (".png", ".jpg", ".jpeg")
 
 RoomId = Literal[
     "bedroom_window", "city_street", "lab_interior", "classroom",
@@ -170,6 +175,8 @@ SPEAKER_COLORS = {
     "DOC": (122, 232, 180),
 }
 _KOKORO_PIPELINES: dict[str, object] = {}
+_KOKORO_FAILED: dict[str, Exception] = {}
+_TORCH_JIT_PATCHED = False
 _FONT_CACHE: dict[tuple[int, bool], ImageFont.FreeTypeFont | ImageFont.ImageFont] = {}
 
 
@@ -188,6 +195,33 @@ def ease_out_back(u: float, overshoot: float = 1.35) -> float:
     return 1.0 + (overshoot + 1.0) * (t ** 3) + overshoot * (t ** 2)
 
 
+def _patch_torch_jit_script() -> bool:
+    """Eager-mode shim when torch.jit exists without .script (seen in CI Kokoro logs)."""
+    global _TORCH_JIT_PATCHED
+    if _TORCH_JIT_PATCHED:
+        return True
+    try:
+        import torch
+    except ImportError:
+        return False
+
+    jit = getattr(torch, "jit", None)
+    if jit is not None and not hasattr(jit, "script"):
+        def _eager_script(obj=None, *args, **kwargs):
+            if obj is None:
+                return lambda fn: fn
+            return obj
+
+        jit.script = _eager_script  # type: ignore[attr-defined]
+        torch_ver = getattr(torch, "__version__", "unknown")
+        log(f"INFO: Applied eager-mode shim for missing torch.jit.script (torch={torch_ver}).")
+        _TORCH_JIT_PATCHED = True
+        return True
+
+    _TORCH_JIT_PATCHED = True
+    return False
+
+
 def check_bins(need_blender: bool = True, need_espeak: bool = False) -> None:
     if not shutil.which("ffmpeg"):
         sys.exit("ERROR: ffmpeg not found on PATH.")
@@ -203,6 +237,7 @@ def check_kokoro_installed() -> None:
             "ERROR: espeak-ng not found on PATH (required by Kokoro).\n"
             "Install it with: sudo apt-get install -y espeak-ng"
         )
+    _patch_torch_jit_script()
     try:
         import kokoro  # noqa: F401
         import soundfile  # noqa: F401
@@ -757,10 +792,32 @@ def _normalize_peak(samples: np.ndarray, target_peak: float = 0.90) -> np.ndarra
 
 
 def _get_kokoro_pipeline(lang_code: str = "a"):
+    if lang_code in _KOKORO_FAILED:
+        raise RuntimeError(f"Kokoro unavailable for lang_code={lang_code!r}: {_KOKORO_FAILED[lang_code]}")
+
     if lang_code not in _KOKORO_PIPELINES:
-        from kokoro import KPipeline
-        log(f"Loading Kokoro pipeline (lang_code={lang_code!r})...")
-        _KOKORO_PIPELINES[lang_code] = KPipeline(lang_code=lang_code)
+        _patch_torch_jit_script()
+        try:
+            import kokoro
+            from kokoro import KPipeline
+
+            kokoro_ver = getattr(kokoro, "__version__", "unknown")
+            log(f"Loading Kokoro pipeline (lang_code={lang_code!r}, repo_id={KOKORO_REPO_ID!r}, kokoro={kokoro_ver})...")
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message=r".*dropout option adds dropout.*", category=UserWarning)
+                warnings.filterwarnings("ignore", message=r".*torch\.nn\.utils\.weight_norm.*deprecated.*", category=FutureWarning)
+                try:
+                    _KOKORO_PIPELINES[lang_code] = KPipeline(lang_code=lang_code, repo_id=KOKORO_REPO_ID)
+                except TypeError as exc:
+                    if "repo_id" in str(exc):
+                        _KOKORO_PIPELINES[lang_code] = KPipeline(lang_code=lang_code)
+                    else:
+                        raise
+        except Exception as exc:
+            _KOKORO_FAILED[lang_code] = exc
+            log(f"WARN: Kokoro init failed for lang_code={lang_code!r}: {exc}")
+            log(traceback.format_exc().rstrip())
+            raise
     return _KOKORO_PIPELINES[lang_code]
 
 
@@ -768,14 +825,18 @@ def _synth_kokoro(text: str, voice: str, speed: float, out_wav: Path) -> None:
     lang = "b" if voice.startswith("b") else "a"
     pipeline = _get_kokoro_pipeline(lang)
     chunks: list[np.ndarray] = []
-    for _gs, _ps, audio in pipeline(text, voice=voice, speed=float(speed)):
-        if audio is None:
-            continue
-        if hasattr(audio, "detach"):
-            audio = audio.detach().cpu().numpy()
-        arr = np.asarray(audio, dtype=np.float32).reshape(-1)
-        if arr.size:
-            chunks.append(arr)
+    try:
+        for _gs, _ps, audio in pipeline(text, voice=voice, speed=float(speed)):
+            if audio is None:
+                continue
+            if hasattr(audio, "detach"):
+                audio = audio.detach().cpu().numpy()
+            arr = np.asarray(audio, dtype=np.float32).reshape(-1)
+            if arr.size:
+                chunks.append(arr)
+    except (AttributeError, ImportError, ModuleNotFoundError) as exc:
+        _KOKORO_FAILED[lang] = exc
+        raise
     if not chunks:
         raise RuntimeError(f"Kokoro returned empty audio for voice={voice!r}.")
     raw = np.concatenate(chunks)
@@ -865,6 +926,10 @@ def synthesize_line(
     engine = tts_engine.lower().strip()
 
     if engine == "kokoro":
+        lang = "b" if vs["kokoro_voice"].startswith("b") else "a"
+        if lang in _KOKORO_FAILED:
+            _synth_espeak(text, vs["speaker"], out_wav)
+            return "espeak:fallback"
         try:
             _synth_kokoro(text, vs["kokoro_voice"], vs["kokoro_speed"], out_wav)
             return f"kokoro:{vs['kokoro_voice']}"
@@ -1205,7 +1270,7 @@ def mix_episode_audio(
     return shot_spans, cur_frame / float(OUT_FPS)
 
 
-# ---------- BLENDER MANIFEST & RENDER ----------
+# ---------- BLENDER MANIFEST, CLI & DIAGNOSTICS ----------
 def write_blender_manifest(
     story: dict,
     shot_spans: list[dict],
@@ -1253,36 +1318,123 @@ def write_blender_manifest(
     return render_ranges
 
 
-def run_blender_render(manifest_path: Path, frames_dir: Path) -> None:
-    if not BLENDER_SCRIPT.is_file():
-        sys.exit(f"ERROR: Missing Blender script: {BLENDER_SCRIPT}")
-    frames_dir.mkdir(parents=True, exist_ok=True)
-    for old in frames_dir.iterdir():
-        if old.is_file() and old.suffix.lower() in (".png", ".jpg", ".jpeg"):
-            old.unlink()
-
-    extra = os.getenv("BLENDER_EXTRA_ARGS", "").split()
-    cmd = [
+def build_blender_cmd(manifest_path: Path, extra_args: list[str] | None = None) -> list[str]:
+    """Build Blender CLI with --python-exit-code BEFORE --python so errors fail the exit code."""
+    extra = extra_args if extra_args is not None else os.getenv("BLENDER_EXTRA_ARGS", "").split()
+    return [
         "blender",
         "--background",
-        "--python", str(BLENDER_SCRIPT),
         "--python-exit-code", "1",
+        "--python", str(BLENDER_SCRIPT),
         "--",
         str(manifest_path),
         *extra,
     ]
+
+
+def _dump_blender_diagnostics(frames_dir: Path, manifest_path: Path, tail_lines: list[str]) -> str:
+    lines: list[str] = ["--- BLENDER DIAGNOSTICS ---"]
+    lines.append(f"Script: {BLENDER_SCRIPT} (exists={BLENDER_SCRIPT.is_file()})")
+    if BLENDER_SCRIPT.is_file():
+        src = BLENDER_SCRIPT.read_text(encoding="utf-8", errors="replace")
+        src_lines = src.splitlines()
+        lines.append(f"Script size: {len(src)} bytes, {len(src_lines)} lines")
+        hint_pat = re.compile(
+            r"(sys\.argv|argparse|add_argument|manifest|frames_dir|output_dir|out_dir|"
+            r"render\.filepath|bpy\.ops\.render|if\s+__name__|def\s+main|except\b)"
+        )
+        hints = [f"  L{i}: {ln.strip()[:140]}" for i, ln in enumerate(src_lines, start=1) if hint_pat.search(ln)]
+        if hints:
+            lines.append("CLI/manifest/render lines found in blender_scene.py:")
+            lines.extend(hints[:30])
+        else:
+            lines.append("WARNING: No CLI/manifest/render lines found in blender_scene.py!")
+    lines.append(f"Manifest: {manifest_path} (exists={manifest_path.is_file()})")
+    if BUILD_DIR.is_dir():
+        found = sorted(
+            str(p.relative_to(BUILD_DIR))
+            for p in BUILD_DIR.rglob("*")
+            if p.is_file() and p.parent.name != "tts"
+        )
+        lines.append(f"Files under build/ (excluding tts/): {found[:40]}")
+    if tail_lines:
+        lines.append("Last Blender output lines:")
+        lines.extend(f"  {ln}" for ln in tail_lines[-20:])
+
+    report = "\n".join(lines)
+    try:
+        BUILD_DIR.mkdir(parents=True, exist_ok=True)
+        (BUILD_DIR / "blender_diagnostics.txt").write_text(report + "\n", encoding="utf-8")
+    except OSError:
+        pass
+    return report
+
+
+def run_blender_render(manifest_path: Path, frames_dir: Path) -> list[str]:
+    if not BLENDER_SCRIPT.is_file():
+        sys.exit(f"ERROR: Missing Blender script: {BLENDER_SCRIPT}")
+    if BLENDER_SCRIPT.stat().st_size == 0:
+        sys.exit(f"ERROR: Blender script is empty: {BLENDER_SCRIPT}")
+
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    for old in frames_dir.rglob("*"):
+        if old.is_file() and old.suffix.lower() in IMAGE_EXTS:
+            old.unlink()
+
+    cmd = build_blender_cmd(manifest_path)
+    env = {**os.environ, "PYTHONUNBUFFERED": "1"}
     log(f"Running Blender: {' '.join(cmd)}")
-    res = subprocess.run(cmd)
-    if res.returncode != 0:
-        sys.exit(f"ERROR: Blender render failed with exit code {res.returncode}.")
 
-
-def collect_rendered_frames(frames_dir: Path) -> list[Path]:
-    files = sorted(
-        (p for p in frames_dir.iterdir() if p.is_file() and p.suffix.lower() in (".png", ".jpg", ".jpeg")),
-        key=lambda p: p.name,
+    tail_lines: list[str] = []
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(BASE_DIR),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
     )
+    assert proc.stdout is not None
+    for raw_line in proc.stdout:
+        line = raw_line.rstrip("\n")
+        print(line, flush=True)
+        tail_lines.append(line)
+        if len(tail_lines) > 80:
+            tail_lines.pop(0)
+    rc = proc.wait()
+    if rc != 0:
+        log(_dump_blender_diagnostics(frames_dir, manifest_path, tail_lines))
+        sys.exit(f"ERROR: Blender render failed with exit code {rc}.")
+    return tail_lines
+
+
+def collect_rendered_frames(
+    frames_dir: Path,
+    manifest_path: Path | None = None,
+    tail_lines: list[str] | None = None,
+) -> list[Path]:
+    files = sorted(
+        (p for p in frames_dir.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS),
+        key=lambda p: p.name,
+    ) if frames_dir.is_dir() else []
+
+    if not files and frames_dir.is_dir():
+        nested = sorted(
+            (p for p in frames_dir.rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_EXTS),
+            key=lambda p: str(p),
+        )
+        if nested:
+            log(f"WARN: Found {len(nested)} rendered frames in subfolder(s) under {frames_dir}; using them.")
+            files = nested
+
     if not files:
+        diag = _dump_blender_diagnostics(
+            frames_dir,
+            manifest_path or (BUILD_DIR / "manifest.json"),
+            tail_lines or [],
+        )
+        log(diag)
         sys.exit(f"ERROR: Blender produced zero frame images in {frames_dir}.")
     return files
 
@@ -1623,8 +1775,8 @@ def main(argv: list[str] | None = None) -> None:
         frames_dir=frames_dir,
         manifest_path=manifest_path,
     )
-    run_blender_render(manifest_path, frames_dir)
-    rendered_frames = collect_rendered_frames(frames_dir)
+    blender_tail = run_blender_render(manifest_path, frames_dir)
+    rendered_frames = collect_rendered_frames(frames_dir, manifest_path=manifest_path, tail_lines=blender_tail)
 
     out_mp4 = Path(args.out)
     composite_and_encode(
