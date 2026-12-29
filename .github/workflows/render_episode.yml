@@ -1,176 +1,96 @@
-name: Render 2.5D Episode
+name: Render 3D Episode
 
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "file (next episode JSON), auto (next topic via Gemini API), or test (~30s demo)"
-        required: true
+        description: "demo = ~30s test clip | file = JSON from episodes/"
         type: choice
         options:
+          - demo
           - file
-          - auto
-          - test
-        default: file
-      story_file:
-        description: "Use 'auto-next' for the next unrendered file in episodes/, or enter a path"
-        required: false
+        default: demo
+      story_path:
+        description: "Path to episode JSON (only used when mode = file)"
         type: string
-        default: "auto-next"
-      topic:
-        description: "Use 'auto-next' for the next line in topics.txt, or enter a topic (auto mode)"
-        required: false
-        type: string
-        default: "auto-next"
-  # Uncomment both lines below once you add more episodes (or switch default mode below to 'auto')
-  # schedule:
-  #   - cron: "0 1 * * 1,4"   # Mon & Thu at 01:00 UTC (09:00 AWST)
-
-permissions:
-  contents: write
-
-concurrency:
-  group: render-episode
-  cancel-in-progress: false
+        default: episodes/01-mystery-note.json
+      engine:
+        description: "workbench (fast CPU) or eevee (slower)"
+        type: choice
+        options:
+          - workbench
+          - eevee
+        default: workbench
+      scale:
+        description: "75 (faster test) or 100 (full 720p)"
+        type: choice
+        options:
+          - "75"
+          - "100"
+        default: "75"
+      render_fps:
+        description: "12 (fast, doubled to 24fps) or 24"
+        type: choice
+        options:
+          - "12"
+          - "24"
+        default: "12"
 
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      EP_MODE: ${{ github.event.inputs.mode || 'file' }}
-      STORY_FILE: ${{ github.event.inputs.story_file || 'auto-next' }}
-      TOPIC: ${{ github.event.inputs.topic || 'auto-next' }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    timeout-minutes: 60
+
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout repo
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v7
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: "3.11"
 
-      - name: Install FFmpeg and fonts
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - name: Install Blender, FFmpeg, fonts, and virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender ffmpeg fonts-dejavu-core espeak-ng xvfb
 
       - name: Install Python packages
         run: |
-          pip install pillow numpy edge-tts
-          if [ "$EP_MODE" = "auto" ]; then
-            pip install google-genai pydantic
-          fi
+          python3 -m pip install --upgrade pip
+          python3 -m pip install numpy pillow edge-tts gtts
 
-      - name: Pick next standalone episode and render
+      - name: Render episode
+        env:
+          MODE: ${{ inputs.mode }}
+          STORY_PATH: ${{ inputs.story_path }}
+          ENGINE: ${{ inputs.engine }}
+          SCALE: ${{ inputs.scale }}
+          RENDER_FPS: ${{ inputs.render_fps }}
         run: |
-          mkdir -p output episodes
-          touch episodes/done.txt episodes/done_topics.txt
-
-          slug() {
-            echo "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9-' '-' | sed 's/^-//;s/-$//' | cut -c1-45
-          }
-
-          HAS_VIDEO="false"
-          MARK_DONE_TYPE=""
-          MARK_DONE_VAL=""
-          OUT_NAME="episode"
-
-          if [ "$EP_MODE" = "test" ]; then
-            OUT_NAME="test-demo"
-            python make_episode.py --test --out "output/${OUT_NAME}.mp4"
-            HAS_VIDEO="true"
-
-          elif [ "$EP_MODE" = "auto" ]; then
-            SELECTED_TOPIC=""
-            if [ -n "$TOPIC" ] && [ "$TOPIC" != "auto-next" ]; then
-              SELECTED_TOPIC="$TOPIC"
-            elif [ -f topics.txt ]; then
-              while IFS= read -r line || [ -n "$line" ]; do
-                line="${line//$'\r'/}"
-                line="${line#"${line%%[![:space:]]*}"}"
-                line="${line%"${line##*[![:space:]]}"}"
-                [ -z "$line" ] && continue
-                case "$line" in \#*) continue ;; esac
-                if ! grep -Fxq -- "$line" episodes/done_topics.txt; then
-                  SELECTED_TOPIC="$line"
-                  break
-                fi
-              done < topics.txt
-            fi
-
-            if [ -z "$SELECTED_TOPIC" ]; then
-              echo "No unrendered topics found in topics.txt."
-            else
-              OUT_NAME="$(slug "$SELECTED_TOPIC")"
-              [ -z "$OUT_NAME" ] && OUT_NAME="episode"
-              echo "Rendering auto episode: $SELECTED_TOPIC"
-              python make_episode.py --mode auto --topic "$SELECTED_TOPIC" --tts edge --out "output/${OUT_NAME}.mp4"
-              HAS_VIDEO="true"
-              MARK_DONE_TYPE="topic"
-              MARK_DONE_VAL="$SELECTED_TOPIC"
-            fi
-
+          if [ "$MODE" = "file" ]; then
+            xvfb-run -a python3 make_episode.py \
+              --mode file \
+              --story "$STORY_PATH" \
+              --engine "$ENGINE" \
+              --render-fps "$RENDER_FPS" \
+              --scale "$SCALE" \
+              --tts edge \
+              --out output/episode.mp4
           else
-            SELECTED_FILE=""
-            if [ -n "$STORY_FILE" ] && [ "$STORY_FILE" != "auto-next" ]; then
-              SELECTED_FILE="$STORY_FILE"
-            else
-              while IFS= read -r f; do
-                [ -f "$f" ] || continue
-                if ! grep -Fxq -- "$f" episodes/done.txt; then
-                  SELECTED_FILE="$f"
-                  break
-                fi
-              done < <(find episodes -maxdepth 1 -type f -name '*.json' | sort)
-            fi
-
-            if [ -z "$SELECTED_FILE" ]; then
-              echo "No unrendered JSON files found in episodes/."
-            elif [ ! -f "$SELECTED_FILE" ]; then
-              echo "ERROR: Story file not found: $SELECTED_FILE"
-              exit 1
-            else
-              base="$(basename "$SELECTED_FILE" .json)"
-              OUT_NAME="$(slug "$base")"
-              [ -z "$OUT_NAME" ] && OUT_NAME="episode"
-              echo "Rendering file episode: $SELECTED_FILE"
-              python make_episode.py --mode file --story "$SELECTED_FILE" --tts edge --out "output/${OUT_NAME}.mp4"
-              HAS_VIDEO="true"
-              MARK_DONE_TYPE="file"
-              MARK_DONE_VAL="$SELECTED_FILE"
-            fi
+            xvfb-run -a python3 make_episode.py \
+              --mode demo \
+              --test \
+              --engine "$ENGINE" \
+              --render-fps "$RENDER_FPS" \
+              --scale "$SCALE" \
+              --tts edge \
+              --out output/episode.mp4
           fi
 
-          OUT_PATH="output/${OUT_NAME}.mp4"
-          CLEAN_VAL="$(printf '%s' "$MARK_DONE_VAL" | tr '\r\n' '  ')"
-          echo "HAS_VIDEO=${HAS_VIDEO}" >> "$GITHUB_ENV"
-          echo "OUT_NAME=${OUT_NAME}" >> "$GITHUB_ENV"
-          echo "OUT_PATH=${OUT_PATH}" >> "$GITHUB_ENV"
-          echo "MARK_DONE_TYPE=${MARK_DONE_TYPE}" >> "$GITHUB_ENV"
-          echo "MARK_DONE_VAL=${CLEAN_VAL}" >> "$GITHUB_ENV"
-
-      - name: Save finished MP4
-        if: env.HAS_VIDEO == 'true'
-        uses: actions/upload-artifact@v7
+      - name: Upload MP4 artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: episode-${{ env.OUT_NAME }}
-          path: ${{ env.OUT_PATH }}
-          archive: false
-          retention-days: 3
-
-      - name: Mark episode as rendered
-        if: env.HAS_VIDEO == 'true' && env.MARK_DONE_TYPE != ''
-        run: |
-          mkdir -p episodes
-          touch episodes/done.txt episodes/done_topics.txt
-          if [ "$MARK_DONE_TYPE" = "file" ]; then
-            grep -Fxq -- "$MARK_DONE_VAL" episodes/done.txt || printf '%s\n' "$MARK_DONE_VAL" >> episodes/done.txt
-            git add episodes/done.txt
-          elif [ "$MARK_DONE_TYPE" = "topic" ]; then
-            grep -Fxq -- "$MARK_DONE_VAL" episodes/done_topics.txt || printf '%s\n' "$MARK_DONE_VAL" >> episodes/done_topics.txt
-            git add episodes/done_topics.txt
-          fi
-          if ! git diff --cached --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "Mark rendered: ${OUT_NAME}"
-            git push
-          fi
+          name: episode-mp4
+          path: output/episode.mp4
+          retention-days: 14
