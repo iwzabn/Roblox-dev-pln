@@ -409,7 +409,16 @@ def synthesize_line(text: str, speaker: str, wav_path: Path, tts_engine: str) ->
         sf.write(str(raw_audio), np.concatenate(chunks), 24000, format="WAV")
     else:
         import edge_tts
+        import time
+for attempt in range(5):
+    try:
         edge_tts.Communicate(text, style["edge_voice"]).save_sync(str(raw_audio))
+        break
+    except Exception as e:
+        if attempt == 4:
+            raise
+        print(f"TTS blocked by Microsoft. Retrying in {2**attempt}s...")
+        time.sleep(2 ** attempt)
 
     # Normalize to 44.1 kHz mono PCM WAV + trailing breath pause
     subprocess.run(
