@@ -1,3 +1,9 @@
+"""
+make_episode.py - Automated Headless Blender 3D "What If..." Episode Builder.
+Generates expressive TTS voices, procedural SFX & tension music bed, runs Blender
+once for the entire episode, composites clean outlined subtitles / glowing title
+cards / rain / flashes / micro-shake, and exports a crisp 24fps H.264 MP4.
+"""
 import argparse
 import asyncio
 import json
@@ -14,342 +20,301 @@ import wave
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 # ---------- CONFIG ----------
 W, H = 1280, 720
-FPS = 24
+OUT_FPS = 24
 SR = 44100
-GAP_SEC = 0.35          # short natural pause after every line
-SPRITE_W, SPRITE_H = 320, 480
-EDGE_TIMEOUT_SEC = 30.0 # prevent a single stalled TTS request from hanging the runner
+EDGE_TIMEOUT_SEC = 30.0
 
 BASE_DIR = Path(__file__).parent.resolve()
-ROOMS_DIR = BASE_DIR / "rooms"
-MASKS_DIR = BASE_DIR / "masks"
-CHARS_DIR = BASE_DIR / "characters"
+BLENDER_SCRIPT = BASE_DIR / "blender_scene.py"
 BUILD_DIR = BASE_DIR / "build"
 OUT_DIR = BASE_DIR / "output"
 
-# Coordinates = top-left corner of a 320x480 character sprite on 1280x720
-SLOT_POS = {
-    "left_seat": (175, 165),
-    "right_seat": (785, 165),
-    "left_stand": (150, 175),
-    "center_stand": (480, 175),
-    "right_stand": (810, 175),
-}
+DARK_MOODS = {"storm", "night_neon", "lab_alert", "gold_epic"}
+BRIGHT_MOODS = {"morning", "day"}
 
-# Speaker colors + default voices (edge-tts with fallbacks, and Kokoro)
-CAST_STYLE = {
-    "MIA": {
-        "tag_color": (255, 118, 138),
-        "shirt": (92, 130, 214),
-        "hair": (68, 44, 34),
-        "skin": (244, 206, 178),
-        "edge_voice": "en-US-AriaNeural",
-        "edge_voices": [
-            "en-US-AriaNeural",
-            "en-US-JennyNeural",
-            "en-US-AvaNeural",
-            "en-GB-SoniaNeural",
-            "en-AU-NatashaNeural",
-        ],
-        "kokoro_voice": "af_heart",
-    },
-    "LEO": {
-        "tag_color": (86, 198, 160),
-        "shirt": (214, 118, 72),
-        "hair": (38, 34, 42),
-        "skin": (222, 178, 144),
-        "edge_voice": "en-US-GuyNeural",
-        "edge_voices": [
-            "en-US-GuyNeural",
-            "en-US-ChristopherNeural",
-            "en-US-AndrewNeural",
-            "en-GB-RyanNeural",
-            "en-AU-WilliamNeural",
-        ],
-        "kokoro_voice": "am_fenrir",
-    },
+# Locked voice profiles matching fast, crisp "What If..." story channels
+VOICE_PROFILES = {
     "NARRATOR": {
-        "tag_color": (250, 204, 92),
-        "shirt": (120, 120, 130),
-        "hair": (60, 60, 60),
-        "skin": (235, 205, 180),
-        "edge_voice": "en-US-AndrewNeural",
         "edge_voices": [
             "en-US-AndrewNeural",
+            "en-US-BrianNeural",
             "en-US-ChristopherNeural",
-            "en-US-EricNeural",
             "en-US-GuyNeural",
-            "en-GB-RyanNeural",
+            "en-US-EricNeural",
         ],
         "kokoro_voice": "bm_george",
+        "prosody": {
+            "normal": ("+6%", "-2Hz"),
+            "dramatic": ("+0%", "-4Hz"),
+            "hype": ("+10%", "+1Hz"),
+            "title": ("+6%", "-1Hz"),
+            "list": ("+12%", "-1Hz"),
+            "twist": ("-2%", "-4Hz"),
+            "punchline": ("-3%", "-2Hz"),
+            "fast": ("+11%", "+0Hz"),
+        },
+    },
+    "KAI": {
+        "edge_voices": [
+            "en-US-BrianNeural",
+            "en-US-AndrewNeural",
+            "en-US-GuyNeural",
+        ],
+        "kokoro_voice": "am_fenrir",
+        "prosody": {
+            "normal": ("+6%", "+4Hz"),
+            "shock": ("+12%", "+8Hz"),
+            "dramatic": ("+2%", "+2Hz"),
+            "punchline": ("+4%", "+3Hz"),
+        },
+    },
+    "NOVA": {
+        "edge_voices": [
+            "en-US-AriaNeural",
+            "en-US-AvaNeural",
+            "en-US-JennyNeural",
+            "en-US-EmmaNeural",
+        ],
+        "kokoro_voice": "af_heart",
+        "prosody": {
+            "normal": ("+8%", "+2Hz"),
+            "shock": ("+12%", "+6Hz"),
+            "punchline": ("+10%", "+5Hz"),
+            "dramatic": ("+2%", "+0Hz"),
+        },
+    },
+    "JAX": {
+        "edge_voices": [
+            "en-US-GuyNeural",
+            "en-US-EricNeural",
+            "en-US-RogerNeural",
+        ],
+        "kokoro_voice": "am_fenrir",
+        "prosody": {
+            "normal": ("+8%", "+2Hz"),
+            "shock": ("+14%", "+5Hz"),
+            "punchline": ("+6%", "+2Hz"),
+        },
+    },
+    "DOC": {
+        "edge_voices": [
+            "en-US-ChristopherNeural",
+            "en-US-RogerNeural",
+            "en-US-EricNeural",
+        ],
+        "kokoro_voice": "bm_george",
+        "prosody": {
+            "normal": ("-2%", "-4Hz"),
+            "dramatic": ("-6%", "-6Hz"),
+            "shock": ("+6%", "+0Hz"),
+        },
     },
 }
-
-ROOM_DEFAULTS = {
-    "classroom_wide": {"plate": "classroom_wide.mp4", "mask": "classroom_desk_front.png"},
-    "hallway": {"plate": "hallway.mp4", "mask": None},
-}
+SPEAKER_ALIASES = {"MIA": "NOVA", "LEO": "JAX", "SCIENTIST": "DOC", "TEACHER": "DOC"}
+_KOKORO_PIPELINE = None
 
 
 # ---------- UTILITIES ----------
 def log(msg: str):
-    """Print immediately so GitHub Actions shows live progress."""
     print(msg, flush=True)
 
 
-def check_ffmpeg():
+def check_bins(need_blender: bool = True):
     if not shutil.which("ffmpeg"):
-        sys.exit("ERROR: ffmpeg not found on PATH. Install FFmpeg and restart your terminal.")
+        sys.exit("ERROR: ffmpeg not found on PATH.")
+    if need_blender and not shutil.which("blender"):
+        sys.exit("ERROR: blender not found on PATH. Install Blender in your workflow/machine.")
 
 
-def load_font(size: int):
+def resolve_speaker(raw: str) -> str:
+    sp = str(raw or "NARRATOR").upper().strip()
+    sp = SPEAKER_ALIASES.get(sp, sp)
+    return sp if sp in VOICE_PROFILES else "NARRATOR"
+
+
+def load_font(size: int, heavy: bool = True):
     candidates = [
-        "C:/Windows/Fonts/segoeuib.ttf",
-        "C:/Windows/Fonts/arialbd.ttf",
-        "C:/Windows/Fonts/arial.ttf",
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Impact.ttf",
+        "C:/Windows/Fonts/impact.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
     ]
+    if heavy:
+        for p in candidates:
+            if "Impact" in p and os.path.exists(p):
+                return ImageFont.truetype(p, size)
     for path in candidates:
         if os.path.exists(path):
             return ImageFont.truetype(path, size)
     return ImageFont.load_default()
 
 
-# ---------- STARTER PLACEHOLDER ASSETS ----------
-def _save_zoom_loop(img: Image.Image, out_mp4: Path, seconds: float = 5.0):
-    """Turn a slightly oversized room illustration into a gentle drifting MP4 loop."""
-    total = int(seconds * FPS)
-    big_w, big_h = img.size
-    enc = subprocess.Popen(
-        [
-            "ffmpeg", "-y", "-v", "error",
-            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
-            "-i", "-",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-            str(out_mp4),
-        ],
-        stdin=subprocess.PIPE,
-    )
-    for i in range(total):
-        # Smooth back-and-forth gentle push-in so the loop never jumps
-        phase = 0.5 - 0.5 * math.cos(2 * math.pi * i / total)
-        crop_w = int(big_w - phase * 64)
-        crop_h = int(crop_w * H / W)
-        x0 = (big_w - crop_w) // 2 + int(math.sin(2 * math.pi * i / total) * 14)
-        y0 = (big_h - crop_h) // 2
-        x0 = max(0, min(big_w - crop_w, x0))
-        y0 = max(0, min(big_h - crop_h, y0))
-        frame = img.crop((x0, y0, x0 + crop_w, y0 + crop_h)).resize((W, H), Image.Resampling.LANCZOS)
-        enc.stdin.write(frame.tobytes())
-    enc.stdin.close()
-    if enc.wait() != 0:
-        raise RuntimeError(f"Failed creating room loop {out_mp4}")
+def auto_pause_sec(shot: dict) -> float:
+    if "pause" in shot and shot["pause"] is not None:
+        return max(0.05, min(1.2, float(shot["pause"])))
+    beat = str(shot.get("beat", "")).lower().strip()
+    if beat == "list":
+        return 0.11
+    if beat == "fast":
+        return 0.16
+    if beat in ("twist", "title"):
+        return 0.42
+    if beat == "punchline":
+        return 0.36
+    words = len(str(shot.get("text", "")).split())
+    if words <= 4:
+        return 0.15
+    if str(shot.get("title_card", "")).strip():
+        return 0.45
+    return 0.22
 
 
-def _draw_classroom_assets():
-    bw, bh = 1408, 792
-    img = Image.new("RGB", (bw, bh), (235, 226, 206))
-    d = ImageDraw.Draw(img)
-    # Walls, floor, baseboard
-    d.rectangle([0, 0, bw, 460], fill=(238, 229, 208))
-    d.rectangle([0, 445, bw, 470], fill=(168, 134, 96))
-    d.rectangle([0, 470, bw, bh], fill=(196, 162, 118))
-    for fx in range(0, bw, 120):
-        d.line([(fx, 470), (fx - 90, bh)], fill=(176, 142, 98), width=3)
-    # Windows on left
-    for wx in (60, 260):
-        d.rectangle([wx, 90, wx + 150, 340], fill=(182, 222, 245), outline=(145, 118, 86), width=10)
-        d.line([(wx + 75, 90), (wx + 75, 340)], fill=(145, 118, 86), width=6)
-        d.line([(wx, 215), (wx + 150, 215)], fill=(145, 118, 86), width=6)
-    # Whiteboard center
-    d.rounded_rectangle([470, 95, 1020, 345], radius=12, fill=(248, 250, 246), outline=(120, 132, 142), width=10)
-    f_board = load_font(34)
-    d.text((545, 155), "Welcome, Room 7!", fill=(45, 62, 82), font=f_board)
-    d.text((545, 210), "Be someone's good day.", fill=(74, 118, 108), font=load_font(26))
-    # Bulletin poster right
-    d.rectangle([1090, 120, 1320, 330], fill=(198, 148, 100), outline=(112, 80, 52), width=8)
-    d.rectangle([1118, 148, 1202, 240], fill=(252, 236, 142))
-    d.rectangle([1218, 170, 1295, 260], fill=(172, 226, 206))
-    # Back row desks hint
-    for dx in (240, 820):
-        d.rectangle([dx, 395, dx + 260, 425], fill=(166, 120, 76), outline=(92, 64, 38), width=4)
-    _save_zoom_loop(img, ROOMS_DIR / "classroom_wide.mp4")
-
-    # Foreground occlusion mask (wooden desk fronts hiding seated characters' laps)
-    mask = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    md = ImageDraw.Draw(mask)
-    for dx in (120, 730):
-        # Desk top edge + front panel
-        md.rounded_rectangle([dx, 448, dx + 430, 480], radius=8, fill=(196, 142, 84, 255), outline=(78, 52, 30, 255), width=5)
-        md.rectangle([dx + 16, 480, dx + 414, 595], fill=(168, 118, 66, 255), outline=(78, 52, 30, 255), width=5)
-        # Cute notebook prop on desk
-        md.polygon([(dx + 60, 452), (dx + 145, 452), (dx + 155, 474), (dx + 50, 474)], fill=(250, 248, 236, 255), outline=(80, 80, 80, 255))
-    mask.save(MASKS_DIR / "classroom_desk_front.png")
-
-
-def _draw_hallway_asset():
-    bw, bh = 1408, 792
-    img = Image.new("RGB", (bw, bh), (218, 226, 234))
-    d = ImageDraw.Draw(img)
-    d.rectangle([0, 0, bw, 460], fill=(214, 222, 232))
-    d.rectangle([0, 460, bw, bh], fill=(164, 170, 178))
-    # Locker bank left & right
-    for lx in list(range(60, 480, 100)) + list(range(920, 1320, 100)):
-        d.rectangle([lx, 120, lx + 92, 460], fill=(82, 122, 168), outline=(42, 62, 88), width=5)
-        for vy in (160, 178, 196):
-            d.line([(lx + 18, vy), (lx + 74, vy)], fill=(42, 62, 88), width=4)
-        d.ellipse([lx + 72, 285, lx + 82, 295], fill=(224, 224, 210))
-    # Center double door
-    d.rectangle([575, 110, 835, 460], fill=(182, 148, 106), outline=(72, 54, 34), width=8)
-    d.line([(705, 110), (705, 460)], fill=(72, 54, 34), width=6)
-    d.rectangle([600, 150, 680, 280], fill=(176, 216, 236), outline=(72, 54, 34), width=4)
-    d.rectangle([730, 150, 810, 280], fill=(176, 216, 236), outline=(72, 54, 34), width=4)
-    # Ceiling lights
-    for cx in (220, 704, 1188):
-        d.rounded_rectangle([cx - 90, 26, cx + 90, 56], radius=8, fill=(252, 250, 230), outline=(170, 176, 184), width=3)
-    _save_zoom_loop(img, ROOMS_DIR / "hallway.mp4")
-
-
-def _draw_character_sprite(char_id: str, pose: str, eyes: str, mouth: str) -> Image.Image:
-    st = CAST_STYLE[char_id]
-    img = Image.new("RGBA", (SPRITE_W, SPRITE_H), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    ol = (30, 28, 34, 255)
-    cx = SPRITE_W // 2
-
-    # Ground shadow (only visible for standing sprites in hallway)
-    if pose == "stand":
-        d.ellipse([cx - 88, 434, cx + 88, 466], fill=(20, 24, 30, 85))
-        # Legs
-        d.rounded_rectangle([cx - 52, 340, cx - 10, 446], radius=14, fill=(56, 62, 78, 255), outline=ol, width=6)
-        d.rounded_rectangle([cx + 10, 340, cx + 52, 446], radius=14, fill=(56, 62, 78, 255), outline=ol, width=6)
-    else:
-        # Seated lower body tucked behind desk
-        d.rounded_rectangle([cx - 66, 330, cx + 66, 405], radius=18, fill=(56, 62, 78, 255), outline=ol, width=6)
-
-    # Torso / hoodie
-    d.rounded_rectangle([cx - 78, 206, cx + 78, 362], radius=30, fill=st["shirt"] + (255,), outline=ol, width=7)
-    # Arms
-    d.rounded_rectangle([cx - 106, 224, cx - 64, 336], radius=20, fill=st["shirt"] + (255,), outline=ol, width=6)
-    d.rounded_rectangle([cx + 64, 224, cx + 106, 336], radius=20, fill=st["shirt"] + (255,), outline=ol, width=6)
-    # Hands
-    d.ellipse([cx - 102, 322, cx - 68, 356], fill=st["skin"] + (255,), outline=ol, width=5)
-    d.ellipse([cx + 68, 322, cx + 102, 356], fill=st["skin"] + (255,), outline=ol, width=5)
-
-    # Back hair (slightly longer for Mia)
-    if char_id == "MIA":
-        d.rounded_rectangle([cx - 86, 54, cx + 86, 224], radius=42, fill=st["hair"] + (255,), outline=ol, width=7)
-
-    # Head
-    d.ellipse([cx - 78, 56, cx + 78, 218], fill=st["skin"] + (255,), outline=ol, width=7)
-
-    # Front hair cap
-    d.chord([cx - 82, 46, cx + 82, 178], start=180, end=360, fill=st["hair"] + (255,), outline=ol, width=7)
-
-    # Eyes & brows
-    ey = 136
-    for ex in (cx - 30, cx + 30):
-        if eyes == "blink":
-            d.line([(ex - 13, ey + 2), (ex + 13, ey + 2)], fill=ol, width=6)
-        elif eyes == "happy":
-            d.arc([ex - 14, ey - 8, ex + 14, ey + 14], start=190, end=350, fill=ol, width=6)
-        else:
-            d.ellipse([ex - 9, ey - 10, ex + 9, ey + 10], fill=ol)
-            d.ellipse([ex - 4, ey - 7, ex + 1, ey - 2], fill=(255, 255, 255, 255))
-
-    if eyes == "worried":
-        d.line([(cx - 44, ey - 18), (cx - 18, ey - 26)], fill=ol, width=5)
-        d.line([(cx + 18, ey - 26), (cx + 44, ey - 18)], fill=ol, width=5)
-    elif eyes == "open":
-        d.line([(cx - 42, ey - 22), (cx - 18, ey - 22)], fill=ol, width=5)
-        d.line([(cx + 18, ey - 22), (cx + 42, ey - 22)], fill=ol, width=5)
-
-    # Mouth
-    my = 178
-    if mouth == "open":
-        d.ellipse([cx - 14, my - 9, cx + 14, my + 12], fill=(168, 56, 66, 255), outline=ol, width=5)
-    else:
-        if eyes == "worried":
-            d.arc([cx - 18, my, cx + 18, my + 20], start=195, end=345, fill=ol, width=5)
-        elif eyes == "happy":
-            d.arc([cx - 20, my - 12, cx + 20, my + 12], start=10, end=170, fill=ol, width=5)
-        else:
-            d.line([(cx - 16, my + 2), (cx + 16, my + 2)], fill=ol, width=5)
-    return img
-
-
-def ensure_starter_assets():
-    for folder in (ROOMS_DIR, MASKS_DIR, CHARS_DIR, BUILD_DIR, OUT_DIR):
-        folder.mkdir(parents=True, exist_ok=True)
-    if not (ROOMS_DIR / "classroom_wide.mp4").exists() or not (MASKS_DIR / "classroom_desk_front.png").exists():
-        log("Creating placeholder classroom 2.5D room loop + desk mask...")
-        _draw_classroom_assets()
-    if not (ROOMS_DIR / "hallway.mp4").exists():
-        log("Creating placeholder hallway 2.5D room loop...")
-        _draw_hallway_asset()
-    for char_id in ("MIA", "LEO"):
-        cdir = CHARS_DIR / char_id.lower()
-        cdir.mkdir(parents=True, exist_ok=True)
-        for pose in ("stand", "sit"):
-            for eyes in ("open", "blink", "worried", "happy"):
-                for mouth in ("closed", "open"):
-                    p = cdir / f"{pose}_{eyes}_{mouth}.png"
-                    if not p.exists():
-                        _draw_character_sprite(char_id, pose, eyes, mouth).save(p)
-
-
-def load_sprite(char_id: str, pose: str, eyes: str, mouth: str) -> Image.Image:
-    cdir = CHARS_DIR / char_id.lower()
-    for candidate in (
-        f"{pose}_{eyes}_{mouth}.png",
-        f"{pose}_open_{mouth}.png",
-        f"{pose}_open_closed.png",
-        "stand_open_closed.png",
-    ):
-        p = cdir / candidate
-        if p.exists():
-            return Image.open(p).convert("RGBA")
-    raise FileNotFoundError(f"No sprite found for {char_id} in {cdir}")
-
-
-# ---------- STORY GENERATION ----------
+# ---------- BUILT-IN TEST DEMO (~30s original "What If..." clip) ----------
 def build_demo_story(quick_test: bool) -> dict:
     shots = [
-        {"room": "classroom_wide", "speaker": "NARRATOR", "text": "Room Seven was always quiet before the first bell, except for the squeak of desk chair four.", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "worried"}]},
-        {"room": "classroom_wide", "speaker": "MIA", "text": "Okay, breathe. First day in a new school. Just sit near the window and don't trip on your own backpack.", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "worried"}]},
-        {"room": "hallway", "speaker": "LEO", "text": "Wait, I definitely grabbed the wrong locker schedule. Room Seven... left door, right door?", "cast": [{"id": "LEO", "slot": "center_stand", "pose": "stand", "eyes": "worried"}]},
-        {"room": "classroom_wide", "speaker": "LEO", "text": "Hey! Is anyone sitting here, or is this seat officially reserved for someone invisible?", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "open"}, {"id": "LEO", "slot": "right_seat", "pose": "sit", "eyes": "happy"}]},
-        {"room": "classroom_wide", "speaker": "MIA", "text": "Unless my backpack counts as a transfer student, it's all yours.", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "happy"}, {"id": "LEO", "slot": "right_seat", "pose": "sit", "eyes": "happy"}]},
-        {"room": "classroom_wide", "speaker": "NARRATOR", "text": "And that was how a very awkward Monday turned into the weirdest treasure hunt the school had ever seen.", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "happy"}, {"id": "LEO", "slot": "right_seat", "pose": "sit", "eyes": "happy"}]},
+        {
+            "room": "bedroom_window",
+            "mood": "storm",
+            "camera": "low_hero",
+            "speaker": "NARRATOR",
+            "beat": "dramatic",
+            "sfx": "whoosh",
+            "badge": "3:00 AM",
+            "text": "The worst blackout in the city just hit your street.",
+            "cast": [{"id": "KAI", "slot": "center", "action": "shock", "eyes": "shock"}],
+        },
+        {
+            "room": "bedroom_window",
+            "mood": "storm",
+            "camera": "closeup_face",
+            "speaker": "NARRATOR",
+            "beat": "fast",
+            "text": "Your lamp blinks out. And your shadow stays standing.",
+            "cast": [{"id": "KAI", "slot": "center", "action": "idle", "eyes": "worried"}],
+        },
+        {
+            "room": "bedroom_window",
+            "mood": "storm",
+            "camera": "over_shoulder",
+            "speaker": "NARRATOR",
+            "beat": "twist",
+            "sfx": "thunder",
+            "flash": True,
+            "shake": True,
+            "text": "Then something forty feet tall leans down past your window.",
+            "cast": [
+                {"id": "KAI", "slot": "left", "action": "shock", "eyes": "shock", "rot_z": 160},
+                {"id": "TITAN", "slot": "window_outside", "action": "loom", "eyes": "angry"},
+            ],
+        },
+        {
+            "room": "city_street",
+            "mood": "gold_epic",
+            "camera": "title_wide",
+            "speaker": "NARRATOR",
+            "beat": "title",
+            "sfx": "boom",
+            "title_card": "WHAT IF EVERY|SHADOW|OBEYED YOU?",
+            "text": "What if every shadow in the world obeyed your voice?",
+            "cast": [
+                {"id": "KAI", "slot": "center", "action": "reach", "eyes": "open"},
+                {"id": "TITAN", "slot": "titan_far", "action": "loom", "eyes": "open"},
+            ],
+        },
+        {
+            "room": "city_street",
+            "mood": "night_neon",
+            "camera": "montage_snap",
+            "speaker": "NARRATOR",
+            "beat": "list",
+            "sfx": "whoosh",
+            "text": "Storm clouds.",
+            "cast": [{"id": "ENTITY", "variant": "storm", "slot": "center", "action": "float", "eyes": "angry"}],
+        },
+        {
+            "room": "rooftop",
+            "mood": "gold_epic",
+            "camera": "montage_snap",
+            "speaker": "NARRATOR",
+            "beat": "list",
+            "sfx": "whoosh",
+            "text": "Solar flares.",
+            "cast": [{"id": "ENTITY", "variant": "solar", "slot": "center", "action": "float", "eyes": "open"}],
+        },
+        {
+            "room": "lab_interior",
+            "mood": "lab_alert",
+            "camera": "dutch_twist",
+            "speaker": "NARRATOR",
+            "beat": "twist",
+            "sfx": "boom",
+            "shake": True,
+            "text": "Every towering silhouette kneeling in silence before sunrise.",
+            "cast": [
+                {"id": "ENTITY", "variant": "crimson", "slot": "left", "action": "float", "eyes": "open"},
+                {"id": "ENTITY", "variant": "shadow", "slot": "right", "action": "float", "eyes": "open"},
+            ],
+        },
+        {
+            "room": "city_street",
+            "mood": "morning",
+            "camera": "street_reveal",
+            "speaker": "NARRATOR",
+            "beat": "punchline",
+            "sfx": "ding",
+            "music_cut": True,
+            "text": "Until morning hits... and they forget to park.",
+            "cast": [{"id": "KAI", "slot": "center", "action": "wave", "eyes": "happy"}],
+        },
+        {
+            "room": "city_street",
+            "mood": "morning",
+            "camera": "closeup_face",
+            "speaker": "NOVA",
+            "beat": "punchline",
+            "sfx": "pop",
+            "text": "Kai! Why is a skyscraper standing in my driveway?",
+            "cast": [
+                {"id": "NOVA", "slot": "left", "action": "shock", "eyes": "shock"},
+                {"id": "KAI", "slot": "right", "action": "idle", "eyes": "smug"},
+            ],
+        },
     ]
-    if quick_test:
-        return {"title": "Save Me a Seat (Test)", "shots": shots}
-    log("TIP: Demo mode creates a short sample. Use --mode file or --mode auto for full 10-12 minute episodes.")
-    return {"title": "Save Me a Seat (Demo)", "shots": shots}
+    return {"title": "What If Every Shadow Obeyed You? (3D Test)", "shots": shots}
 
 
+# ---------- ORIGINAL "WHAT IF..." STORY GENERATOR ----------
 def generate_long_story_with_gemini(topic: str, target_min: float, target_max: float) -> dict:
-    """Generates a 4-act 10-12 minute episode (~1,500-1,850 spoken words) via Gemini API."""
     from google import genai
     from pydantic import BaseModel, Field
 
     class CastMember(BaseModel):
-        id: str = Field(description="MIA or LEO")
-        slot: str = Field(description="left_seat, right_seat, left_stand, center_stand, or right_stand")
-        pose: str = Field(description="sit or stand")
-        eyes: str = Field(description="open, worried, or happy")
+        id: str = Field(description="KAI, NOVA, JAX, DOC, TITAN, or ENTITY")
+        slot: str = Field(description="center, left, right, window_outside, titan_far, back_center, pod, left_seat, or right_seat")
+        action: str = Field(default="idle", description="idle, talk, shock, wave, point, reach, cheer, walk, sit, loom, or float")
+        eyes: str = Field(default="open", description="open, worried, happy, shock, angry, or smug")
+        variant: str = Field(default="", description="Only for ENTITY: storm, solar, ocean, crimson, or shadow")
 
     class Shot(BaseModel):
-        room: str = Field(description="classroom_wide or hallway")
-        speaker: str = Field(description="MIA, LEO, or NARRATOR")
-        text: str = Field(description="Natural spoken line, 1-2 sentences (14-28 words).")
+        room: str = Field(description="bedroom_window, city_street, lab_interior, classroom, hallway, or rooftop")
+        mood: str = Field(description="storm, night_neon, morning, day, sunset, lab_alert, or gold_epic")
+        camera: str = Field(description="wide_push, low_hero, over_shoulder, closeup_face, dutch_twist, orbit_left, orbit_right, whip_pan, title_wide, montage_snap, or street_reveal")
+        speaker: str = Field(description="NARRATOR, KAI, NOVA, JAX, or DOC")
+        beat: str = Field(default="normal", description="normal, dramatic, hype, title, list, fast, twist, or punchline")
+        sfx: str = Field(default="", description="Optional: whoosh, boom, thunder, stone, chime, riser, alarm, ding, pop, or comic_boop")
+        badge: str = Field(default="", description="Optional tiny corner label e.g. '3:00 AM' or 'DAY 1'")
+        title_card: str = Field(default="", description="Only on title reveal shot: 2-3 lines separated by '|', last line is punchline word")
+        flash: bool = Field(default=False)
+        shake: bool = Field(default=False)
+        music_cut: bool = Field(default=False)
+        text: str = Field(description="Punchy spoken line, 2-22 words. Vary rhythm!")
         cast: list[CastMember]
 
     class ActScript(BaseModel):
@@ -357,31 +322,52 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
 
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
-        sys.exit("ERROR: Set GEMINI_API_KEY environment variable first (or use --mode file / demo).")
+        sys.exit("ERROR: Set GEMINI_API_KEY first (or use --mode file / --test).")
 
     client = genai.Client(api_key=api_key)
     model_id = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
-    target_words = int(((target_min + target_max) / 2) * 150)  # ~150 wpm => ~1,650 words for 11 min
-    words_per_act = max(250, target_words // 4)
+    target_words = int(((target_min + target_max) / 2) * 155)
+    words_per_act = max(280, target_words // 4)
 
     acts = [
-        ("Act 1: Hook & Setup", "Introduce the problem fast in the first 30 seconds and raise a clear mystery or goal."),
-        ("Act 2: Rising Complications", "Mia and Leo try solving it, run into a funny setback, and uncover a surprising clue."),
-        ("Act 3: Midpoint Twist", "Everything they assumed flips upside down and the stakes rise."),
-        ("Act 4: Climax & Warm Ending", "Resolve the mystery cleanly with a satisfying payoff and a quick closing beat."),
+        (
+            "Act 1: Cold Open Hook & Title Drop",
+            "Drop straight into second-person present tense ('You...') at the craziest moment in line 1! "
+            "Escalate over 4-5 snappy shots in storm/night_neon, flash a dramatic reveal with TITAN/ENTITY, "
+            "hit the stacked title_card ('WHAT IF...|...|...?') with camera='title_wide' and sfx='boom', "
+            "follow with a rapid 3-4 shot beat='list' montage, then snap mood to 'morning' with music_cut=true and a funny NOVA reaction undercut!",
+        ),
+        (
+            "Act 2: Testing the Rules & Escalation",
+            "KAI tests the weird rules in classroom, lab_interior, and city_street with NOVA and JAX reacting. "
+            "Mix funny everyday consequences with rising mystery clues.",
+        ),
+        (
+            "Act 3: Midpoint Twist & Stakes Spike",
+            "A sharp twist flips everything upside down (DOC warns of the real danger, TITAN or ENTITY returns). "
+            "Switch lighting to lab_alert/storm/sunset and use dutch_twist & low_hero cameras.",
+        ),
+        (
+            "Act 4: Climax, Payoff & Final Joke",
+            "KAI, NOVA, and JAX solve the crisis on rooftop/city_street in a big gold_epic visual climax, "
+            "followed by a bright morning snap and one last short comedic reaction beat.",
+        ),
     ]
+
     all_shots = []
     recap = ""
-    for idx, (act_name, act_goal) in enumerate(acts, start=1):
+    for act_name, act_goal in acts:
         log(f"Writing {act_name} (~{words_per_act} words) with {model_id}...")
         prompt = (
-            f"Write {act_name} of a fun, wholesome, original school-story YouTube episode titled around: '{topic}'.\n"
-            f"Goal for this act: {act_goal}\n"
-            f"Target spoken length for THIS ACT: roughly {words_per_act} words across 22-30 shots.\n"
-            f"Previous act recap: {recap or 'None (this is the opening).'}\n"
-            "Rules: Use only characters MIA and LEO (plus NARRATOR). Keep dialogue punchy and varied. "
-            "Use 'classroom_wide' with seated slots (left_seat/right_seat, pose='sit') OR 'hallway' with "
-            "standing slots (left_stand/center_stand/right_stand, pose='stand'). Never repeat the same room for more than 6 shots straight."
+            f"Write {act_name} for a 100% ORIGINAL high-concept 'What If...' 3D animated YouTube story video about: '{topic}'.\n"
+            f"Goal: {act_goal}\n"
+            f"Target spoken length for THIS ACT: ~{words_per_act} words across 26-34 fast, punchy shots.\n"
+            f"Previous act recap: {recap or 'None (start immediately with the hook!).'}\n"
+            "Cast consistency: KAI is ALWAYS the recurring hero protagonist ('you' in narration). "
+            "NOVA is his sharp sarcastic friend. JAX is his hype friend. DOC is scientist/teacher. "
+            "Use TITAN for towering silhouettes and ENTITY (with variant) for cosmic/mythic moments. "
+            "Never keep the same room + camera for more than 2 shots in a row. "
+            "Keep sentences short, visual, original, and kid/teen-friendly."
         )
         interaction = client.interactions.create(
             model=model_id,
@@ -393,50 +379,55 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
             },
         )
         act = ActScript.model_validate_json(interaction.output_text)
-        act_dicts = [s.model_dump() for s in act.shots]
-        all_shots.extend(act_dicts)
-        recap = " ".join(s["text"] for s in act_dicts[-4:])
+        dicts = [s.model_dump() for s in act.shots]
+        all_shots.extend(dicts)
+        recap = " ".join(s["text"] for s in dicts[-4:])
 
     story = {"title": topic, "shots": all_shots}
+    BUILD_DIR.mkdir(parents=True, exist_ok=True)
     out_json = BUILD_DIR / "story.json"
     out_json.write_text(json.dumps(story, indent=2), encoding="utf-8")
-    log(f"Saved {len(all_shots)} shots to {out_json} (edit this file anytime before re-rendering).")
+    log(f"Saved {len(all_shots)} shots to {out_json}.")
     return story
 
 
-# ---------- TTS + AUDIO ANALYSIS ----------
-_KOKORO_PIPELINE = None
-
-
-def _write_silence_wav(wav_path: Path, seconds: float = 1.0) -> float:
-    silence = np.zeros(max(1, int(round(SR * seconds))), dtype=np.int16)
+# ---------- TTS + AUDIO ENVELOPE ----------
+def _write_silence_wav(wav_path: Path, seconds: float = 0.8) -> float:
+    samples = np.zeros(max(1, int(round(SR * seconds))), dtype=np.int16)
     with wave.open(str(wav_path), "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(SR)
-        wf.writeframes(silence.tobytes())
-    return len(silence) / float(SR)
+        wf.writeframes(samples.tobytes())
+    return len(samples) / float(SR)
 
 
-def _normalize_audio_to_wav(raw_audio: Path, wav_path: Path) -> float:
-    """Normalize any audio file to 44.1 kHz mono PCM WAV + trailing breath pause."""
+def _normalize_to_wav(raw_path: Path, wav_path: Path, pad_sec: float) -> float:
     subprocess.run(
         [
-            "ffmpeg", "-y", "-v", "error", "-i", str(raw_audio),
-            "-af", f"apad=pad_dur={GAP_SEC}",
+            "ffmpeg", "-y", "-v", "error", "-i", str(raw_path),
+            "-af", f"apad=pad_dur={pad_sec:.3f}",
             "-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le",
             str(wav_path),
         ],
         check=True,
     )
-    raw_audio.unlink(missing_ok=True)
+    raw_path.unlink(missing_ok=True)
     with wave.open(str(wav_path), "rb") as wf:
         return wf.getnframes() / float(wf.getframerate())
 
 
-async def _edge_save_async(text: str, voice: str, out_path: Path):
+async def _edge_save(text: str, voice: str, out_path: Path, rate=None, pitch=None):
     import edge_tts
-    comm = edge_tts.Communicate(text=text, voice=voice)
+    if rate or pitch:
+        kwargs = {"text": text, "voice": voice}
+        if rate:
+            kwargs["rate"] = rate
+        if pitch:
+            kwargs["pitch"] = pitch
+        comm = edge_tts.Communicate(**kwargs)
+    else:
+        comm = edge_tts.Communicate(text=text, voice=voice)
     await asyncio.wait_for(comm.save(str(out_path)), timeout=EDGE_TIMEOUT_SEC)
 
 
@@ -454,28 +445,30 @@ def _try_gtts(text: str, raw_mp3: Path) -> bool:
 
 
 def _try_espeak(text: str, raw_wav: Path) -> bool:
-    for bin_name in ("espeak-ng", "espeak"):
-        exe = shutil.which(bin_name)
+    for b in ("espeak-ng", "espeak"):
+        exe = shutil.which(b)
         if exe:
             try:
-                subprocess.run([exe, "-s", "160", "-w", str(raw_wav), text], check=True)
+                subprocess.run([exe, "-s", "168", "-w", str(raw_wav), text], check=True)
                 return raw_wav.exists() and raw_wav.stat().st_size > 200
             except Exception as exc:
-                log(f"  [TTS] {bin_name} backup failed: {exc}")
+                log(f"  [TTS] {b} failed: {exc}")
     return False
 
 
-def synthesize_line(text: str, speaker: str, wav_path: Path, tts_engine: str) -> float:
-    """Create a 44.1 kHz mono PCM WAV with a short trailing pause and return exact duration (s)."""
-    style = CAST_STYLE.get(speaker.upper(), CAST_STYLE["NARRATOR"])
+def synthesize_line(text: str, speaker: str, beat: str, pause_sec: float, wav_path: Path, tts_engine: str) -> float:
+    sp = resolve_speaker(speaker)
+    prof = VOICE_PROFILES[sp]
+    pros = prof["prosody"].get(beat, prof["prosody"].get("normal", ("+6%", "-2Hz")))
+    rate_str, pitch_str = pros
     raw_mp3 = wav_path.with_suffix(".mp3")
     raw_wav = wav_path.with_suffix(".raw.wav")
     text = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text or "")).strip()
 
     if not text:
-        return _write_silence_wav(wav_path, 1.5)
+        return _write_silence_wav(wav_path, 0.8)
     if not re.search(r"[A-Za-z0-9]", text):
-        return _write_silence_wav(wav_path, 0.7)
+        return _write_silence_wav(wav_path, 0.5)
 
     if tts_engine == "kokoro":
         global _KOKORO_PIPELINE
@@ -484,7 +477,7 @@ def synthesize_line(text: str, speaker: str, wav_path: Path, tts_engine: str) ->
         if _KOKORO_PIPELINE is None:
             _KOKORO_PIPELINE = KPipeline(lang_code="a")
         chunks = []
-        for _, _, audio in _KOKORO_PIPELINE(text, voice=style["kokoro_voice"], speed=1.0):
+        for _, _, audio in _KOKORO_PIPELINE(text, voice=prof["kokoro_voice"], speed=1.06):
             if audio is None:
                 continue
             if hasattr(audio, "cpu"):
@@ -493,137 +486,322 @@ def synthesize_line(text: str, speaker: str, wav_path: Path, tts_engine: str) ->
         if not chunks:
             raise RuntimeError(f"Kokoro returned no audio for: {text}")
         sf.write(str(raw_wav), np.concatenate(chunks), 24000, format="WAV")
-        return _normalize_audio_to_wav(raw_wav, wav_path)
+        return _normalize_to_wav(raw_wav, wav_path, pause_sec)
 
     if tts_engine == "gtts":
         if _try_gtts(text, raw_mp3):
-            return _normalize_audio_to_wav(raw_mp3, wav_path)
-        raise RuntimeError("gTTS failed or is not installed (run: pip install gtts).")
+            return _normalize_to_wav(raw_mp3, wav_path, pause_sec)
+        raise RuntimeError("gTTS failed or not installed.")
 
     if tts_engine == "espeak":
         if _try_espeak(text, raw_wav):
-            return _normalize_audio_to_wav(raw_wav, wav_path)
-        raise RuntimeError("espeak-ng/espeak is not installed.")
+            return _normalize_to_wav(raw_wav, wav_path, pause_sec)
+        raise RuntimeError("espeak not installed.")
 
-    # Default: edge-tts with timeout, retries, backoff, and alternate voice rotation
-    voices = style.get("edge_voices") or [style["edge_voice"]]
-    plan = [voices[0], voices[0]] + voices[1:5]
-    waits = [1.5, 3.0, 4.0, 6.0, 8.0, 0.0]
-
+    voices = prof["edge_voices"]
+    attempts = [(voices[0], rate_str, pitch_str), (voices[0], None, None)]
+    for v in voices[1:]:
+        attempts.append((v, rate_str, pitch_str))
     last_err = None
-    for idx, voice in enumerate(plan):
+    for idx, (voice, rt, pt) in enumerate(attempts):
         raw_mp3.unlink(missing_ok=True)
         try:
-            asyncio.run(_edge_save_async(text, voice, raw_mp3))
+            asyncio.run(_edge_save(text, voice, raw_mp3, rate=rt, pitch=pt))
             if raw_mp3.exists() and raw_mp3.stat().st_size > 200:
-                return _normalize_audio_to_wav(raw_mp3, wav_path)
+                return _normalize_to_wav(raw_mp3, wav_path, pause_sec)
             raise RuntimeError("Empty audio returned by edge-tts.")
         except Exception as exc:
             last_err = exc
-            if idx < len(plan) - 1:
-                delay = waits[idx] + random.uniform(0.2, 0.8)
-                log(f"  [TTS] {voice} failed ({type(exc).__name__}). Retrying in {delay:.1f}s...")
+            if idx < len(attempts) - 1:
+                delay = min(6.0, 1.2 + idx * 1.1) + random.uniform(0.15, 0.5)
+                log(f"  [TTS] {voice} ({type(exc).__name__}), retrying in {delay:.1f}s...")
                 time.sleep(delay)
 
-    # Automatic backups if Microsoft blocks all Edge voices on this runner IP
     if _try_gtts(text, raw_mp3):
-        log("  [TTS] Edge blocked; using gTTS backup voice.")
-        return _normalize_audio_to_wav(raw_mp3, wav_path)
-
+        log("  [TTS] Edge blocked; using gTTS backup.")
+        return _normalize_to_wav(raw_mp3, wav_path, pause_sec)
     if _try_espeak(text, raw_wav):
-        log("  [TTS] Edge blocked; using espeak backup voice.")
-        return _normalize_audio_to_wav(raw_wav, wav_path)
-
-    raise RuntimeError(
-        f"All Edge TTS attempts failed ({last_err}). Microsoft appears to be blocking "
-        "this GitHub runner IP. Re-run later or add `gtts` to `pip install` in "
-        "`.github/workflows/render_episode.yml` for an automatic backup voice."
-    )
+        log("  [TTS] Edge blocked; using espeak backup.")
+        return _normalize_to_wav(raw_wav, wav_path, pause_sec)
+    raise RuntimeError(f"All TTS attempts failed: {last_err}")
 
 
-def compute_mouth_flags(wav_path: Path, total_frames: int) -> list[bool]:
+def compute_audio_envelope(wav_path: Path, n_frames: int, fps: int) -> tuple[list[bool], list[float]]:
     with wave.open(str(wav_path), "rb") as wf:
         data = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
         sr = wf.getframerate()
-    rms = np.zeros(total_frames, dtype=np.float32)
-    for i in range(total_frames):
-        s0 = int(i * sr / FPS)
-        s1 = min(len(data), int((i + 1) * sr / FPS))
+    rms = np.zeros(n_frames, dtype=np.float32)
+    for i in range(n_frames):
+        s0 = int(i * sr / fps)
+        s1 = min(len(data), int((i + 1) * sr / fps))
         if s1 > s0:
             rms[i] = float(np.sqrt(np.mean(data[s0:s1] ** 2)))
-    nonzero = rms[rms > 0.005]
-    thresh = float(max(0.015, np.percentile(nonzero, 45) * 0.65)) if len(nonzero) else 0.02
+    nz = rms[rms > 0.005]
+    thresh = float(max(0.015, np.percentile(nz, 45) * 0.65)) if len(nz) else 0.02
+    peak = float(max(0.02, np.percentile(nz, 95))) if len(nz) else 1.0
     raw = [bool(v > thresh) for v in rms]
-    # Light smoothing so mouth doesn't flutter on single noisy frames
-    smoothed = raw[:]
-    for i in range(1, total_frames - 1):
+    sm = raw[:]
+    for i in range(1, n_frames - 1):
         if raw[i - 1] and raw[i + 1]:
-            smoothed[i] = True
-    return smoothed
+            sm[i] = True
+    energy = [round(float(min(1.0, max(0.0, (float(v) - thresh * 0.5) / peak))), 3) for v in rms]
+    return sm, energy
 
 
-def make_caption_pill(speaker: str, text: str) -> Image.Image:
-    pill = Image.new("RGBA", (W, 140), (0, 0, 0, 0))
-    d = ImageDraw.Draw(pill)
-    tag_color = CAST_STYLE.get(speaker.upper(), CAST_STYLE["NARRATOR"])["tag_color"]
-    lines = textwrap.wrap(text, width=58)[:3]
-    f_tag = load_font(22)
-    f_txt = load_font(28)
-    box_w = 1040
-    box_h = 34 + len(lines) * 34 + 16
-    x0 = (W - box_w) // 2
-    y0 = 130 - box_h
-    d.rounded_rectangle([x0, y0, x0 + box_w, 130], radius=20, fill=(18, 22, 30, 215), outline=(255, 255, 255, 45), width=2)
-    d.text((x0 + 28, y0 + 10), speaker.upper(), fill=tag_color + (255,), font=f_tag)
-    for idx, line in enumerate(lines):
-        d.text((x0 + 28, y0 + 40 + idx * 34), line, fill=(248, 248, 252, 255), font=f_txt)
-    return pill
+# ---------- PROCEDURAL SFX & TENSION BED (zero downloads!) ----------
+def synth_sfx(kind: str, seed: int = 0) -> np.ndarray:
+    rng = np.random.default_rng(seed + 101)
+    k = str(kind or "").lower().strip()
+    if k == "whoosh":
+        dur = 0.34
+        n = int(SR * dur)
+        noise = rng.standard_normal(n).astype(np.float32)
+        env = np.sin(np.linspace(0, math.pi, n)) ** 1.6
+        out = np.convolve(noise, np.ones(14, dtype=np.float32) / 14.0, mode="same")
+        return (out * env * 0.55).astype(np.float32)
+    if k == "boom":
+        dur = 0.85
+        t = np.linspace(0, dur, int(SR * dur), dtype=np.float32)
+        freq = 92.0 * np.exp(-t * 3.6) + 34.0
+        phase = 2.0 * np.pi * np.cumsum(freq) / SR
+        sub = np.sin(phase) * np.exp(-t * 3.4)
+        punch = rng.standard_normal(len(t)).astype(np.float32) * np.exp(-t * 18.0) * 0.35
+        return (np.tanh((sub * 1.4 + punch)) * 0.65).astype(np.float32)
+    if k == "thunder":
+        dur = 1.65
+        t = np.linspace(0, dur, int(SR * dur), dtype=np.float32)
+        noise = rng.standard_normal(len(t)).astype(np.float32)
+        rumble = np.convolve(noise, np.ones(80, dtype=np.float32) / 80.0, mode="same") * 3.2
+        crack = noise * np.exp(-t * 16.0) * 0.55
+        env = np.clip(t * 25.0, 0.0, 1.0) * np.exp(-t * 1.6)
+        return (np.tanh((rumble + crack) * env * 1.3) * 0.62).astype(np.float32)
+    if k == "stone":
+        dur = 0.72
+        t = np.linspace(0, dur, int(SR * dur), dtype=np.float32)
+        noise = rng.standard_normal(len(t)).astype(np.float32)
+        grit = np.convolve(noise, np.ones(18, dtype=np.float32) / 18.0, mode="same")
+        mod = 0.6 + 0.4 * np.sin(2 * np.pi * 17.0 * t)
+        env = np.sin(np.linspace(0, math.pi, len(t))) ** 0.8
+        return (grit * mod * env * 0.45).astype(np.float32)
+    if k == "chime":
+        dur = 0.90
+        t = np.linspace(0, dur, int(SR * dur), dtype=np.float32)
+        sig = (
+            np.sin(2 * np.pi * 587.3 * t) * 0.4
+            + np.sin(2 * np.pi * 880.0 * t) * 0.35
+            + np.sin(2 * np.pi * 1174.7 * t) * 0.25
+        )
+        return (sig * np.exp(-t * 3.2) * 0.32).astype(np.float32)
+    if k == "ding":
+        dur = 0.65
+        t = np.linspace(0, dur, int(SR * dur), dtype=np.float32)
+        sig = np.sin(2 * np.pi * 1046.5 * t) * 0.6 + np.sin(2 * np.pi * 1568.0 * t) * 0.3
+        return (sig * np.exp(-t * 5.0) * 0.34).astype(np.float32)
+    if k == "pop":
+        dur = 0.14
+        t = np.linspace(0, dur, int(SR * dur), dtype=np.float32)
+        freq = 280.0 + 480.0 * np.exp(-t * 24.0)
+        return (np.sin(2 * np.pi * np.cumsum(freq) / SR) * np.exp(-t * 20.0) * 0.45).astype(np.float32)
+    if k == "comic_boop":
+        dur = 0.28
+        t = np.linspace(0, dur, int(SR * dur), dtype=np.float32)
+        freq = 220.0 - 95.0 * (t / dur) + 45.0 * np.sin(2 * np.pi * 12.0 * t)
+        return (np.sin(2 * np.pi * np.cumsum(freq) / SR) * np.exp(-t * 6.0) * 0.45).astype(np.float32)
+    if k == "alarm":
+        dur = 0.55
+        t = np.linspace(0, dur, int(SR * dur), dtype=np.float32)
+        beep = (np.sin(2 * np.pi * 880.0 * t) > 0).astype(np.float32) * 2.0 - 1.0
+        gate = ((t % 0.26) < 0.14).astype(np.float32)
+        return (beep * gate * 0.16).astype(np.float32)
+    if k == "riser":
+        dur = 1.0
+        t = np.linspace(0, dur, int(SR * dur), dtype=np.float32)
+        freq = 110.0 * (4.0 ** (t / dur))
+        return (np.sin(2 * np.pi * np.cumsum(freq) / SR) * (t / dur) ** 1.8 * 0.28).astype(np.float32)
+    return np.zeros(1, dtype=np.float32)
 
 
-# ---------- SHOT RENDERING & CONCAT ----------
-def render_shot(idx: int, shot: dict, wav_path: Path, dur: float, out_mp4: Path):
-    room_cfg = ROOM_DEFAULTS.get(shot.get("room", "classroom_wide"), ROOM_DEFAULTS["classroom_wide"])
-    plate_path = ROOMS_DIR / room_cfg["plate"]
-    mask_name = room_cfg["mask"]
-    fg_mask = Image.open(MASKS_DIR / mask_name).convert("RGBA") if mask_name and (MASKS_DIR / mask_name).exists() else None
+def mix_shot_audio(
+    voice_wav: Path,
+    out_wav: Path,
+    shot: dict,
+    bed_offset_sec: float,
+    shot_idx: int,
+    bed_active: bool,
+):
+    with wave.open(str(voice_wav), "rb") as wf:
+        voice = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+    n = len(voice)
+    mixed = voice.copy()
 
-    total_frames = max(1, math.ceil(dur * FPS))
-    speaker = shot.get("speaker", "NARRATOR").upper()
-    mouth_flags = compute_mouth_flags(wav_path, total_frames)
-    caption_pill = make_caption_pill(speaker, shot.get("text", ""))
+    if bed_active:
+        t = (np.arange(n, dtype=np.float32) / SR) + bed_offset_sec
+        drone = (
+            np.sin(2 * np.pi * 55.0 * t) * 0.55
+            + np.sin(2 * np.pi * 82.4 * t) * 0.30
+            + np.sin(2 * np.pi * 110.3 * t) * 0.15
+        )
+        pulse = 0.65 + 0.35 * np.sin(2 * np.pi * 1.15 * t)
+        bed = drone * pulse * 0.085
+        fade_len = min(n, int(SR * 0.12))
+        if fade_len > 0 and shot_idx == 0:
+            bed[:fade_len] *= np.linspace(0.0, 1.0, fade_len, dtype=np.float32)
+        mixed += bed
 
-    # Pre-load only sprites needed for this shot
-    cast = shot.get("cast", [])
-    sprite_cache = {}
-    for c_idx, member in enumerate(cast):
-        cid = member["id"].upper()
-        pose = member.get("pose", "stand")
-        eyes = member.get("eyes", "open")
-        for e in (eyes, "blink"):
-            for m in ("closed", "open"):
-                sprite_cache[(c_idx, e, m)] = load_sprite(cid, pose, e, m)
+    sfx_name = str(shot.get("sfx", "")).lower().strip()
+    if sfx_name:
+        fx = synth_sfx(sfx_name, seed=shot_idx)
+        m_len = min(len(fx), n)
+        mixed[:m_len] += fx[:m_len] * 0.62
 
-    # Deterministic blink times per character
-    blink_offsets = [1.4 + c_idx * 1.1 for c_idx in range(len(cast))]
-    frame_bytes = W * H * 3
+    mixed = np.clip(mixed, -0.98, 0.98)
+    pcm = (mixed * 32767.0).astype(np.int16)
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(SR)
+        wf.writeframes(pcm.tobytes())
 
-    dec = subprocess.Popen(
-        [
-            "ffmpeg", "-v", "error", "-stream_loop", "-1", "-i", str(plate_path),
-            "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS}",
-            "-t", f"{total_frames / FPS:.3f}",
-            "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
-        ],
-        stdout=subprocess.PIPE,
+
+# ---------- PILLOW POST-COMPOSITE (glow, rain, flash, clean subtitles, Title Card) ----------
+def apply_soft_glow(rgb_img: Image.Image, strength: float = 0.42) -> Image.Image:
+    small = rgb_img.resize((W // 4, H // 4), Image.Resampling.BILINEAR)
+    arr = np.asarray(small, dtype=np.float32)
+    luma = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+    mask = np.clip((luma - 190.0) / 65.0, 0.0, 1.0)[:, :, None]
+    bright = Image.fromarray((arr * mask).astype(np.uint8))
+    blur = bright.filter(ImageFilter.GaussianBlur(radius=6)).resize((W, H), Image.Resampling.BILINEAR)
+    b_arr = np.asarray(blur, dtype=np.float32)
+    base_arr = np.asarray(rgb_img, dtype=np.float32)
+    out = np.clip(base_arr + b_arr * strength, 0.0, 255.0).astype(np.uint8)
+    return Image.fromarray(out)
+
+
+def make_rain_overlay(frame_idx: int, seed: int) -> Image.Image:
+    rng = random.Random(seed * 997 + frame_idx)
+    ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(ov)
+    for _ in range(42):
+        x = rng.randint(0, W)
+        y = rng.randint(-40, H)
+        ln = rng.randint(24, 52)
+        d.line([(x, y), (x - ln // 4, y + ln)], fill=(190, 224, 255, rng.randint(48, 92)), width=2)
+    return ov
+
+
+def make_subtitle_overlay(text: str) -> Image.Image:
+    ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    cleaned = str(text or "").strip()
+    if not cleaned:
+        return ov
+    lines = textwrap.wrap(cleaned, width=52)[:3]
+    font = load_font(34, heavy=False)
+    d = ImageDraw.Draw(ov)
+    line_h = 42
+    total_h = len(lines) * line_h
+    y_start = H - 56 - total_h
+    for i, line in enumerate(lines):
+        bbox = d.textbbox((0, 0), line, font=font, stroke_width=4)
+        tw = bbox[2] - bbox[0]
+        x = (W - tw) // 2
+        y = y_start + i * line_h
+        d.text((x + 2, y + 3), line, fill=(0, 0, 0, 170), font=font, stroke_width=4, stroke_fill=(0, 0, 0, 170))
+        d.text((x, y), line, fill=(255, 255, 255, 255), font=font, stroke_width=4, stroke_fill=(12, 16, 26, 255))
+    return ov
+
+
+def make_badge_overlay(badge: str) -> Image.Image | None:
+    label = str(badge or "").strip().upper()
+    if not label:
+        return None
+    ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(ov)
+    f = load_font(26, heavy=True)
+    bb = d.textbbox((0, 0), label, font=f)
+    tw, th = bb[2] - bb[0], bb[3] - bb[1]
+    pad_x, pad_y = 20, 10
+    x0, y0 = 36, 30
+    d.rounded_rectangle(
+        [x0, y0, x0 + tw + pad_x * 2, y0 + th + pad_y * 2],
+        radius=12,
+        fill=(14, 22, 42, 225),
+        outline=(92, 232, 255, 255),
+        width=3,
     )
+    d.text((x0 + pad_x, y0 + pad_y - bb[1]), label, fill=(255, 255, 255, 255), font=f)
+    return ov
+
+
+def make_title_card_overlay(title_card: str) -> Image.Image | None:
+    raw = str(title_card or "").strip()
+    if not raw:
+        return None
+    lines = [ln.strip().upper() for ln in raw.split("|") if ln.strip()]
+    if not lines:
+        return None
+    ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(ov)
+    f_top = load_font(58, heavy=True)
+    f_big = load_font(96, heavy=True)
+    heights = []
+    for i, ln in enumerate(lines):
+        fn = f_big if i == len(lines) - 1 else f_top
+        bb = d.textbbox((0, 0), ln, font=fn, stroke_width=6)
+        heights.append((ln, fn, bb[2] - bb[0], bb[3] - bb[1], bb[1]))
+    total_h = sum(h[3] + 12 for h in heights)
+    y = max(48, (H // 2 - 40) - total_h // 2)
+    for i, (ln, fn, tw, th, yoff) in enumerate(heights):
+        is_last = (i == len(lines) - 1)
+        color = (255, 224, 51, 255) if is_last else (255, 255, 255, 255)
+        x = (W - tw) // 2
+        d.text((x + 4, y + 6 - yoff), ln, fill=(0, 0, 0, 180), font=fn, stroke_width=8, stroke_fill=(0, 0, 0, 180))
+        d.text((x, y - yoff), ln, fill=color, font=fn, stroke_width=7, stroke_fill=(14, 18, 30, 255))
+        y += th + 14
+    return ov
+
+
+def apply_shake(img: Image.Image, f_idx: int, fps: int, active: bool) -> Image.Image:
+    if not active:
+        return img
+    t = f_idx / float(fps)
+    if t > 0.34:
+        return img
+    decay = math.exp(-t * 10.0)
+    dx = int(round(math.sin(t * 72.0) * 14.0 * decay))
+    dy = int(round(math.cos(t * 58.0) * 10.0 * decay))
+    if dx == 0 and dy == 0:
+        return img
+    canvas = Image.new("RGB", (W, H), (8, 12, 22))
+    canvas.paste(img, (dx, dy))
+    return canvas
+
+
+def encode_shot(
+    shot_idx: int,
+    shot: dict,
+    frames_dir: Path,
+    mixed_wav: Path,
+    out_mp4: Path,
+    n_frames: int,
+    render_fps: int,
+    use_glow: bool,
+):
+    mood = str(shot.get("mood", "storm")).lower()
+    sub_ov = make_subtitle_overlay(shot.get("text", ""))
+    badge_ov = make_badge_overlay(shot.get("badge", ""))
+    title_ov = make_title_card_overlay(shot.get("title_card", ""))
+    do_shake = bool(shot.get("shake", False)) or str(shot.get("sfx", "")).lower() in ("boom", "thunder")
+    do_flash = bool(shot.get("flash", False))
+    do_rain = (mood == "storm")
+    repeat_cnt = max(1, int(round(OUT_FPS / float(render_fps))))
+
     enc = subprocess.Popen(
         [
             "ffmpeg", "-y", "-v", "error",
-            "-f", "rawvideo", "-vcodec", "rawvideo",
-            "-s", f"{W}x{H}", "-pix_fmt", "rgb24", "-r", str(FPS),
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(OUT_FPS),
             "-i", "-",
-            "-i", str(wav_path),
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+            "-i", str(mixed_wav),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "128k", "-ar", str(SR), "-ac", "2",
             "-shortest",
             str(out_mp4),
@@ -632,75 +810,98 @@ def render_shot(idx: int, shot: dict, wav_path: Path, dur: float, out_mp4: Path)
         stderr=subprocess.PIPE,
     )
 
-    last_bg = Image.new("RGB", (W, H), (30, 34, 42))
+    last_frame = Image.new("RGB", (W, H), (16, 24, 42))
     try:
-        for f_idx in range(total_frames):
-            raw = dec.stdout.read(frame_bytes)
-            if len(raw) == frame_bytes:
-                bg = Image.frombytes("RGB", (W, H), raw)
-                last_bg = bg
-            frame = last_bg.copy()
-            t = f_idx / FPS
+        for f_idx in range(n_frames):
+            png = frames_dir / f"{f_idx + 1:04d}.png"
+            if png.exists():
+                im = Image.open(png).convert("RGB")
+                if im.size != (W, H):
+                    im = im.resize((W, H), Image.Resampling.LANCZOS)
+                last_frame = im
+            frame = last_frame.copy()
 
-            for c_idx, member in enumerate(cast):
-                cid = member["id"].upper()
-                sx, sy = SLOT_POS.get(member.get("slot", "center_stand"), (480, 175))
-                # Breathing bob + quick hop when starting a line
-                bob = int(round(math.sin(t * 2.2 + c_idx * 1.4) * 3))
-                hop = int(round(math.sin(t / 0.18 * math.pi) * 14)) if (cid == speaker and t < 0.18) else 0
-                # Blink for 3 frames every ~3.8s
-                cycle = (t + blink_offsets[c_idx]) % 3.8
-                eyes = "blink" if cycle < 0.125 else member.get("eyes", "open")
-                mouth = "open" if (cid == speaker and mouth_flags[f_idx]) else "closed"
-                spr = sprite_cache[(c_idx, eyes, mouth)]
-                frame.paste(spr, (sx, sy + bob - hop), spr)
+            if use_glow and mood in DARK_MOODS:
+                frame = apply_soft_glow(frame, strength=0.38)
 
-            if fg_mask is not None:
-                frame.paste(fg_mask, (0, 0), fg_mask)
-            frame.paste(caption_pill, (0, H - 148), caption_pill)
-            enc.stdin.write(frame.tobytes())
+            frame = apply_shake(frame, f_idx, render_fps, do_shake)
+
+            if do_flash and f_idx in (1, 2, 5):
+                boost = 1.65 if f_idx == 1 else (1.35 if f_idx == 2 else 1.25)
+                frame = ImageEnhance.Brightness(frame).enhance(boost)
+
+            if do_rain:
+                rain = make_rain_overlay(f_idx, shot_idx)
+                frame.paste(rain, (0, 0), rain)
+
+            if badge_ov is not None:
+                frame.paste(badge_ov, (0, 0), badge_ov)
+
+            if title_ov is not None:
+                if f_idx < 2:
+                    sc = 1.12 - f_idx * 0.06
+                    tw, th = int(W * sc), int(H * sc)
+                    pop = title_ov.resize((tw, th), Image.Resampling.BILINEAR)
+                    crop = pop.crop(((tw - W) // 2, (th - H) // 2, (tw - W) // 2 + W, (th - H) // 2 + H))
+                    frame.paste(crop, (0, 0), crop)
+                else:
+                    frame.paste(title_ov, (0, 0), title_ov)
+            else:
+                frame.paste(sub_ov, (0, 0), sub_ov)
+
+            raw = frame.tobytes()
+            for _ in range(repeat_cnt):
+                enc.stdin.write(raw)
         enc.stdin.close()
     except BrokenPipeError:
         pass
 
-    dec.stdout.close()
-    dec.wait()
-    enc_err = enc.stderr.read().decode("utf-8", errors="replace").strip()
+    err = enc.stderr.read().decode("utf-8", errors="replace").strip()
     enc.stderr.close()
     if enc.wait() != 0:
-        raise RuntimeError(f"FFmpeg encode failed on shot {idx}: {enc_err}")
+        raise RuntimeError(f"FFmpeg encode failed on shot {shot_idx}: {err}")
 
 
-def concat_shots(shot_paths: list[Path], out_mp4: Path):
+def concat_shots(shot_mp4s: list[Path], out_mp4: Path):
     list_file = BUILD_DIR / "concat.txt"
-    lines = []
-    for p in shot_paths:
-        safe = p.name.replace("'", "'\\''")
-        lines.append(f"file '{safe}'")
+    lines = [f"file '{p.name.replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in shot_mp4s]
     list_file.write_text("\n".join(lines), encoding="utf-8")
     subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "concat.txt", "-c", "copy", str(out_mp4)],
+        [
+            "ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
+            "-i", "concat.txt", "-c", "copy", "-movflags", "+faststart", str(out_mp4),
+        ],
         cwd=str(BUILD_DIR),
         check=True,
     )
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Automated 2.5D long-form video builder.")
+    parser = argparse.ArgumentParser(description="Headless Blender 3D automated episode builder.")
     parser.add_argument("--mode", choices=["demo", "file", "auto"], default="demo")
     parser.add_argument("--tts", choices=["edge", "kokoro", "gtts", "espeak"], default="edge")
+    parser.add_argument("--engine", choices=["workbench", "eevee"], default="workbench")
+    parser.add_argument("--render-fps", choices=["12", "24"], default="12")
+    parser.add_argument("--scale", choices=["100", "75"], default="100")
     parser.add_argument("--story", type=str, help="Path to story.json (for --mode file)")
-    parser.add_argument("--topic", type=str, default="The Mystery Note Left in Room 7")
+    parser.add_argument("--topic", type=str, default="What If Every Shadow Obeyed You?")
     parser.add_argument("--target-min", type=float, default=10.0)
     parser.add_argument("--target-max", type=float, default=12.0)
-    parser.add_argument("--test", action="store_true", help="Quick ~30-second test run")
+    parser.add_argument("--test", action="store_true", help="Quick ~30s 3D showcase render")
     parser.add_argument("--out", type=str, default=str(OUT_DIR / "episode.mp4"))
     parser.add_argument("--keep-temp", action="store_true")
     args = parser.parse_args()
 
     t_start = time.time()
-    check_ffmpeg()
-    ensure_starter_assets()
+    check_bins(need_blender=True)
+    if not BLENDER_SCRIPT.exists():
+        sys.exit(f"ERROR: Missing {BLENDER_SCRIPT}. Upload blender_scene.py to the repo root.")
+
+    BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    render_fps = int(args.render_fps)
+    scale_pct = int(args.scale)
 
     if args.mode == "file":
         if not args.story:
@@ -712,42 +913,91 @@ def main():
         story = build_demo_story(args.test)
 
     shots = story["shots"]
-    log(f"Synthesizing audio for {len(shots)} shots using {args.tts}...")
-    wavs, durs = [], []
+    log(f"Story: {story.get('title', 'Untitled')} | {len(shots)} shots | engine={args.engine} | render_fps={render_fps} | scale={scale_pct}%")
+
+    log(f"Step 1/4: Synthesizing voices using {args.tts}...")
+    voice_wavs, mixed_wavs, durs, manifest_shots = [], [], [], []
+    bed_offset = 0.0
+    bed_active = True
+
     for i, shot in enumerate(shots):
-        wp = BUILD_DIR / f"shot_{i:03d}.wav"
-        dur = synthesize_line(shot["text"], shot.get("speaker", "NARRATOR"), wp, args.tts)
-        wavs.append(wp)
+        v_wav = BUILD_DIR / f"voice_{i:03d}.wav"
+        m_wav = BUILD_DIR / f"mix_{i:03d}.wav"
+        pause = auto_pause_sec(shot)
+        beat = str(shot.get("beat", "normal")).lower()
+        dur = synthesize_line(shot.get("text", ""), shot.get("speaker", "NARRATOR"), beat, pause, v_wav, args.tts)
+        n_frames = max(2, int(math.ceil(dur * render_fps)))
+        mouth_flags, energy = compute_audio_envelope(v_wav, n_frames, render_fps)
+
+        mood = str(shot.get("mood", "storm")).lower()
+        if shot.get("music_cut") or mood in BRIGHT_MOODS:
+            bed_active = False
+        elif mood in DARK_MOODS and not shot.get("music_cut"):
+            bed_active = True
+
+        mix_shot_audio(v_wav, m_wav, shot, bed_offset, i, bed_active)
+        bed_offset += dur
+
+        fdir = BUILD_DIR / "frames" / f"shot_{i:03d}"
+        manifest_shots.append({
+            "room": shot.get("room", "bedroom_window"),
+            "mood": mood,
+            "camera": shot.get("camera", "wide_push"),
+            "speaker": shot.get("speaker", "NARRATOR"),
+            "cast": shot.get("cast", []),
+            "num_frames": n_frames,
+            "mouth_flags": mouth_flags,
+            "energy": energy,
+            "frames_dir": str(fdir),
+        })
+        voice_wavs.append(v_wav)
+        mixed_wavs.append(m_wav)
         durs.append(dur)
-        log(f"  Audio {i + 1}/{len(shots)} ({shot.get('speaker', 'NARRATOR')}): {dur:.1f}s")
-        # Short polite delay between Edge requests to reduce rate-limiting
+        log(f"  Audio {i + 1}/{len(shots)} ({shot.get('speaker', 'NARRATOR')}, {beat}): {dur:.2f}s ({n_frames}f)")
         if args.tts == "edge" and i < len(shots) - 1:
-            time.sleep(random.uniform(0.25, 0.55))
+            time.sleep(random.uniform(0.18, 0.42))
 
     total_sec = sum(durs)
-    log(f"Total audio length: {total_sec / 60:.2f} minutes ({total_sec:.1f}s)")
-    if not args.test and total_sec < args.target_min * 60:
-        log(f"WARNING: Under {args.target_min} min! Add more shots (about ~150 words/min) to hit {args.target_min}-{args.target_max} min.")
-    elif not args.test and total_sec > args.target_max * 60:
-        log(f"WARNING: Over {args.target_max} min! Trim a few shots if you want to stay under {args.target_max} min.")
+    log(f"Total audio length: {total_sec / 60:.2f} min ({total_sec:.1f}s)")
 
+    manifest_path = BUILD_DIR / "manifest.json"
+    manifest = {
+        "engine": args.engine,
+        "width": W,
+        "height": H,
+        "scale": scale_pct,
+        "render_fps": render_fps,
+        "shots": manifest_shots,
+    }
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    log(f"Step 2/4: Running headless Blender ({args.engine})...")
+    cmd = ["blender", "--background", "--python", str(BLENDER_SCRIPT), "--", str(manifest_path)]
+    res = subprocess.run(cmd)
+    if res.returncode != 0:
+        sys.exit(f"ERROR: Blender exited with code {res.returncode}. Check the [BLENDER] logs above.")
+
+    log("Step 3/4: Compositing overlays & encoding H.264 shots...")
     shot_mp4s = []
-    for i, (shot, wp, dur) in enumerate(zip(shots, wavs, durs)):
-        s_t0 = time.time()
-        mp4 = BUILD_DIR / f"shot_{i:03d}.mp4"
-        log(f"Rendering shot {i + 1}/{len(shots)} ({dur:.1f}s)...")
-        render_shot(i, shot, wp, dur, mp4)
-        log(f"  Shot {i + 1}/{len(shots)} finished in {time.time() - s_t0:.1f}s")
-        shot_mp4s.append(mp4)
+    use_glow = (args.engine == "workbench")
+    for i, (shot, m_wav, ms) in enumerate(zip(shots, mixed_wavs, manifest_shots)):
+        fdir = Path(ms["frames_dir"])
+        out_s = BUILD_DIR / f"shot_{i:03d}.mp4"
+        encode_shot(i, shot, fdir, m_wav, out_s, ms["num_frames"], render_fps, use_glow)
+        shot_mp4s.append(out_s)
+        log(f"  Encoded shot {i + 1}/{len(shots)} -> {out_s.name}")
+        if not args.keep_temp:
+            shutil.rmtree(fdir, ignore_errors=True)
 
     out_path = Path(args.out).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    log("Joining all shots into final MP4...")
+    log("Step 4/4: Joining shots into final MP4...")
     concat_shots(shot_mp4s, out_path)
-    log(f"DONE -> {out_path} ({total_sec / 60:.2f} min) | elapsed {time.time() - t_start:.1f}s")
+    size_mb = out_path.stat().st_size / (1024 * 1024)
+    log(f"DONE -> {out_path} ({total_sec:.1f}s, {size_mb:.1f} MB) | elapsed {time.time() - t_start:.1f}s")
 
     if not args.keep_temp:
-        for p in wavs + shot_mp4s + [BUILD_DIR / "concat.txt"]:
+        for p in voice_wavs + mixed_wavs + shot_mp4s + [manifest_path, BUILD_DIR / "concat.txt"]:
             p.unlink(missing_ok=True)
 
 
