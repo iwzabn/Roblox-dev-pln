@@ -1,0 +1,1591 @@
+"""
+blender_scene.py - Headless Blender 3D Roblox-inspired stylized renderer.
+Compatible with Blender 3.6, 4.x, and 5.x on CPU-only runners (Workbench or Eevee).
+Executed by make_episode.py:
+    blender --background --python blender_scene.py -- manifest.json
+"""
+import json
+import math
+import os
+import sys
+import time
+from pathlib import Path
+
+import bpy
+import bmesh
+from mathutils import Vector, Euler
+
+# ---------------------------------------------------------------------------
+# UTILITIES & VERSION-SAFE HELPERS
+# ---------------------------------------------------------------------------
+
+def log(msg: str):
+    print(f"[BLENDER] {msg}", flush=True)
+
+
+def srgb_ch_to_linear(c: float) -> float:
+    c = max(0.0, min(1.0, float(c)))
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def hex_to_rgba(hex_str: str, alpha: float = 1.0, linear: bool = True) -> tuple:
+    h = hex_str.lstrip("#")
+    r = int(h[0:2], 16) / 255.0
+    g = int(h[2:4], 16) / 255.0
+    b = int(h[4:6], 16) / 255.0
+    if linear:
+        return (srgb_ch_to_linear(r), srgb_ch_to_linear(g), srgb_ch_to_linear(b), alpha)
+    return (r, g, b, alpha)
+
+
+def clear_scene():
+    for obj in list(bpy.data.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+    for me in list(bpy.data.meshes):
+        bpy.data.meshes.remove(me, do_unlink=True)
+    for mat in list(bpy.data.materials):
+        bpy.data.materials.remove(mat, do_unlink=True)
+    for cam in list(bpy.data.cameras):
+        bpy.data.cameras.remove(cam, do_unlink=True)
+    for lt in list(bpy.data.lights):
+        bpy.data.lights.remove(lt, do_unlink=True)
+    for col in list(bpy.data.collections):
+        bpy.data.collections.remove(col)
+
+
+def set_bsdf_input(bsdf, names, value):
+    for n in names:
+        if n in bsdf.inputs:
+            bsdf.inputs[n].default_value = value
+            return True
+    return False
+
+
+_MAT_CACHE = {}
+
+
+def make_mat(
+    name: str,
+    hex_color: str,
+    roughness: float = 0.35,
+    metallic: float = 0.0,
+    emission: float = 0.0,
+    alpha: float = 1.0,
+) -> bpy.types.Material:
+    key = (name, hex_color, round(roughness, 2), round(metallic, 2), round(emission, 2), round(alpha, 2))
+    if key in _MAT_CACHE:
+        return _MAT_CACHE[key]
+    mat = bpy.data.materials.new(name=name)
+    rgba = hex_to_rgba(hex_color, alpha=alpha, linear=True)
+    # Workbench reads mat.diffuse_color when color_type == 'MATERIAL'
+    mat.diffuse_color = rgba
+    mat.roughness = roughness
+    mat.metallic = metallic
+    try:
+        mat.use_nodes = True
+    except Exception:
+        pass
+    if getattr(mat, "node_tree", None):
+        bsdf = mat.node_tree.nodes.get("Principled BSDF")
+        if bsdf:
+            set_bsdf_input(bsdf, ["Base Color"], rgba)
+            set_bsdf_input(bsdf, ["Roughness"], roughness)
+            set_bsdf_input(bsdf, ["Metallic"], metallic)
+            set_bsdf_input(bsdf, ["Specular IOR Level", "Specular"], 0.65)
+            set_bsdf_input(bsdf, ["Alpha"], alpha)
+            if emission > 0.0:
+                set_bsdf_input(bsdf, ["Emission Color", "Emission"], rgba)
+                set_bsdf_input(bsdf, ["Emission Strength"], emission)
+    if alpha < 0.99:
+        if hasattr(mat, "blend_method"):
+            try:
+                mat.blend_method = "BLEND"
+            except Exception:
+                pass
+    _MAT_CACHE[key] = mat
+    return mat
+
+
+def make_collection(name: str):
+    col = bpy.data.collections.new(name)
+    bpy.context.scene.collection.children.link(col)
+    return col
+
+
+def link_obj(obj, col):
+    col.objects.link(obj)
+    return obj
+
+
+def set_collection_visible(col, visible: bool):
+    for obj in col.objects:
+        obj.hide_render = not visible
+        obj.hide_viewport = not visible
+
+
+def create_box(
+    name: str,
+    size: tuple,
+    location: tuple,
+    mat: bpy.types.Material,
+    col,
+    bevel: float = 0.03,
+    bevel_segs: int = 2,
+    pivot_offset: tuple = (0.0, 0.0, 0.0),
+    parent=None,
+    rotation: tuple = (0.0, 0.0, 0.0),
+):
+    sx, sy, sz = size
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    for v in bm.verts:
+        v.co.x = v.co.x * sx + pivot_offset[0]
+        v.co.y = v.co.y * sy + pivot_offset[1]
+        v.co.z = v.co.z * sz + pivot_offset[2]
+    if bevel > 0.0 and min(sx, sy, sz) > bevel * 2.5:
+        try:
+            bmesh.ops.bevel(
+                bm,
+                geom=list(bm.edges),
+                offset=bevel,
+                segments=bevel_segs,
+                profile=0.5,
+                affect="EDGES",
+                clamp_overlap=True,
+            )
+        except TypeError:
+            bmesh.ops.bevel(
+                bm,
+                geom=list(bm.edges),
+                offset=bevel,
+                segments=bevel_segs,
+                affect="EDGES",
+            )
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    for p in mesh.polygons:
+        p.use_smooth = bevel_segs >= 2
+    mesh.materials.append(mat)
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = location
+    obj.rotation_euler = rotation
+    if parent is not None:
+        obj.parent = parent
+    return link_obj(obj, col)
+
+
+def create_cylinder(
+    name: str,
+    radius: float,
+    depth: float,
+    location: tuple,
+    mat: bpy.types.Material,
+    col,
+    segs: int = 16,
+    parent=None,
+    rotation: tuple = (0.0, 0.0, 0.0),
+):
+    bm = bmesh.new()
+    bmesh.ops.create_cone(
+        bm,
+        cap_ends=True,
+        cap_tris=False,
+        segments=segs,
+        radius1=radius,
+        radius2=radius,
+        depth=depth,
+    )
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    for p in mesh.polygons:
+        p.use_smooth = True
+    mesh.materials.append(mat)
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = location
+    obj.rotation_euler = rotation
+    if parent is not None:
+        obj.parent = parent
+    return link_obj(obj, col)
+
+
+def create_sphere(
+    name: str,
+    radius: float,
+    location: tuple,
+    mat: bpy.types.Material,
+    col,
+    scale: tuple = (1.0, 1.0, 1.0),
+    segs: int = 16,
+    rings: int = 10,
+    parent=None,
+    rotation: tuple = (0.0, 0.0, 0.0),
+):
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=segs, v_segments=rings, radius=radius)
+    for v in bm.verts:
+        v.co.x *= scale[0]
+        v.co.y *= scale[1]
+        v.co.z *= scale[2]
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    for p in mesh.polygons:
+        p.use_smooth = True
+    mesh.materials.append(mat)
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = location
+    obj.rotation_euler = rotation
+    if parent is not None:
+        obj.parent = parent
+    return link_obj(obj, col)
+
+
+def create_ring(
+    name: str,
+    major_r: float,
+    minor_r: float,
+    location: tuple,
+    mat: bpy.types.Material,
+    col,
+    major_segs: int = 28,
+    minor_segs: int = 8,
+    parent=None,
+    rotation: tuple = (0.0, 0.0, 0.0),
+):
+    bm = bmesh.new()
+    ring_verts = []
+    for i in range(major_segs):
+        theta = 2.0 * math.pi * i / major_segs
+        ct, st = math.cos(theta), math.sin(theta)
+        loop = []
+        for j in range(minor_segs):
+            phi = 2.0 * math.pi * j / minor_segs
+            cp, sp = math.cos(phi), math.sin(phi)
+            x = (major_r + minor_r * cp) * ct
+            y = minor_r * sp
+            z = (major_r + minor_r * cp) * st
+            loop.append(bm.verts.new((x, y, z)))
+        ring_verts.append(loop)
+    for i in range(major_segs):
+        ni = (i + 1) % major_segs
+        for j in range(minor_segs):
+            nj = (j + 1) % minor_segs
+            bm.faces.new((
+                ring_verts[i][j],
+                ring_verts[ni][j],
+                ring_verts[ni][nj],
+                ring_verts[i][nj],
+            ))
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    for p in mesh.polygons:
+        p.use_smooth = True
+    mesh.materials.append(mat)
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = location
+    obj.rotation_euler = rotation
+    if parent is not None:
+        obj.parent = parent
+    return link_obj(obj, col)
+
+
+def create_empty(name: str, location=(0.0, 0.0, 0.0), col=None, parent=None):
+    obj = bpy.data.objects.new(name, None)
+    obj.location = location
+    if parent is not None:
+        obj.parent = parent
+    return link_obj(obj, col)
+
+
+# ---------------------------------------------------------------------------
+# LOCKED RECURRING CHARACTER DEFINITIONS (100% consistent across all episodes)
+# ---------------------------------------------------------------------------
+CHAR_ALIASES = {
+    "MIA": "NOVA",
+    "LEO": "JAX",
+    "SCIENTIST": "DOC",
+    "TEACHER": "DOC",
+    "GIANT": "TITAN",
+    "SHADOW": "TITAN",
+    "GOD": "ENTITY",
+}
+
+CHARACTER_DEFS = {
+    "KAI": {
+        "scale": 1.0,
+        "skin": "#F2C3A0",
+        "hair": "#3B2820",
+        "hair_style": "spiky_goggles",
+        "goggle_lens": "#FFC928",
+        "goggle_frame": "#1B2A3B",
+        "torso": "#0F8EA8",         # Signature electric-teal zip hoodie
+        "torso_accent": "#16263B",  # Deep navy collar/pocket
+        "sleeve": "#16263B",
+        "emblem": "#FFD233",        # Bright gold diamond badge
+        "pants": "#252B36",
+        "shoe": "#EEF3F8",
+        "shoe_trim": "#0FB5CE",
+        "eye_color": "#2E86FF",
+        "brow_color": "#2E1D16",
+        "accessory": "hoodie",
+    },
+    "NOVA": {
+        "scale": 0.96,
+        "skin": "#F5CBB0",
+        "hair": "#7B3A24",
+        "hair_style": "bob_clip",
+        "clip_color": "#FFD83D",
+        "torso": "#E04F5F",         # Coral-red varsity jacket
+        "torso_accent": "#F4EFE6",  # Cream collar/stripe
+        "sleeve": "#F4EFE6",
+        "emblem": "#FFD83D",
+        "pants": "#2B3F5E",
+        "shoe": "#F4EFE6",
+        "shoe_trim": "#E04F5F",
+        "eye_color": "#1FA89A",
+        "brow_color": "#5A2918",
+        "accessory": "varsity",
+    },
+    "JAX": {
+        "scale": 1.02,
+        "skin": "#D69E76",
+        "hair": "#1E1A1E",
+        "hair_style": "curly",
+        "torso": "#E5A92A",         # Mustard-gold bomber jacket
+        "torso_accent": "#282C34",
+        "sleeve": "#282C34",
+        "emblem": "#FFFFFF",
+        "pants": "#2E323A",
+        "shoe": "#2B2F38",
+        "shoe_trim": "#E84848",
+        "eye_color": "#6E472B",
+        "brow_color": "#1A161A",
+        "accessory": "bomber",
+    },
+    "DOC": {
+        "scale": 1.06,
+        "skin": "#EAC0A2",
+        "hair": "#606875",
+        "hair_style": "neat_glasses",
+        "torso": "#F2F5F8",         # Crisp white lab coat
+        "torso_accent": "#186E7A",  # Teal shirt underneath
+        "sleeve": "#E5EBF0",
+        "emblem": "#186E7A",
+        "pants": "#2B303A",
+        "shoe": "#1E222A",
+        "shoe_trim": "#4A5260",
+        "eye_color": "#3B5978",
+        "brow_color": "#3F4550",
+        "accessory": "labcoat",
+    },
+    "TITAN": {
+        "scale": 3.05,
+        "skin": "#172030",
+        "hair": "#0F1522",
+        "hair_style": "horn_crown",
+        "torso": "#101827",
+        "torso_accent": "#1E293B",
+        "sleeve": "#162033",
+        "emblem": "#38E8FF",        # Glowing obsidian core
+        "pants": "#0F172A",
+        "shoe": "#0B111E",
+        "shoe_trim": "#38E8FF",
+        "eye_color": "#52F0FF",
+        "brow_color": "#38E8FF",
+        "accessory": "titan",
+        "emissive_eyes": 6.0,
+    },
+    "ENTITY": {
+        "scale": 1.32,
+        "skin": "#182438",
+        "hair": "#0E1729",
+        "hair_style": "halo_crown",
+        "torso": "#1E3A5F",
+        "torso_accent": "#38BDF8",
+        "sleeve": "#1E3A5F",
+        "emblem": "#38E8FF",
+        "pants": "#162840",
+        "shoe": "#101C2E",
+        "shoe_trim": "#38E8FF",
+        "eye_color": "#7DF9FF",
+        "brow_color": "#7DF9FF",
+        "accessory": "entity",
+        "emissive_eyes": 7.0,
+    },
+}
+
+ENTITY_VARIANTS = {
+    "storm": {"primary": "#1D4ED8", "accent": "#60EFFF"},
+    "solar": {"primary": "#B45309", "accent": "#FFE14D"},
+    "ocean": {"primary": "#0E7490", "accent": "#43F5E4"},
+    "crimson": {"primary": "#991B1B", "accent": "#FF5C72"},
+    "shadow": {"primary": "#4C1D95", "accent": "#C084FC"},
+}
+
+
+def resolve_char_id(raw_id: str) -> str:
+    cid = str(raw_id or "KAI").upper().strip()
+    cid = CHAR_ALIASES.get(cid, cid)
+    return cid if cid in CHARACTER_DEFS else "KAI"
+
+
+def build_character_rig(name: str, char_id: str, variant: str = ""):
+    """
+    Build a reusable articulated Roblox-style blocky character rig.
+    Convention: +X right, +Y into background, +Z up; front face points toward -Y.
+    Feet sit accurately at local z = 0.0 when standing.
+    """
+    base_def = dict(CHARACTER_DEFS[char_id])
+    if char_id == "ENTITY" and variant in ENTITY_VARIANTS:
+        vc = ENTITY_VARIANTS[variant]
+        base_def["torso"] = vc["primary"]
+        base_def["sleeve"] = vc["primary"]
+        base_def["pants"] = vc["primary"]
+        base_def["torso_accent"] = vc["accent"]
+        base_def["emblem"] = vc["accent"]
+        base_def["shoe_trim"] = vc["accent"]
+        base_def["eye_color"] = vc["accent"]
+        base_def["brow_color"] = vc["accent"]
+
+    is_glow_char = char_id in ("TITAN", "ENTITY")
+    em_accent = float(base_def.get("emissive_eyes", 0.0))
+    em_body = 1.6 if char_id == "ENTITY" else (0.5 if char_id == "TITAN" else 0.0)
+
+    col = make_collection(f"char_{name}")
+    root = create_empty(f"{name}_root", (0.0, 0.0, 0.0), col=col)
+    s = base_def["scale"]
+    root.scale = (s, s, s)
+
+    m_skin = make_mat(f"{name}_skin", base_def["skin"], roughness=0.28, emission=0.15 if char_id == "ENTITY" else 0.0)
+    m_hair = make_mat(f"{name}_hair", base_def["hair"], roughness=0.42)
+    m_torso = make_mat(f"{name}_torso", base_def["torso"], roughness=0.35, emission=em_body * 0.25)
+    m_accent = make_mat(f"{name}_acc", base_def["torso_accent"], roughness=0.30, emission=em_accent * 0.45)
+    m_sleeve = make_mat(f"{name}_slv", base_def["sleeve"], roughness=0.35)
+    m_emblem = make_mat(f"{name}_emb", base_def["emblem"], roughness=0.20, emission=max(0.4, em_accent * 0.7))
+    m_pants = make_mat(f"{name}_pants", base_def["pants"], roughness=0.42)
+    m_shoe = make_mat(f"{name}_shoe", base_def["shoe"], roughness=0.32)
+    m_trim = make_mat(f"{name}_trim", base_def["shoe_trim"], roughness=0.28, emission=em_accent * 0.45)
+    m_white = make_mat(f"{name}_white", "#FFFFFF", roughness=0.15, emission=0.35)
+    m_black = make_mat(f"{name}_black", "#11131A", roughness=0.20)
+    m_eye = make_mat(f"{name}_eye", base_def["eye_color"], roughness=0.12, emission=em_accent if is_glow_char else 0.25)
+    m_brow = make_mat(f"{name}_brow", base_def["brow_color"], roughness=0.35, emission=em_accent * 0.6)
+    m_mouth = make_mat(f"{name}_mouth", "#301218", roughness=0.45)
+    m_tongue = make_mat(f"{name}_tongue", "#E85B6B", roughness=0.45)
+    m_blush = make_mat(f"{name}_blush", "#F28B95", roughness=0.55)
+
+    # Body container (lets us bob/breathe/tilt torso cleanly)
+    body = create_empty(f"{name}_body", (0.0, 0.0, 0.92), col=col, parent=root)
+
+    # Pelvis & Torso
+    create_box(f"{name}_pelvis", (0.64, 0.35, 0.16), (0.0, 0.0, -0.02), m_pants, col, bevel=0.025, parent=body)
+    create_box(f"{name}_torso", (0.68, 0.38, 0.74), (0.0, 0.0, 0.41), m_torso, col, bevel=0.04, parent=body)
+
+    # Outfit details (front faces -Y)
+    acc = base_def["accessory"]
+    if acc == "hoodie":
+        # Kangaroo pocket, collar hood, white drawstrings, signature gold diamond badge
+        create_box(f"{name}_pocket", (0.44, 0.05, 0.22), (0.0, -0.195, 0.18), m_accent, col, bevel=0.02, parent=body)
+        create_box(f"{name}_zip", (0.04, 0.03, 0.68), (0.0, -0.195, 0.40), m_accent, col, bevel=0.008, parent=body)
+        create_box(f"{name}_collar", (0.52, 0.36, 0.14), (0.0, 0.04, 0.79), m_accent, col, bevel=0.04, parent=body)
+        create_box(f"{name}_draw_l", (0.03, 0.03, 0.24), (-0.09, -0.20, 0.62), m_white, col, bevel=0.008, parent=body)
+        create_box(f"{name}_draw_r", (0.03, 0.03, 0.24), (0.09, -0.20, 0.62), m_white, col, bevel=0.008, parent=body)
+        create_box(
+            f"{name}_emblem", (0.17, 0.035, 0.17), (0.0, -0.205, 0.46), m_emblem, col,
+            bevel=0.012, parent=body, rotation=(0.0, math.pi / 4.0, 0.0),
+        )
+    elif acc == "varsity":
+        create_box(f"{name}_stripe", (0.69, 0.39, 0.08), (0.0, 0.0, 0.09), m_accent, col, bevel=0.015, parent=body)
+        create_box(f"{name}_vcol", (0.44, 0.40, 0.08), (0.0, 0.0, 0.75), m_accent, col, bevel=0.02, parent=body)
+        create_box(f"{name}_btn_stripe", (0.09, 0.03, 0.66), (0.0, -0.195, 0.41), m_accent, col, bevel=0.01, parent=body)
+        create_box(f"{name}_patch", (0.15, 0.03, 0.15), (0.19, -0.205, 0.51), m_emblem, col, bevel=0.02, parent=body)
+    elif acc == "bomber":
+        create_box(f"{name}_hem", (0.69, 0.39, 0.09), (0.0, 0.0, 0.09), m_accent, col, bevel=0.015, parent=body)
+        create_box(f"{name}_zip", (0.05, 0.035, 0.66), (0.0, -0.195, 0.41), m_accent, col, bevel=0.01, parent=body)
+        create_box(f"{name}_pocket_l", (0.16, 0.04, 0.06), (-0.19, -0.195, 0.24), m_accent, col, bevel=0.01, parent=body)
+        create_box(f"{name}_pocket_r", (0.16, 0.04, 0.06), (0.19, -0.195, 0.24), m_accent, col, bevel=0.01, parent=body)
+    elif acc == "labcoat":
+        create_box(f"{name}_shirt_in", (0.24, 0.04, 0.68), (0.0, -0.19, 0.41), m_accent, col, bevel=0.01, parent=body)
+        create_box(f"{name}_coat_tail", (0.71, 0.40, 0.34), (0.0, 0.0, -0.08), m_torso, col, bevel=0.03, parent=body)
+        create_box(f"{name}_tie", (0.07, 0.03, 0.36), (0.0, -0.205, 0.44), m_black, col, bevel=0.01, parent=body)
+    elif acc in ("titan", "entity"):
+        create_box(f"{name}_core", (0.14, 0.05, 0.56), (0.0, -0.20, 0.42), m_emblem, col, bevel=0.02, parent=body)
+        create_box(f"{name}_pauldron_l", (0.34, 0.44, 0.20), (-0.48, 0.0, 0.72), m_accent, col, bevel=0.04, parent=body, rotation=(0.0, -0.22, 0.0))
+        create_box(f"{name}_pauldron_r", (0.34, 0.44, 0.20), (0.48, 0.0, 0.72), m_accent, col, bevel=0.04, parent=body, rotation=(0.0, 0.22, 0.0))
+        if acc == "entity":
+            # Floating halo ring behind head/shoulders + energy staff
+            create_ring(f"{name}_halo", 0.78, 0.055, (0.0, 0.34, 1.15), m_emblem, col, parent=body)
+            create_cylinder(f"{name}_staff", 0.038, 2.35, (0.72, -0.08, 0.55), m_accent, col, segs=12, parent=body)
+            create_sphere(f"{name}_orb", 0.14, (0.72, -0.08, 1.78), m_emblem, col, segs=14, rings=10, parent=body)
+
+    # Arms (shoulder pivot on body)
+    arms = {}
+    for side, sx in (("L", -0.49), ("R", 0.49)):
+        arm_p = create_empty(f"{name}_arm_{side}", (sx, 0.0, 0.68), col=col, parent=body)
+        create_box(f"{name}_armbox_{side}", (0.25, 0.26, 0.62), (0.0, 0.0, 0.0), m_sleeve, col, bevel=0.04, pivot_offset=(0.0, 0.0, -0.25), parent=arm_p)
+        create_box(f"{name}_hand_{side}", (0.21, 0.21, 0.18), (0.0, 0.0, -0.63), m_skin, col, bevel=0.04, parent=arm_p)
+        arms[side] = arm_p
+
+    # Legs (hip pivot on root at z=0.88, with true knee pivots!)
+    legs = {}
+    knees = {}
+    for side, sx in (("L", -0.175), ("R", 0.175)):
+        hip_p = create_empty(f"{name}_hip_{side}", (sx, 0.0, 0.88), col=col, parent=root)
+        create_box(f"{name}_thigh_{side}", (0.27, 0.28, 0.38), (0.0, 0.0, 0.0), m_pants, col, bevel=0.03, pivot_offset=(0.0, 0.0, -0.19), parent=hip_p)
+        knee_p = create_empty(f"{name}_knee_{side}", (0.0, 0.0, -0.37), col=col, parent=hip_p)
+        create_box(f"{name}_shin_{side}", (0.26, 0.27, 0.38), (0.0, 0.0, 0.0), m_pants, col, bevel=0.03, pivot_offset=(0.0, 0.0, -0.18), parent=knee_p)
+        # Sneaker (bottom at z = 0.88 - 0.37 - 0.42 - 0.09 = 0.00!)
+        create_box(f"{name}_shoe_{side}", (0.29, 0.41, 0.18), (0.0, -0.07, -0.42), m_shoe, col, bevel=0.04, parent=knee_p)
+        create_box(f"{name}_sole_{side}", (0.30, 0.42, 0.06), (0.0, -0.07, -0.48), m_trim, col, bevel=0.015, parent=knee_p)
+        legs[side] = hip_p
+        knees[side] = knee_p
+
+    # Neck & Head pivot (on body)
+    create_cylinder(f"{name}_neck", 0.14, 0.14, (0.0, 0.0, 0.82), m_skin, col, segs=12, parent=body)
+    head_p = create_empty(f"{name}_head_pivot", (0.0, 0.0, 0.86), col=col, parent=body)
+    create_box(f"{name}_head", (0.64, 0.58, 0.58), (0.0, 0.0, 0.32), m_skin, col, bevel=0.14, bevel_segs=3, parent=head_p)
+
+    # Hair & Signature Accessories
+    hs = base_def["hair_style"]
+    if hs == "spiky_goggles":
+        # Hair cap + spiky tufts
+        create_box(f"{name}_hcap", (0.68, 0.61, 0.24), (0.0, 0.03, 0.54), m_hair, col, bevel=0.07, parent=head_p)
+        create_box(f"{name}_hback", (0.66, 0.20, 0.42), (0.0, 0.22, 0.35), m_hair, col, bevel=0.06, parent=head_p)
+        for i, (tx, tz, ry) in enumerate([(-0.18, 0.68, -0.35), (0.0, 0.72, 0.0), (0.18, 0.67, 0.35)]):
+            create_box(f"{name}_spike_{i}", (0.20, 0.24, 0.22), (tx, -0.04, tz), m_hair, col, bevel=0.04, parent=head_p, rotation=(-0.28, ry, 0.0))
+        # Iconic Amber-Gold Visor Goggles resting on forehead!
+        m_gframe = make_mat(f"{name}_gframe", base_def["goggle_frame"], roughness=0.3)
+        m_glens = make_mat(f"{name}_glens", base_def["goggle_lens"], roughness=0.12, emission=0.85)
+        create_box(f"{name}_gstrap", (0.71, 0.64, 0.08), (0.0, 0.01, 0.50), m_gframe, col, bevel=0.02, parent=head_p)
+        for gx in (-0.14, 0.14):
+            create_cylinder(f"{name}_gring_{gx}", 0.105, 0.08, (gx, -0.30, 0.51), m_gframe, col, segs=16, parent=head_p, rotation=(math.pi / 2.0, 0.0, 0.0))
+            create_cylinder(f"{name}_glens_{gx}", 0.080, 0.09, (gx, -0.31, 0.51), m_glens, col, segs=16, parent=head_p, rotation=(math.pi / 2.0, 0.0, 0.0))
+    elif hs == "bob_clip":
+        m_clip = make_mat(f"{name}_clip", base_def["clip_color"], roughness=0.22, emission=0.25)
+        create_box(f"{name}_hcap", (0.70, 0.64, 0.26), (0.0, 0.02, 0.54), m_hair, col, bevel=0.08, parent=head_p)
+        create_box(f"{name}_hbob_l", (0.16, 0.42, 0.48), (-0.31, 0.06, 0.30), m_hair, col, bevel=0.06, parent=head_p)
+        create_box(f"{name}_hbob_r", (0.16, 0.42, 0.48), (0.31, 0.06, 0.30), m_hair, col, bevel=0.06, parent=head_p)
+        create_box(f"{name}_hback", (0.70, 0.22, 0.50), (0.0, 0.23, 0.31), m_hair, col, bevel=0.07, parent=head_p)
+        create_box(f"{name}_bangs", (0.52, 0.14, 0.16), (-0.04, -0.25, 0.51), m_hair, col, bevel=0.04, parent=head_p)
+        create_box(f"{name}_clip", (0.16, 0.06, 0.07), (0.20, -0.295, 0.49), m_clip, col, bevel=0.015, parent=head_p, rotation=(0.0, 0.18, 0.0))
+    elif hs == "curly":
+        create_box(f"{name}_hcap", (0.68, 0.60, 0.22), (0.0, 0.02, 0.53), m_hair, col, bevel=0.08, parent=head_p)
+        for i, (cx, cy, cz) in enumerate([
+            (-0.22, -0.10, 0.62), (0.0, -0.14, 0.65), (0.22, -0.10, 0.62),
+            (-0.26, 0.10, 0.56), (0.26, 0.10, 0.56), (0.0, 0.14, 0.66),
+        ]):
+            create_sphere(f"{name}_curl_{i}", 0.14, (cx, cy, cz), m_hair, col, segs=12, rings=8, parent=head_p)
+    elif hs == "neat_glasses":
+        create_box(f"{name}_hcap", (0.67, 0.60, 0.20), (0.0, 0.03, 0.55), m_hair, col, bevel=0.07, parent=head_p)
+        create_box(f"{name}_hside_l", (0.10, 0.34, 0.24), (-0.31, 0.08, 0.44), m_hair, col, bevel=0.03, parent=head_p)
+        create_box(f"{name}_hside_r", (0.10, 0.34, 0.24), (0.31, 0.08, 0.44), m_hair, col, bevel=0.03, parent=head_p)
+        for gx in (-0.14, 0.14):
+            create_ring(f"{name}_gl_{gx}", 0.105, 0.016, (gx, -0.32, 0.32), m_black, col, major_segs=18, minor_segs=6, parent=head_p)
+        create_box(f"{name}_bridge", (0.09, 0.02, 0.02), (0.0, -0.32, 0.32), m_black, col, bevel=0.004, parent=head_p)
+    elif hs == "horn_crown":
+        for side_s in (-1.0, 1.0):
+            create_box(f"{name}_horn_{side_s}", (0.11, 0.14, 0.42), (side_s * 0.26, 0.0, 0.72), m_accent, col, bevel=0.02, parent=head_p, rotation=(0.15, side_s * 0.38, 0.0))
+    elif hs == "halo_crown":
+        for i, cx in enumerate((-0.19, 0.0, 0.19)):
+            hh = 0.28 if i == 1 else 0.19
+            create_box(f"{name}_crn_{i}", (0.11, 0.09, hh), (cx, -0.06, 0.68), m_emblem, col, bevel=0.02, parent=head_p)
+
+    # Expressive 3D glossy face (works crisply in BOTH Workbench and Eevee!)
+    eye_parts = []
+    blink_bars = []
+    brows = {}
+    for side, ex in (("L", -0.145), ("R", 0.145)):
+        if is_glow_char:
+            ey = create_box(f"{name}_eye_{side}", (0.17, 0.05, 0.065), (ex, -0.295, 0.33), m_eye, col, bevel=0.015, parent=head_p)
+            eye_parts.append(ey)
+            # No separate sclera/pupil needed for glowing silhouette entities
+            bl = create_box(f"{name}_blink_{side}", (0.18, 0.05, 0.015), (ex, -0.30, 0.33), m_eye, col, bevel=0.004, parent=head_p)
+            bl.hide_render = True
+            blink_bars.append(bl)
+        else:
+            sc = create_sphere(f"{name}_sclera_{side}", 0.092, (ex, -0.296, 0.32), m_white, col, scale=(1.0, 0.35, 1.05), segs=14, rings=8, parent=head_p)
+            ir = create_sphere(f"{name}_iris_{side}", 0.065, (ex, -0.312, 0.32), m_eye, col, scale=(1.0, 0.35, 1.05), segs=14, rings=8, parent=head_p)
+            pu = create_sphere(f"{name}_pupil_{side}", 0.036, (ex, -0.324, 0.32), m_black, col, scale=(1.0, 0.35, 1.0), segs=12, rings=8, parent=head_p)
+            gl = create_sphere(f"{name}_glint_{side}", 0.018, (ex + 0.024, -0.334, 0.348), m_white, col, scale=(1.0, 0.35, 1.0), segs=10, rings=6, parent=head_p)
+            eye_parts.extend([sc, ir, pu, gl])
+            bl = create_box(f"{name}_blink_{side}", (0.18, 0.03, 0.028), (ex, -0.318, 0.315), m_brow, col, bevel=0.008, parent=head_p)
+            bl.hide_render = True
+            blink_bars.append(bl)
+            create_sphere(f"{name}_blush_{side}", 0.055, (ex * 1.48, -0.295, 0.23), m_blush, col, scale=(1.1, 0.28, 0.65), segs=10, rings=6, parent=head_p)
+
+        br = create_box(f"{name}_brow_{side}", (0.17, 0.035, 0.036), (ex, -0.305, 0.44), m_brow, col, bevel=0.008, parent=head_p)
+        brows[side] = br
+
+    # Swappable mouths (front -Y face)
+    mouths = {}
+    if not is_glow_char:
+        mouths["closed"] = create_box(f"{name}_m_closed", (0.13, 0.03, 0.028), (0.0, -0.302, 0.165), m_mouth, col, bevel=0.01, parent=head_p)
+        m_open = create_sphere(f"{name}_m_open", 0.075, (0.0, -0.298, 0.162), m_mouth, col, scale=(1.15, 0.35, 0.92), segs=14, rings=8, parent=head_p)
+        create_sphere(f"{name}_m_tongue", 0.044, (0.0, -0.312, 0.135), m_tongue, col, scale=(1.0, 0.35, 0.55), segs=10, rings=6, parent=m_open)
+        mouths["open"] = m_open
+        mouths["shock"] = create_sphere(f"{name}_m_shock", 0.072, (0.0, -0.298, 0.160), m_mouth, col, scale=(0.82, 0.35, 1.25), segs=14, rings=8, parent=head_p)
+        mouths["smile"] = create_box(f"{name}_m_smile", (0.19, 0.03, 0.042), (0.0, -0.302, 0.165), m_mouth, col, bevel=0.018, parent=head_p)
+        for k, mobj in mouths.items():
+            vis = (k == "closed")
+            mobj.hide_render = not vis
+            mobj.hide_viewport = not vis
+
+    return {
+        "name": name,
+        "char_id": char_id,
+        "col": col,
+        "root": root,
+        "body": body,
+        "head": head_p,
+        "arms": arms,
+        "legs": legs,
+        "knees": knees,
+        "eye_parts": eye_parts,
+        "blink_bars": blink_bars,
+        "brows": brows,
+        "mouths": mouths,
+        "scale": s,
+        "is_glow": is_glow_char,
+    }
+
+
+def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energy, blink):
+    root = rig["root"]
+    body = rig["body"]
+    head = rig["head"]
+    armL, armR = rig["arms"]["L"], rig["arms"]["R"]
+    hipL, hipR = rig["legs"]["L"], rig["legs"]["R"]
+    kneeL, kneeR = rig["knees"]["L"], rig["knees"]["R"]
+
+    px, py, pz = slot_pos
+    root.rotation_euler = (0.0, 0.0, math.radians(rot_z_deg))
+
+    # Defaults (standing, relaxed)
+    body_z = 0.92 + math.sin(t * 2.1) * 0.014
+    body_rx, body_ry = 0.0, 0.0
+    head_rx, head_ry, head_rz = math.sin(t * 1.4) * 0.03, 0.0, math.sin(t * 0.9) * 0.05
+    armL_e = (0.08 + math.sin(t * 2.0) * 0.04, 0.0, -0.08)
+    armR_e = (0.08 - math.sin(t * 2.0) * 0.04, 0.0, 0.08)
+    hipL_e, hipR_e = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+    kneeL_e, kneeR_e = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+    root_dz = 0.0
+
+    act = str(action or "idle").lower()
+    if act == "sit":
+        root_dz = -0.34
+        hipL_e = (-1.45, 0.0, 0.0)
+        hipR_e = (-1.45, 0.0, 0.0)
+        kneeL_e = (1.42, 0.0, 0.0)
+        kneeR_e = (1.42, 0.0, 0.0)
+        armL_e = (-0.65, 0.0, -0.08)
+        armR_e = (-0.65, 0.0, 0.08)
+    elif act == "talk":
+        body_z += energy * 0.025
+        head_rx = -0.05 * energy + math.sin(t * 5.0) * 0.03
+        head_rz = math.sin(t * 2.6) * 0.08
+        armR_e = (-0.55 - 0.35 * math.sin(t * 6.5) * (0.4 + energy), 0.0, 0.20)
+        armL_e = (-0.25 + 0.18 * math.cos(t * 5.2), 0.0, -0.14)
+    elif act == "shock":
+        body_rx = 0.16
+        head_rx = -0.18
+        armL_e = (-1.85, 0.0, -0.45)
+        armR_e = (-1.85, 0.0, 0.45)
+        root_dz = math.sin(min(t * 9.0, math.pi)) * 0.12 if t < 0.35 else 0.0
+    elif act == "wave":
+        armR_e = (-2.45, 0.0, 0.35 + math.sin(t * 10.0) * 0.28)
+        armL_e = (0.05, 0.0, -0.10)
+        head_ry = 0.08
+    elif act == "point":
+        armR_e = (-1.52, 0.0, 0.08)
+        armL_e = (0.12, 0.0, -0.14)
+        body_rx = -0.08
+    elif act == "reach":
+        armR_e = (-1.62, 0.0, 0.02)
+        armL_e = (-1.20, 0.0, -0.12)
+        body_rx = -0.15
+    elif act == "cheer":
+        hop = abs(math.sin(t * 6.5)) * 0.16
+        root_dz = hop
+        armL_e = (-2.70, 0.0, -0.25)
+        armR_e = (-2.70, 0.0, 0.25)
+        head_rx = -0.12
+    elif act == "walk":
+        sw = math.sin(t * 7.2) * 0.55
+        hipL_e = (sw, 0.0, 0.0)
+        hipR_e = (-sw, 0.0, 0.0)
+        kneeL_e = (max(0.0, -sw) * 0.65, 0.0, 0.0)
+        kneeR_e = (max(0.0, sw) * 0.65, 0.0, 0.0)
+        armL_e = (-sw * 0.85, 0.0, -0.08)
+        armR_e = (sw * 0.85, 0.0, 0.08)
+        body_z += abs(math.sin(t * 7.2)) * 0.05
+    elif act == "loom":
+        body_rx = -0.12 + math.sin(t * 1.1) * 0.03
+        head_rx = 0.16
+        armL_e = (-0.55, 0.0, -0.28)
+        armR_e = (-0.55, 0.0, 0.28)
+        body_z += math.sin(t * 1.1) * 0.05
+    elif act == "float":
+        root_dz = 0.45 + math.sin(t * 1.8) * 0.22
+        armL_e = (-0.42, 0.0, -0.62)
+        armR_e = (-0.42, 0.0, 0.62)
+        hipL_e = (0.18, 0.0, 0.0)
+        hipR_e = (-0.12, 0.0, 0.0)
+
+    root.location = (px, py, pz + root_dz * rig["scale"])
+    body.location = (0.0, 0.0, body_z)
+    body.rotation_euler = (body_rx, body_ry, 0.0)
+    head.rotation_euler = (head_rx, head_ry, head_rz)
+    armL.rotation_euler = armL_e
+    armR.rotation_euler = armR_e
+    hipL.rotation_euler = hipL_e
+    hipR.rotation_euler = hipR_e
+    kneeL.rotation_euler = kneeL_e
+    kneeR.rotation_euler = kneeR_e
+
+    # Blink
+    for ep in rig["eye_parts"]:
+        ep.hide_render = blink
+        ep.hide_viewport = blink
+    for bp in rig["blink_bars"]:
+        bp.hide_render = not blink
+        bp.hide_viewport = not blink
+
+    # Eyebrows emotion
+    ey = str(eyes or "open").lower()
+    bL, bR = rig["brows"]["L"], rig["brows"]["R"]
+    if ey == "worried":
+        bL.location.z, bR.location.z = 0.46, 0.46
+        bL.rotation_euler = (0.0, -0.32, 0.0)
+        bR.rotation_euler = (0.0, 0.32, 0.0)
+    elif ey == "angry":
+        bL.location.z, bR.location.z = 0.42, 0.42
+        bL.rotation_euler = (0.0, 0.36, 0.0)
+        bR.rotation_euler = (0.0, -0.36, 0.0)
+    elif ey == "shock":
+        bL.location.z, bR.location.z = 0.50, 0.50
+        bL.rotation_euler = (0.0, 0.0, 0.0)
+    elif ey == "happy":
+        bL.location.z, bR.location.z = 0.47, 0.47
+        bL.rotation_euler = (0.0, -0.10, 0.0)
+    elif ey == "smug":
+        bL.location.z, bR.location.z = 0.42, 0.48
+        bL.rotation_euler = (0.0, 0.14, 0.0)
+    else:
+        bL.location.z, bR.location.z = 0.44, 0.44
+        bL.rotation_euler = (0.0, 0.0, 0.0)
+
+    # Mouth swap
+    if rig["mouths"]:
+        ms = mouth_state if mouth_state in rig["mouths"] else "closed"
+        for k, mobj in rig["mouths"].items():
+            vis = (k == ms)
+            mobj.hide_render = not vis
+            mobj.hide_viewport = not vis
+            if k == "open" and vis:
+                sc = 0.72 + energy * 0.75
+                mobj.scale = (1.05, 1.0, sc)
+
+
+# ---------------------------------------------------------------------------
+# 6 REUSABLE 3D ROOMS / SETS
+# ---------------------------------------------------------------------------
+
+def _add_skyline(col, prefix: str, y_min: float, y_max: float, x_span: float, count: int, seed: int = 7):
+    m_bldg_a = make_mat(f"{prefix}_bldg_a", "#1C2942", roughness=0.55)
+    m_bldg_b = make_mat(f"{prefix}_bldg_b", "#243554", roughness=0.55)
+    m_win = make_mat(f"{prefix}_bwin", "#FFE27A", roughness=0.2, emission=3.8)
+    m_win_c = make_mat(f"{prefix}_bwinc", "#5CE8FF", roughness=0.2, emission=3.4)
+    for i in range(count):
+        ang = ((i * 37 + seed * 13) % 100) / 100.0
+        bx = -x_span + (2.0 * x_span) * (i / max(1, count - 1)) + (ang - 0.5) * 1.4
+        by = y_min + (((i * 53 + seed) % 100) / 100.0) * (y_max - y_min)
+        bw = 2.6 + ((i * 19) % 10) * 0.25
+        bd = 2.6 + ((i * 23) % 8) * 0.25
+        bh = 10.0 + ((i * 41 + seed * 7) % 18) * 1.15
+        mat = m_bldg_a if i % 2 == 0 else m_bldg_b
+        create_box(f"{prefix}_tw_{i}", (bw, bd, bh), (bx, by, bh * 0.5 - 2.0), mat, col, bevel=0.05)
+        wmat = m_win if (i % 3 != 0) else m_win_c
+        for wz in range(2, int(bh) - 2, 2):
+            for wx_i in (-0.65, 0.0, 0.65):
+                if (i + wz + int(wx_i * 10)) % 3 == 0:
+                    continue
+                create_box(
+                    f"{prefix}_w_{i}_{wz}_{wx_i}",
+                    (0.45, 0.12, 0.72),
+                    (bx + wx_i * (bw * 0.36), by - bd * 0.5 - 0.03, wz - 1.5),
+                    wmat, col, bevel=0.01,
+                )
+
+
+def build_bedroom_window():
+    col = make_collection("room_bedroom_window")
+    m_floor = make_mat("br_floor", "#5A4435", roughness=0.45)
+    m_wall = make_mat("br_wall", "#3C4E6D", roughness=0.58)
+    m_trim = make_mat("br_trim", "#E6ECF5", roughness=0.35)
+    m_bed = make_mat("br_bed", "#3B82C4", roughness=0.55)
+    m_wood = make_mat("br_wood", "#6D4C35", roughness=0.45)
+    m_glow = make_mat("br_mon", "#4AE8FF", roughness=0.15, emission=3.5)
+    m_lamp = make_mat("br_lamp", "#FFD966", roughness=0.2, emission=4.0)
+    m_moon = make_mat("br_moon", "#DCEEFF", roughness=0.15, emission=4.5)
+    m_glass = make_mat("br_glass", "#7EC8FF", roughness=0.1, alpha=0.12)
+
+    create_box("br_floor", (14.0, 14.0, 0.2), (0.0, 0.0, -0.1), m_floor, col, bevel=0.01)
+    create_box("br_wall_l", (0.3, 12.0, 6.2), (-5.5, 0.5, 3.1), m_wall, col, bevel=0.02)
+    create_box("br_wall_r", (0.3, 12.0, 6.2), (5.5, 0.5, 3.1), m_wall, col, bevel=0.02)
+    create_box("br_ceil", (14.0, 12.0, 0.3), (0.0, 0.5, 6.1), m_wall, col, bevel=0.02)
+    # Back wall with HUGE panoramic window hole (x in [-2.8, 2.8], z in [1.1, 4.9])
+    create_box("br_bw_l", (2.8, 0.32, 6.2), (-4.2, 3.8, 3.1), m_wall, col, bevel=0.02)
+    create_box("br_bw_r", (2.8, 0.32, 6.2), (4.2, 3.8, 3.1), m_wall, col, bevel=0.02)
+    create_box("br_bw_b", (5.8, 0.32, 1.15), (0.0, 3.8, 0.575), m_wall, col, bevel=0.02)
+    create_box("br_bw_t", (5.8, 0.32, 1.3), (0.0, 3.8, 5.55), m_wall, col, bevel=0.02)
+    # Window frame + sill + subtle translucent pane
+    create_box("br_wsill", (6.0, 0.58, 0.16), (0.0, 3.68, 1.12), m_trim, col, bevel=0.03)
+    create_box("br_wtop", (6.0, 0.45, 0.16), (0.0, 3.74, 4.92), m_trim, col, bevel=0.03)
+    create_box("br_wmull_v", (0.14, 0.18, 3.85), (0.0, 3.78, 3.0), m_trim, col, bevel=0.02)
+    create_box("br_wmull_h", (5.7, 0.16, 0.14), (0.0, 3.78, 3.05), m_trim, col, bevel=0.02)
+    create_box("br_wglass", (5.6, 0.04, 3.75), (0.0, 3.82, 3.02), m_glass, col, bevel=0.0)
+    # Bed on left
+    create_box("br_bed_fr", (2.1, 3.0, 0.55), (-3.6, 1.6, 0.275), m_wood, col, bevel=0.04)
+    create_box("br_matt", (1.92, 2.75, 0.38), (-3.6, 1.6, 0.68), m_trim, col, bevel=0.08)
+    create_box("br_blanket", (1.98, 1.9, 0.42), (-3.6, 1.15, 0.72), m_bed, col, bevel=0.08)
+    create_box("br_pillow", (1.35, 0.65, 0.24), (-3.6, 2.55, 0.96), m_trim, col, bevel=0.08)
+    # Desk + glowing monitor on right
+    create_box("br_desk", (2.2, 1.1, 0.12), (3.6, 2.7, 1.05), m_wood, col, bevel=0.03)
+    for lx in (2.7, 4.5):
+        create_box(f"br_dl_{lx}", (0.12, 0.9, 1.0), (lx, 2.7, 0.5), m_wood, col, bevel=0.02)
+    create_box("br_mon", (1.25, 0.08, 0.72), (3.6, 2.85, 1.58), m_glow, col, bevel=0.03)
+    create_box("br_stand", (0.20, 0.12, 0.22), (3.6, 2.85, 1.16), m_trim, col, bevel=0.02)
+    # Side glowing desk lamp
+    create_cylinder("br_lbase", 0.18, 0.08, (4.35, 2.5, 1.15), m_trim, col, segs=12)
+    create_cylinder("br_lpole", 0.04, 0.42, (4.35, 2.5, 1.38), m_trim, col, segs=10)
+    create_sphere("br_lbulb", 0.20, (4.35, 2.5, 1.62), m_lamp, col, segs=12, rings=8)
+    # Exterior skyline + moon/sun orb visible straight through the window!
+    create_sphere("br_moon", 2.3, (-4.2, 26.0, 9.2), m_moon, col, segs=20, rings=12)
+    _add_skyline(col, "br_sky", 15.0, 26.0, 14.0, 12, seed=11)
+    return col
+
+
+def build_city_street():
+    col = make_collection("room_city_street")
+    m_road = make_mat("st_road", "#222938", roughness=0.42)
+    m_walk = make_mat("st_walk", "#4C586E", roughness=0.58)
+    m_stripe = make_mat("st_stripe", "#F3F6FA", roughness=0.45)
+    m_pole = make_mat("st_pole", "#1F2633", roughness=0.35, metallic=0.4)
+    m_lamp = make_mat("st_lamp", "#FFF09E", roughness=0.15, emission=4.2)
+    m_car1 = make_mat("st_car1", "#E04A5A", roughness=0.22)
+    m_car2 = make_mat("st_car2", "#22A6B8", roughness=0.22)
+    m_car3 = make_mat("st_car3", "#F0B429", roughness=0.22)
+    m_win = make_mat("st_win", "#9CE4FF", roughness=0.15, emission=0.8)
+    m_wheel = make_mat("st_wheel", "#111318", roughness=0.6)
+    m_orb = make_mat("st_orb", "#FFE680", roughness=0.15, emission=4.5)
+
+    create_box("st_road", (18.0, 62.0, 0.2), (0.0, 18.0, -0.1), m_road, col, bevel=0.01)
+    for sx in (-6.6, 6.6):
+        create_box(f"st_walk_{sx}", (5.2, 62.0, 0.34), (sx, 18.0, 0.06), m_walk, col, bevel=0.04)
+    for i in range(-3, 4):
+        create_box(f"st_cross_{i}", (0.62, 2.2, 0.03), (i * 1.12, 3.2, 0.015), m_stripe, col, bevel=0.005)
+    for y_d in range(8, 38, 5):
+        create_box(f"st_dash_{y_d}", (0.20, 2.0, 0.03), (0.0, y_d, 0.015), m_stripe, col, bevel=0.005)
+    for y_l in (2.5, 11.5, 20.5, 29.5):
+        for sx in (-4.4, 4.4):
+            create_cylinder(f"st_lp_{sx}_{y_l}", 0.08, 4.8, (sx, y_l, 2.4), m_pole, col, segs=10)
+            arm_x = sx * 0.80
+            create_box(f"st_la_{sx}_{y_l}", (1.1, 0.14, 0.14), (arm_x, y_l, 4.78), m_pole, col, bevel=0.02)
+            create_sphere(f"st_lb_{sx}_{y_l}", 0.28, (sx * 0.70, y_l, 4.62), m_lamp, col, segs=12, rings=8)
+    # Stylized parked blocky cars
+    for idx, (cx, cy, cm, rz) in enumerate([(-3.5, 8.2, m_car1, 0.0), (3.5, 13.5, m_car2, math.pi), (-3.5, 19.0, m_car3, 0.0)]):
+        c_emp = create_empty(f"st_car_{idx}", (cx, cy, 0.0), col=col)
+        c_emp.rotation_euler = (0.0, 0.0, rz)
+        create_box(f"st_cb_{idx}", (1.85, 3.8, 0.82), (0.0, 0.0, 0.68), cm, col, bevel=0.09, parent=c_emp)
+        create_box(f"st_cc_{idx}", (1.62, 1.9, 0.68), (0.0, 0.1, 1.38), cm, col, bevel=0.10, parent=c_emp)
+        create_box(f"st_cw_{idx}", (1.50, 1.96, 0.44), (0.0, 0.1, 1.38), m_win, col, bevel=0.04, parent=c_emp)
+        for wx in (-0.9, 0.9):
+            for wy in (-1.15, 1.15):
+                create_cylinder(f"st_wh_{idx}_{wx}_{wy}", 0.34, 0.24, (wx, wy, 0.34), m_wheel, col, segs=14, parent=c_emp, rotation=(0.0, math.pi / 2.0, 0.0))
+    # Flanking city towers
+    _add_skyline(col, "st_left", 6.0, 38.0, 3.5, 7, seed=3)
+    for obj in list(col.objects):
+        if obj.name.startswith("st_left"):
+            obj.location.x -= 11.2
+    _add_skyline(col, "st_right", 6.0, 38.0, 3.5, 7, seed=19)
+    for obj in list(col.objects):
+        if obj.name.startswith("st_right"):
+            obj.location.x += 11.2
+    _add_skyline(col, "st_far", 38.0, 48.0, 20.0, 10, seed=29)
+    create_sphere("st_sun_orb", 3.6, (7.0, 46.0, 15.0), m_orb, col, segs=20, rings=12)
+    return col
+
+
+def build_lab_interior():
+    col = make_collection("room_lab_interior")
+    m_floor = make_mat("lb_floor", "#263144", roughness=0.28, metallic=0.3)
+    m_wall = make_mat("lb_wall", "#1C2638", roughness=0.45)
+    m_metal = make_mat("lb_metal", "#4C5C78", roughness=0.3, metallic=0.6)
+    m_cyan = make_mat("lb_cyan", "#38E8FF", roughness=0.12, emission=4.2)
+    m_amber = make_mat("lb_amber", "#FFB02E", roughness=0.12, emission=3.8)
+    m_red = make_mat("lb_red", "#FF4B6E", roughness=0.12, emission=3.8)
+    m_glass = make_mat("lb_glass", "#6CEEFF", roughness=0.08, alpha=0.24, emission=1.2)
+
+    create_box("lb_floor", (16.0, 16.0, 0.2), (0.0, 1.5, -0.1), m_floor, col, bevel=0.01)
+    create_box("lb_bw", (16.0, 0.3, 6.2), (0.0, 6.2, 3.1), m_wall, col, bevel=0.02)
+    create_box("lb_lw", (0.3, 16.0, 6.2), (-6.8, 1.5, 3.1), m_wall, col, bevel=0.02)
+    create_box("lb_rw", (0.3, 16.0, 6.2), (6.8, 1.5, 3.1), m_wall, col, bevel=0.02)
+    create_box("lb_ceil", (16.0, 16.0, 0.3), (0.0, 1.5, 6.1), m_wall, col, bevel=0.02)
+    # Glowing central containment pod!
+    create_cylinder("lb_ped", 1.65, 0.34, (0.0, 3.4, 0.17), m_metal, col, segs=24)
+    create_ring("lb_pring", 1.48, 0.08, (0.0, 3.4, 0.36), m_cyan, col, rotation=(math.pi / 2.0, 0.0, 0.0))
+    create_cylinder("lb_pod_glass", 1.25, 3.6, (0.0, 3.4, 2.15), m_glass, col, segs=24)
+    create_cylinder("lb_pod_cap", 1.60, 0.38, (0.0, 3.4, 4.10), m_metal, col, segs=24)
+    create_ring("lb_tring", 1.45, 0.08, (0.0, 3.4, 3.92), m_cyan, col, rotation=(math.pi / 2.0, 0.0, 0.0))
+    # Dual control consoles
+    for sx in (-3.6, 3.6):
+        create_box(f"lb_desk_{sx}", (2.1, 1.0, 1.1), (sx, 3.6, 0.55), m_metal, col, bevel=0.05)
+        create_box(f"lb_scr_{sx}", (1.75, 0.12, 0.92), (sx, 3.9, 1.65), m_cyan if sx < 0 else m_amber, col, bevel=0.03, rotation=(0.18, 0.0, -0.22 if sx > 0 else 0.22))
+    # Server racks with status LEDs
+    for sx in (-5.7, 5.7):
+        for ry in (0.6, 2.4, 4.2):
+            create_box(f"lb_srv_{sx}_{ry}", (0.85, 1.35, 3.8), (sx, ry, 1.9), m_metal, col, bevel=0.04)
+            for iz, mled in enumerate((m_cyan, m_amber, m_red, m_cyan)):
+                create_box(f"lb_led_{sx}_{ry}_{iz}", (0.08, 0.65, 0.09), (sx - (0.44 if sx > 0 else -0.44), ry, 0.9 + iz * 0.78), mled, col, bevel=0.01)
+    # Ceiling light bars
+    for ly in (-0.8, 1.6, 4.0):
+        create_box(f"lb_cl_{ly}", (6.5, 0.28, 0.10), (0.0, ly, 5.88), m_cyan, col, bevel=0.02)
+    return col
+
+
+def build_classroom():
+    col = make_collection("room_classroom")
+    m_floor = make_mat("cl_floor", "#9C764D", roughness=0.45)
+    m_wall = make_mat("cl_wall", "#D5CCB8", roughness=0.6)
+    m_board = make_mat("cl_board", "#245C46", roughness=0.5)
+    m_frame = make_mat("cl_frame", "#6E4B2E", roughness=0.45)
+    m_desk = make_mat("cl_desk", "#B5824C", roughness=0.42)
+    m_leg = make_mat("cl_leg", "#3A4250", roughness=0.35, metallic=0.4)
+    m_sky = make_mat("cl_sky", "#8DD0FF", roughness=0.15, emission=2.6)
+    m_note = make_mat("cl_note", "#FFE47A", roughness=0.45)
+
+    create_box("cl_floor", (14.0, 14.0, 0.2), (0.0, 1.0, -0.1), m_floor, col, bevel=0.01)
+    create_box("cl_bw", (14.0, 0.3, 5.4), (0.0, 5.2, 2.7), m_wall, col, bevel=0.02)
+    create_box("cl_rw", (0.3, 14.0, 5.4), (6.0, 1.0, 2.7), m_wall, col, bevel=0.02)
+    create_box("cl_lw", (0.3, 14.0, 5.4), (-6.0, 1.0, 2.7), m_wall, col, bevel=0.02)
+    create_box("cl_ceil", (14.0, 14.0, 0.3), (0.0, 1.0, 5.35), m_wall, col, bevel=0.02)
+    # Chalkboard
+    create_box("cl_bf", (5.8, 0.18, 2.25), (0.0, 5.02, 2.85), m_frame, col, bevel=0.03)
+    create_box("cl_b", (5.45, 0.08, 1.92), (0.0, 4.96, 2.85), m_board, col, bevel=0.01)
+    # Windows on left wall
+    for wy in (0.5, 3.0):
+        create_box(f"cl_win_{wy}", (0.14, 1.85, 2.4), (-5.82, wy, 2.8), m_sky, col, bevel=0.02)
+    # Bulletin board notes right
+    create_box("cl_cork", (1.8, 0.10, 1.35), (4.2, 5.0, 2.75), m_frame, col, bevel=0.02)
+    create_box("cl_n1", (0.52, 0.04, 0.62), (3.85, 4.93, 2.85), m_note, col, bevel=0.005)
+    # Student desks & chairs (paired cleanly with seat slots at x=±1.45, y=0.6!)
+    for dx in (-1.45, 1.45):
+        for dy in (0.05, 2.4):
+            create_box(f"cl_dtop_{dx}_{dy}", (1.55, 0.82, 0.10), (dx, dy - 0.58, 1.06), m_desk, col, bevel=0.025)
+            for lx in (-0.65, 0.65):
+                create_box(f"cl_dleg_{dx}_{dy}_{lx}", (0.07, 0.65, 1.02), (dx + lx, dy - 0.58, 0.52), m_leg, col, bevel=0.01)
+            # Chair behind desk (seat at z=0.46)
+            create_box(f"cl_ch_{dx}_{dy}", (0.72, 0.65, 0.10), (dx, dy + 0.08, 0.44), m_leg, col, bevel=0.025)
+            create_box(f"cl_cb_{dx}_{dy}", (0.72, 0.09, 0.62), (dx, dy + 0.36, 0.78), m_leg, col, bevel=0.02)
+    return col
+
+
+def build_hallway():
+    col = make_collection("room_hallway")
+    m_floor = make_mat("hl_floor", "#7E8B9B", roughness=0.25)
+    m_tile = make_mat("hl_tile", "#5E6B7B", roughness=0.35)
+    m_wall = make_mat("hl_wall", "#C4CEDC", roughness=0.55)
+    m_locker = make_mat("hl_lock", "#2B629E", roughness=0.35)
+    m_door = make_mat("hl_door", "#6C4C34", roughness=0.45)
+    m_glass = make_mat("hl_glass", "#9EE4FF", roughness=0.15, emission=2.6)
+    m_light = make_mat("hl_light", "#FFFBE0", roughness=0.15, emission=3.8)
+
+    create_box("hl_floor", (7.6, 22.0, 0.2), (0.0, 6.0, -0.1), m_floor, col, bevel=0.01)
+    for ty in range(-3, 16, 2):
+        create_box(f"hl_stripe_{ty}", (7.0, 0.85, 0.02), (0.0, ty, 0.01), m_tile, col, bevel=0.0)
+    create_box("hl_lw", (0.3, 22.0, 4.8), (-3.6, 6.0, 2.4), m_wall, col, bevel=0.02)
+    create_box("hl_rw", (0.3, 22.0, 4.8), (3.6, 6.0, 2.4), m_wall, col, bevel=0.02)
+    create_box("hl_bw", (7.8, 0.3, 4.8), (0.0, 15.0, 2.4), m_wall, col, bevel=0.02)
+    create_box("hl_ceil", (7.8, 22.0, 0.3), (0.0, 6.0, 4.75), m_wall, col, bevel=0.02)
+    for ly in range(-1, 13, 2):
+        for sx in (-3.1, 3.1):
+            create_box(f"hl_lk_{sx}_{ly}", (0.68, 1.65, 2.9), (sx, ly, 1.45), m_locker, col, bevel=0.04)
+    # Far exit double doors
+    create_box("hl_door", (2.6, 0.16, 3.1), (0.0, 14.8, 1.55), m_door, col, bevel=0.03)
+    for gx in (-0.58, 0.58):
+        create_box(f"hl_dg_{gx}", (0.72, 0.08, 1.25), (gx, 14.70, 2.15), m_glass, col, bevel=0.02)
+    for cy in (-1.0, 3.5, 8.0, 12.5):
+        create_box(f"hl_lt_{cy}", (2.4, 0.65, 0.10), (0.0, cy, 4.56), m_light, col, bevel=0.02)
+    return col
+
+
+def build_rooftop():
+    col = make_collection("room_rooftop")
+    m_deck = make_mat("rf_deck", "#4B5565", roughness=0.58)
+    m_wall = make_mat("rf_wall", "#333D4E", roughness=0.52)
+    m_metal = make_mat("rf_metal", "#68768B", roughness=0.35, metallic=0.5)
+    m_wood = make_mat("rf_wood", "#7C5234", roughness=0.55)
+    m_red = make_mat("rf_red", "#FF4050", roughness=0.2, emission=4.5)
+
+    create_box("rf_deck", (16.0, 14.0, 0.35), (0.0, 1.0, -0.175), m_deck, col, bevel=0.04)
+    create_box("rf_para_b", (16.0, 0.45, 0.85), (0.0, 7.6, 0.42), m_wall, col, bevel=0.03)
+    create_box("rf_para_l", (0.45, 14.0, 0.85), (-7.8, 1.0, 0.42), m_wall, col, bevel=0.03)
+    create_box("rf_para_r", (0.45, 14.0, 0.85), (7.8, 1.0, 0.42), m_wall, col, bevel=0.03)
+    # HVAC units
+    create_box("rf_hvac", (2.4, 1.8, 1.35), (4.6, 4.2, 0.675), m_metal, col, bevel=0.06)
+    # Water tower left
+    for lx in (-5.6, -4.0):
+        for ly in (3.2, 4.8):
+            create_cylinder(f"rf_wtl_{lx}_{ly}", 0.12, 2.6, (lx, ly, 1.3), m_metal, col, segs=8)
+    create_cylinder("rf_wt", 1.35, 2.4, (-4.8, 4.0, 3.65), m_wood, col, segs=18)
+    # Antenna spire right + glowing beacon
+    create_cylinder("rf_ant", 0.08, 5.2, (5.5, 5.8, 2.6), m_metal, col, segs=8)
+    create_sphere("rf_beacon", 0.18, (5.5, 5.8, 5.3), m_red, col, segs=12, rings=8)
+    _add_skyline(col, "rf_sky", 14.0, 34.0, 22.0, 14, seed=23)
+    return col
+
+
+ROOM_BUILDERS = {
+    "bedroom_window": build_bedroom_window,
+    "city_street": build_city_street,
+    "lab_interior": build_lab_interior,
+    "classroom": build_classroom,
+    "classroom_wide": build_classroom,
+    "hallway": build_hallway,
+    "rooftop": build_rooftop,
+}
+
+# Slot coordinates per room (feet grounded at z=0.0, front faces -Y!)
+SLOT_POS = {
+    "bedroom_window": {
+        "center": (0.0, 0.3, 0.0),
+        "left": (-1.55, 0.35, 0.0),
+        "right": (1.55, 0.35, 0.0),
+        "window_outside": (0.0, 7.6, -2.5),  # Titan stands outside looking right through window!
+        "window_giant": (0.2, 8.2, -3.1),
+        "far_left": (-2.4, 0.8, 0.0),
+        "far_right": (2.4, 0.8, 0.0),
+    },
+    "city_street": {
+        "center": (0.0, 0.8, 0.0),
+        "left": (-1.85, 0.9, 0.0),
+        "right": (1.85, 0.9, 0.0),
+        "back_center": (0.0, 8.5, 0.0),
+        "titan_far": (0.0, 16.5, 0.0),
+        "left_line": (-2.6, 4.0, 0.0),
+        "right_line": (2.6, 4.0, 0.0),
+    },
+    "lab_interior": {
+        "center": (0.0, 0.4, 0.0),
+        "left": (-1.9, 0.6, 0.0),
+        "right": (1.9, 0.6, 0.0),
+        "pod": (0.0, 3.4, 0.34),
+        "titan_far": (0.0, 4.6, 0.0),
+    },
+    "classroom": {
+        "center": (0.0, 1.35, 0.0),
+        "left": (-1.45, 0.13, 0.0),
+        "right": (1.45, 0.13, 0.0),
+        "left_seat": (-1.45, 0.13, 0.0),
+        "right_seat": (1.45, 0.13, 0.0),
+    },
+    "hallway": {
+        "center": (0.0, 0.8, 0.0),
+        "left": (-1.35, 0.9, 0.0),
+        "right": (1.35, 0.9, 0.0),
+        "back_center": (0.0, 8.0, 0.0),
+        "titan_far": (0.0, 10.5, 0.0),
+    },
+    "rooftop": {
+        "center": (0.0, 0.5, 0.0),
+        "left": (-1.85, 0.6, 0.0),
+        "right": (1.85, 0.6, 0.0),
+        "back_center": (0.0, 5.2, 0.0),
+        "titan_far": (0.0, 11.5, -2.0),
+    },
+}
+
+DEFAULT_SLOT_MAP = {
+    "left_stand": "left",
+    "right_stand": "right",
+    "center_stand": "center",
+    "left_seat": "left",
+    "right_seat": "right",
+}
+
+
+def resolve_slot_pos(room_key: str, slot_name: str):
+    tbl = SLOT_POS.get(room_key, SLOT_POS["city_street"])
+    sn = str(slot_name or "center").lower().strip()
+    if sn in tbl:
+        return tbl[sn]
+    mapped = DEFAULT_SLOT_MAP.get(sn, "center")
+    return tbl.get(mapped, tbl.get("center", (0.0, 0.5, 0.0)))
+
+
+# ---------------------------------------------------------------------------
+# MOOD LIGHTING PRESETS (instant storm -> morning contrast!)
+# ---------------------------------------------------------------------------
+MOOD_PRESETS = {
+    "storm": {
+        "sky": "#101E42",
+        "key_color": "#7AC4FF",
+        "key_energy": 3.4,
+        "key_rot": (0.85, 0.0, -0.55),
+        "fill_color": "#2E4A8E",
+        "fill_energy": 1.3,
+        "rim_color": "#55ECFF",
+        "rim_energy": 2.4,
+        "shadow_intensity": 0.68,
+        "outline": (0.02, 0.03, 0.07),
+    },
+    "night_neon": {
+        "sky": "#131736",
+        "key_color": "#64C8FF",
+        "key_energy": 3.0,
+        "key_rot": (0.95, 0.0, 0.5),
+        "fill_color": "#7C3AED",
+        "fill_energy": 1.4,
+        "rim_color": "#FFB84D",
+        "rim_energy": 2.2,
+        "shadow_intensity": 0.65,
+        "outline": (0.02, 0.02, 0.06),
+    },
+    "morning": {
+        "sky": "#7ACBFF",
+        "key_color": "#FFF0C2",
+        "key_energy": 4.2,
+        "key_rot": (0.75, 0.0, -0.7),
+        "fill_color": "#B8E4FF",
+        "fill_energy": 1.6,
+        "rim_color": "#FFE799",
+        "rim_energy": 1.6,
+        "shadow_intensity": 0.36,
+        "outline": (0.04, 0.04, 0.06),
+    },
+    "day": {
+        "sky": "#8AD4FF",
+        "key_color": "#FFFFFF",
+        "key_energy": 4.0,
+        "key_rot": (0.68, 0.0, -0.45),
+        "fill_color": "#CCEBFF",
+        "fill_energy": 1.6,
+        "rim_color": "#FFF6D6",
+        "rim_energy": 1.4,
+        "shadow_intensity": 0.34,
+        "outline": (0.04, 0.04, 0.06),
+    },
+    "sunset": {
+        "sky": "#E87A48",
+        "key_color": "#FFB46A",
+        "key_energy": 3.8,
+        "key_rot": (1.18, 0.0, -0.85),
+        "fill_color": "#6B4E8A",
+        "fill_energy": 1.3,
+        "rim_color": "#FFE082",
+        "rim_energy": 2.4,
+        "shadow_intensity": 0.56,
+        "outline": (0.04, 0.02, 0.05),
+    },
+    "lab_alert": {
+        "sky": "#14182A",
+        "key_color": "#FF5978",
+        "key_energy": 3.6,
+        "key_rot": (0.85, 0.0, 0.6),
+        "fill_color": "#2680B8",
+        "fill_energy": 1.6,
+        "rim_color": "#45F0FF",
+        "rim_energy": 2.2,
+        "shadow_intensity": 0.66,
+        "outline": (0.02, 0.02, 0.05),
+    },
+    "gold_epic": {
+        "sky": "#162A4A",
+        "key_color": "#FFD86B",
+        "key_energy": 4.2,
+        "key_rot": (0.88, 0.0, -0.55),
+        "fill_color": "#2C7DA0",
+        "fill_energy": 1.5,
+        "rim_color": "#FFF0A8",
+        "rim_energy": 2.8,
+        "shadow_intensity": 0.58,
+        "outline": (0.03, 0.02, 0.04),
+    },
+}
+
+
+def setup_lights_and_world(scene):
+    col = make_collection("lights_rig")
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("World")
+
+    def mk_light(name, ltype, loc, rot, energy):
+        ld = bpy.data.lights.new(name=name, type=ltype)
+        ld.energy = energy
+        lo = bpy.data.objects.new(name, ld)
+        lo.location = loc
+        lo.rotation_euler = rot
+        link_obj(lo, col)
+        return lo, ld
+
+    lo_key, key_d = mk_light("key_sun", "SUN", (4.0, -6.0, 8.0), (0.85, 0.0, -0.55), 3.5)
+    _, fill_d = mk_light("fill_area", "AREA", (-5.5, -5.0, 4.5), (1.1, 0.0, -0.75), 140.0)
+    fill_d.size = 6.0
+    _, rim_d = mk_light("rim_area", "AREA", (0.0, 6.5, 5.2), (1.15, 0.0, math.pi), 180.0)
+    rim_d.size = 5.0
+    return {"key": key_d, "key_obj": lo_key, "fill": fill_d, "rim": rim_d}
+
+
+def apply_mood(scene, lights, mood_name: str, is_workbench: bool):
+    m = MOOD_PRESETS.get(str(mood_name or "storm").lower(), MOOD_PRESETS["storm"])
+    sky_rgba = hex_to_rgba(m["sky"], linear=True)
+    scene.world.color = sky_rgba[:3]
+    if getattr(scene.world, "node_tree", None):
+        bg = scene.world.node_tree.nodes.get("Background")
+        if bg:
+            bg.inputs[0].default_value = sky_rgba
+            bg.inputs[1].default_value = 1.0
+
+    lights["key"].color = hex_to_rgba(m["key_color"], linear=True)[:3]
+    lights["key"].energy = m["key_energy"]
+    lights["key_obj"].rotation_euler = m["key_rot"]
+    lights["fill"].color = hex_to_rgba(m["fill_color"], linear=True)[:3]
+    lights["fill"].energy = m["fill_energy"] * 95.0
+    lights["rim"].color = hex_to_rgba(m["rim_color"], linear=True)[:3]
+    lights["rim"].energy = m["rim_energy"] * 110.0
+
+    if is_workbench and hasattr(scene, "display") and hasattr(scene.display, "shading"):
+        sh = scene.display.shading
+        if hasattr(sh, "background_type"):
+            try:
+                sh.background_type = "VIEWPORT"
+            except Exception:
+                pass
+        if hasattr(sh, "background_color"):
+            sh.background_color = sky_rgba[:3]
+        if hasattr(sh, "shadow_intensity"):
+            sh.shadow_intensity = m["shadow_intensity"]
+        if hasattr(sh, "object_outline_color"):
+            sh.object_outline_color = m["outline"]
+
+
+# ---------------------------------------------------------------------------
+# TRUE 3D CAMERA DIRECTOR (11 cinematic presets)
+# ---------------------------------------------------------------------------
+def point_camera_at(cam_obj, pos, target, roll_deg: float = 0.0):
+    p = Vector(pos)
+    t = Vector(target)
+    direction = t - p
+    if direction.length < 1e-4:
+        direction = Vector((0.0, 1.0, 0.0))
+    cam_obj.location = p
+    rot_quat = direction.to_track_quat("-Z", "Y")
+    cam_obj.rotation_euler = rot_quat.to_euler()
+    if abs(roll_deg) > 0.01:
+        # Roll smoothly around camera's local forward axis
+        eul = cam_obj.rotation_euler.to_matrix().to_4x4()
+        from mathutils import Matrix
+        roll_mat = Matrix.Rotation(math.radians(roll_deg), 4, "Z")
+        cam_obj.rotation_euler = (eul @ roll_mat).to_euler()
+
+
+def get_camera_pose(preset: str, u: float, focus_pt: tuple, group_pt: tuple, room_key: str):
+    """Returns (pos, target, lens_mm, roll_deg) for normalized progress u in [0, 1]."""
+    e = 0.5 - 0.5 * math.cos(math.pi * max(0.0, min(1.0, u)))
+    fx, fy, fz = focus_pt
+    gx, gy, gz = group_pt
+    p = str(preset or "wide_push").lower()
+
+    if p == "low_hero":
+        pos = (fx + 0.65 - 0.35 * e, fy - 4.4 + 0.85 * e, 0.72 + 0.12 * e)
+        tgt = (fx, fy + 1.2, fz + 0.38)
+        return pos, tgt, 24.0 + 3.0 * e, 0.0
+    if p == "closeup_face":
+        pos = (fx + 0.35 - 0.25 * e, fy - 2.35 + 0.42 * e, fz + 0.08)
+        tgt = (fx, fy, fz + 0.02)
+        return pos, tgt, 46.0 + 6.0 * e, 0.0
+    if p == "over_shoulder":
+        side = -1.0 if fx >= 0 else 1.0
+        pos = (fx + side * 1.15, fy - 1.95 + 0.25 * e, fz + 0.22)
+        tgt = (0.0, fy + 6.0, fz + 0.55)
+        return pos, tgt, 28.0, 0.0
+    if p == "dutch_twist":
+        pos = (fx + 0.9 - 0.45 * e, fy - 3.9 + 0.95 * e, fz - 0.25)
+        tgt = (fx, fy + 0.2, fz + 0.08)
+        return pos, tgt, 30.0 + 8.0 * e, 8.5
+    if p == "orbit_left":
+        ang = math.radians(-26.0 + 52.0 * e)
+        rad = 4.6
+        pos = (gx + math.sin(ang) * rad, gy - math.cos(ang) * rad, gz + 0.35)
+        return pos, (gx, gy, gz - 0.08), 32.0, 0.0
+    if p == "orbit_right":
+        ang = math.radians(26.0 - 52.0 * e)
+        rad = 4.6
+        pos = (gx + math.sin(ang) * rad, gy - math.cos(ang) * rad, gz + 0.35)
+        return pos, (gx, gy, gz - 0.08), 32.0, 0.0
+    if p == "whip_pan":
+        pos = (gx - 2.4 + 4.8 * e, gy - 4.8, gz + 0.25)
+        tgt = (gx - 1.2 + 2.4 * e, gy + 0.5, gz)
+        return pos, tgt, 30.0, 0.0
+    if p == "title_wide":
+        pos = (gx, gy - 6.8 + 0.9 * e, gz + 0.55)
+        tgt = (gx, gy + 1.8, gz + 0.45)
+        return pos, tgt, 24.0, 0.0
+    if p == "montage_snap":
+        pos = (fx - 0.35 + 0.35 * e, fy - 3.1 + 0.55 * e, fz - 0.15)
+        tgt = (fx, fy, fz + 0.08)
+        return pos, tgt, 34.0 + 7.0 * e, -4.0 + 4.0 * e
+    if p == "street_reveal":
+        pos = (gx + 1.4 - 1.4 * e, gy - 7.8 + 1.8 * e, 4.6 - 2.4 * e)
+        tgt = (gx, gy + 2.5, gz + 0.3)
+        return pos, tgt, 26.0, 0.0
+    # Default: wide_push
+    dist = 5.4 if room_key != "hallway" else 5.8
+    pos = (gx + 0.2 - 0.2 * e, gy - dist + 0.95 * e, gz + 0.32)
+    tgt = (gx, gy + 0.6, gz - 0.08)
+    return pos, tgt, 28.0 + 4.0 * e, 0.0
+
+
+# ---------------------------------------------------------------------------
+# RENDER ENGINE CONFIG (Blender 3.6 / 4.x / 5.x safe!)
+# ---------------------------------------------------------------------------
+def configure_render(scene, engine_choice: str, width: int, height: int, scale_pct: int):
+    scene.render.resolution_x = width
+    scene.render.resolution_y = height
+    scene.render.resolution_percentage = max(25, min(100, int(scale_pct)))
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_mode = "RGB"
+    scene.render.use_overwrite = True
+
+    try:
+        scene.view_settings.view_transform = "Standard"
+        scene.view_settings.look = "None"
+    except Exception:
+        pass
+
+    avail_engines = set(scene.render.bl_rna.properties["engine"].enum_items.keys())
+    is_workbench = True
+    if engine_choice == "eevee":
+        if "BLENDER_EEVEE_NEXT" in avail_engines:
+            scene.render.engine = "BLENDER_EEVEE_NEXT"
+            is_workbench = False
+        elif "BLENDER_EEVEE" in avail_engines:
+            scene.render.engine = "BLENDER_EEVEE"
+            is_workbench = False
+        else:
+            log("Eevee unavailable; falling back to BLENDER_WORKBENCH.")
+            scene.render.engine = "BLENDER_WORKBENCH"
+    else:
+        scene.render.engine = "BLENDER_WORKBENCH"
+
+    if is_workbench and hasattr(scene, "display") and hasattr(scene.display, "shading"):
+        sh = scene.display.shading
+        if hasattr(sh, "light"):
+            sh.light = "STUDIO"
+        if hasattr(sh, "color_type"):
+            sh.color_type = "MATERIAL"
+        if hasattr(sh, "show_object_outline"):
+            sh.show_object_outline = True
+        if hasattr(sh, "show_shadows"):
+            sh.show_shadows = True
+        if hasattr(sh, "show_cavity"):
+            sh.show_cavity = True
+        if hasattr(sh, "cavity_type"):
+            try:
+                sh.cavity_type = "BOTH"
+            except Exception:
+                pass
+        if hasattr(sh, "show_specular_highlight"):
+            sh.show_specular_highlight = True
+        if hasattr(scene.display, "render_aa"):
+            try:
+                scene.display.render_aa = "FXAA" if int(scale_pct) < 100 else "8"
+            except Exception:
+                pass
+    elif not is_workbench and hasattr(scene, "eevee"):
+        ee = scene.eevee
+        for attr, val in (("taa_render_samples", 10), ("use_raytracing", False), ("use_gtao", False)):
+            if hasattr(ee, attr):
+                try:
+                    setattr(ee, attr, val)
+                except Exception:
+                    pass
+        if hasattr(scene.render, "use_freestyle"):
+            scene.render.use_freestyle = True
+            try:
+                scene.view_layers[0].freestyle_settings.linesets[0].line_thickness = 1.6
+            except Exception:
+                pass
+
+    log(f"Engine={scene.render.engine} | Res={width}x{height}@{scale_pct}% | Available={sorted(avail_engines)}")
+    return is_workbench
+
+
+# ---------------------------------------------------------------------------
+# MAIN MANIFEST EXECUTION
+# ---------------------------------------------------------------------------
+def main():
+    argv = sys.argv
+    if "--" not in argv:
+        raise SystemExit("Usage: blender --background --python blender_scene.py -- manifest.json")
+    manifest_path = Path(argv[argv.index("--") + 1]).resolve()
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    t0 = time.time()
+    clear_scene()
+    scene = bpy.context.scene
+    is_wb = configure_render(
+        scene,
+        manifest.get("engine", "workbench"),
+        int(manifest.get("width", 1280)),
+        int(manifest.get("height", 720)),
+        int(manifest.get("scale", 100)),
+    )
+
+    cam_data = bpy.data.cameras.new("MainCam")
+    cam_data.clip_start = 0.1
+    cam_data.clip_end = 150.0
+    cam_obj = bpy.data.objects.new("MainCam", cam_data)
+    scene.collection.objects.link(cam_obj)
+    scene.camera = cam_obj
+
+    lights = setup_lights_and_world(scene)
+
+    shots = manifest["shots"]
+    # Build only rooms actually used in this episode (faster startup!)
+    needed_rooms = set()
+    for sh in shots:
+        rk = str(sh.get("room", "bedroom_window")).lower()
+        rk = "classroom" if rk == "classroom_wide" else rk
+        needed_rooms.add(rk if rk in ROOM_BUILDERS else "city_street")
+
+    room_cols = {}
+    for rk in sorted(needed_rooms):
+        log(f"Building 3D set: {rk}")
+        room_cols[rk] = ROOM_BUILDERS[rk]()
+        set_collection_visible(room_cols[rk], False)
+
+    # Pre-build unique character rigs (guaranteed identical across every shot!)
+    char_rigs = {}
+    for sh in shots:
+        for m in sh.get("cast", []):
+            cid = resolve_char_id(m.get("id", "KAI"))
+            var = str(m.get("variant", "")).lower().strip()
+            key = f"{cid}_{var}" if var else cid
+            if key not in char_rigs:
+                log(f"Building locked 3D rig: {key}")
+                char_rigs[key] = build_character_rig(key, cid, var)
+                set_collection_visible(char_rigs[key]["col"], False)
+
+    render_fps = max(1, int(manifest.get("render_fps", 12)))
+    log(f"Rendering {len(shots)} shots at {render_fps} fps...")
+
+    active_room = None
+    for s_idx, sh in enumerate(shots):
+        st0 = time.time()
+        rk = str(sh.get("room", "bedroom_window")).lower()
+        rk = "classroom" if rk == "classroom_wide" else rk
+        if rk not in room_cols:
+            rk = "city_street"
+
+        if active_room != rk:
+            if active_room is not None:
+                set_collection_visible(room_cols[active_room], False)
+            set_collection_visible(room_cols[rk], True)
+            active_room = rk
+
+        apply_mood(scene, lights, sh.get("mood", "storm"), is_wb)
+
+        # Hide all rigs first, enable only shot cast
+        for rig in char_rigs.values():
+            set_collection_visible(rig["col"], False)
+
+        cast_entries = sh.get("cast", [])
+        speaker = resolve_char_id(sh.get("speaker", "NARRATOR")) if sh.get("speaker", "NARRATOR").upper() != "NARRATOR" else "NARRATOR"
+        active_rigs = []
+        focus_pts = []
+        speaker_focus = None
+
+        for c_idx, m in enumerate(cast_entries):
+            cid = resolve_char_id(m.get("id", "KAI"))
+            var = str(m.get("variant", "")).lower().strip()
+            key = f"{cid}_{var}" if var else cid
+            rig = char_rigs[key]
+            set_collection_visible(rig["col"], True)
+            pos = resolve_slot_pos(rk, m.get("slot", "center"))
+            rot_z = float(m.get("rot_z", 0.0))
+            if "rot_z" not in m:
+                if m.get("slot", "") in ("left", "left_seat", "left_stand"):
+                    rot_z = 16.0
+                elif m.get("slot", "") in ("right", "right_seat", "right_stand"):
+                    rot_z = -16.0
+            face_z = pos[2] + (2.05 if m.get("action") != "sit" else 1.72) * rig["scale"]
+            if cid == "TITAN":
+                face_z = max(2.2, min(4.2, pos[2] + 2.05 * rig["scale"]))
+            fpt = (pos[0], pos[1], face_z)
+            focus_pts.append(fpt)
+            if cid == speaker:
+                speaker_focus = fpt
+            active_rigs.append((c_idx, rig, m, pos, rot_z))
+
+        if focus_pts:
+            gx = sum(p[0] for p in focus_pts) / len(focus_pts)
+            gy = sum(p[1] for p in focus_pts) / len(focus_pts)
+            gz = sum(p[2] for p in focus_pts) / len(focus_pts)
+            group_pt = (gx, gy, gz)
+            focus_pt = speaker_focus or focus_pts[0]
+        else:
+            group_pt = (0.0, 1.5, 2.0)
+            focus_pt = group_pt
+
+        frames_dir = Path(sh["frames_dir"])
+        frames_dir.mkdir(parents=True, exist_ok=True)
+        n_frames = max(1, int(sh["num_frames"]))
+        mouth_flags = sh.get("mouth_flags", [False] * n_frames)
+        energy_vals = sh.get("energy", [0.0] * n_frames)
+        cam_preset = sh.get("camera", "wide_push")
+
+        for f_idx in range(n_frames):
+            t = f_idx / float(render_fps)
+            u = f_idx / float(max(1, n_frames - 1))
+
+            for c_idx, rig, m, pos, rot_z in active_rigs:
+                cid = rig["char_id"]
+                is_spk = (cid == speaker)
+                act = m.get("action", "idle")
+                if act == "idle" and is_spk and mouth_flags[f_idx]:
+                    act = "talk"
+                eyes = m.get("eyes", "open")
+                # Periodic natural blink
+                blink_phase = (t + 1.1 + c_idx * 0.95) % 3.5
+                blink = (blink_phase < 0.14) and (not rig["is_glow"])
+                en = float(energy_vals[f_idx]) if is_spk else 0.0
+                if is_spk and mouth_flags[f_idx]:
+                    ms = "shock" if eyes == "shock" else "open"
+                elif eyes == "happy":
+                    ms = "smile"
+                elif eyes == "shock":
+                    ms = "shock"
+                else:
+                    ms = "closed"
+                pose_character(rig, pos, rot_z, act, eyes, ms, t + s_idx * 0.3, en, blink)
+
+            cpos, ctgt, clens, croll = get_camera_pose(cam_preset, u, focus_pt, group_pt, rk)
+            cam_data.lens = clens
+            point_camera_at(cam_obj, cpos, ctgt, roll_deg=croll)
+
+            scene.render.filepath = str(frames_dir / f"{f_idx + 1:04d}.png")
+            bpy.ops.render.render(write_still=True)
+
+            if (f_idx + 1) % max(1, n_frames // 2) == 0 or f_idx == n_frames - 1:
+                log(f"  Shot {s_idx + 1}/{len(shots)} [{rk}/{cam_preset}] frame {f_idx + 1}/{n_frames}")
+
+        log(f"  -> Shot {s_idx + 1}/{len(shots)} rendered in {time.time() - st0:.1f}s")
+
+    log(f"ALL {len(shots)} SHOTS RENDERED in {time.time() - t0:.1f}s")
+
+
+if __name__ == "__main__":
+    main()
