@@ -455,4 +455,301 @@ def _try_gtts(text: str, raw_mp3: Path) -> bool:
 
 def _try_espeak(text: str, raw_wav: Path) -> bool:
     for bin_name in ("espeak-ng", "espeak"):
-        exe = shutil.which(
+        exe = shutil.which(bin_name)
+        if exe:
+            try:
+                subprocess.run([exe, "-s", "160", "-w", str(raw_wav), text], check=True)
+                return raw_wav.exists() and raw_wav.stat().st_size > 200
+            except Exception as exc:
+                log(f"  [TTS] {bin_name} backup failed: {exc}")
+    return False
+
+
+def synthesize_line(text: str, speaker: str, wav_path: Path, tts_engine: str) -> float:
+    """Create a 44.1 kHz mono PCM WAV with a short trailing pause and return exact duration (s)."""
+    style = CAST_STYLE.get(speaker.upper(), CAST_STYLE["NARRATOR"])
+    raw_mp3 = wav_path.with_suffix(".mp3")
+    raw_wav = wav_path.with_suffix(".raw.wav")
+    text = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text or "")).strip()
+
+    if not text:
+        return _write_silence_wav(wav_path, 1.5)
+    if not re.search(r"[A-Za-z0-9]", text):
+        return _write_silence_wav(wav_path, 0.7)
+
+    if tts_engine == "kokoro":
+        global _KOKORO_PIPELINE
+        import soundfile as sf
+        from kokoro import KPipeline
+        if _KOKORO_PIPELINE is None:
+            _KOKORO_PIPELINE = KPipeline(lang_code="a")
+        chunks = []
+        for _, _, audio in _KOKORO_PIPELINE(text, voice=style["kokoro_voice"], speed=1.0):
+            if audio is None:
+                continue
+            if hasattr(audio, "cpu"):
+                audio = audio.cpu().numpy()
+            chunks.append(audio)
+        if not chunks:
+            raise RuntimeError(f"Kokoro returned no audio for: {text}")
+        sf.write(str(raw_wav), np.concatenate(chunks), 24000, format="WAV")
+        return _normalize_audio_to_wav(raw_wav, wav_path)
+
+    if tts_engine == "gtts":
+        if _try_gtts(text, raw_mp3):
+            return _normalize_audio_to_wav(raw_mp3, wav_path)
+        raise RuntimeError("gTTS failed or is not installed (run: pip install gtts).")
+
+    if tts_engine == "espeak":
+        if _try_espeak(text, raw_wav):
+            return _normalize_audio_to_wav(raw_wav, wav_path)
+        raise RuntimeError("espeak-ng/espeak is not installed.")
+
+    # Default: edge-tts with timeout, retries, backoff, and alternate voice rotation
+    voices = style.get("edge_voices") or [style["edge_voice"]]
+    plan = [voices[0], voices[0]] + voices[1:5]
+    waits = [1.5, 3.0, 4.0, 6.0, 8.0, 0.0]
+
+    last_err = None
+    for idx, voice in enumerate(plan):
+        raw_mp3.unlink(missing_ok=True)
+        try:
+            asyncio.run(_edge_save_async(text, voice, raw_mp3))
+            if raw_mp3.exists() and raw_mp3.stat().st_size > 200:
+                return _normalize_audio_to_wav(raw_mp3, wav_path)
+            raise RuntimeError("Empty audio returned by edge-tts.")
+        except Exception as exc:
+            last_err = exc
+            if idx < len(plan) - 1:
+                delay = waits[idx] + random.uniform(0.2, 0.8)
+                log(f"  [TTS] {voice} failed ({type(exc).__name__}). Retrying in {delay:.1f}s...")
+                time.sleep(delay)
+
+    # Automatic backups if Microsoft blocks all Edge voices on this runner IP
+    if _try_gtts(text, raw_mp3):
+        log("  [TTS] Edge blocked; using gTTS backup voice.")
+        return _normalize_audio_to_wav(raw_mp3, wav_path)
+
+    if _try_espeak(text, raw_wav):
+        log("  [TTS] Edge blocked; using espeak backup voice.")
+        return _normalize_audio_to_wav(raw_wav, wav_path)
+
+    raise RuntimeError(
+        f"All Edge TTS attempts failed ({last_err}). Microsoft appears to be blocking "
+        "this GitHub runner IP. Re-run later or add `gtts` to `pip install` in "
+        "`.github/workflows/render_episode.yml` for an automatic backup voice."
+    )
+
+
+def compute_mouth_flags(wav_path: Path, total_frames: int) -> list[bool]:
+    with wave.open(str(wav_path), "rb") as wf:
+        data = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+        sr = wf.getframerate()
+    rms = np.zeros(total_frames, dtype=np.float32)
+    for i in range(total_frames):
+        s0 = int(i * sr / FPS)
+        s1 = min(len(data), int((i + 1) * sr / FPS))
+        if s1 > s0:
+            rms[i] = float(np.sqrt(np.mean(data[s0:s1] ** 2)))
+    nonzero = rms[rms > 0.005]
+    thresh = float(max(0.015, np.percentile(nonzero, 45) * 0.65)) if len(nonzero) else 0.02
+    raw = [bool(v > thresh) for v in rms]
+    # Light smoothing so mouth doesn't flutter on single noisy frames
+    smoothed = raw[:]
+    for i in range(1, total_frames - 1):
+        if raw[i - 1] and raw[i + 1]:
+            smoothed[i] = True
+    return smoothed
+
+
+def make_caption_pill(speaker: str, text: str) -> Image.Image:
+    pill = Image.new("RGBA", (W, 140), (0, 0, 0, 0))
+    d = ImageDraw.Draw(pill)
+    tag_color = CAST_STYLE.get(speaker.upper(), CAST_STYLE["NARRATOR"])["tag_color"]
+    lines = textwrap.wrap(text, width=58)[:3]
+    f_tag = load_font(22)
+    f_txt = load_font(28)
+    box_w = 1040
+    box_h = 34 + len(lines) * 34 + 16
+    x0 = (W - box_w) // 2
+    y0 = 130 - box_h
+    d.rounded_rectangle([x0, y0, x0 + box_w, 130], radius=20, fill=(18, 22, 30, 215), outline=(255, 255, 255, 45), width=2)
+    d.text((x0 + 28, y0 + 10), speaker.upper(), fill=tag_color + (255,), font=f_tag)
+    for idx, line in enumerate(lines):
+        d.text((x0 + 28, y0 + 40 + idx * 34), line, fill=(248, 248, 252, 255), font=f_txt)
+    return pill
+
+
+# ---------- SHOT RENDERING & CONCAT ----------
+def render_shot(idx: int, shot: dict, wav_path: Path, dur: float, out_mp4: Path):
+    room_cfg = ROOM_DEFAULTS.get(shot.get("room", "classroom_wide"), ROOM_DEFAULTS["classroom_wide"])
+    plate_path = ROOMS_DIR / room_cfg["plate"]
+    mask_name = room_cfg["mask"]
+    fg_mask = Image.open(MASKS_DIR / mask_name).convert("RGBA") if mask_name and (MASKS_DIR / mask_name).exists() else None
+
+    total_frames = max(1, math.ceil(dur * FPS))
+    speaker = shot.get("speaker", "NARRATOR").upper()
+    mouth_flags = compute_mouth_flags(wav_path, total_frames)
+    caption_pill = make_caption_pill(speaker, shot.get("text", ""))
+
+    # Pre-load only sprites needed for this shot
+    cast = shot.get("cast", [])
+    sprite_cache = {}
+    for c_idx, member in enumerate(cast):
+        cid = member["id"].upper()
+        pose = member.get("pose", "stand")
+        eyes = member.get("eyes", "open")
+        for e in (eyes, "blink"):
+            for m in ("closed", "open"):
+                sprite_cache[(c_idx, e, m)] = load_sprite(cid, pose, e, m)
+
+    # Deterministic blink times per character
+    blink_offsets = [1.4 + c_idx * 1.1 for c_idx in range(len(cast))]
+    frame_bytes = W * H * 3
+
+    dec = subprocess.Popen(
+        [
+            "ffmpeg", "-v", "error", "-stream_loop", "-1", "-i", str(plate_path),
+            "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS}",
+            "-t", f"{total_frames / FPS:.3f}",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+        ],
+        stdout=subprocess.PIPE,
+    )
+    enc = subprocess.Popen(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "rawvideo", "-vcodec", "rawvideo",
+            "-s", f"{W}x{H}", "-pix_fmt", "rgb24", "-r", str(FPS),
+            "-i", "-",
+            "-i", str(wav_path),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "128k", "-ar", str(SR), "-ac", "2",
+            "-shortest",
+            str(out_mp4),
+        ],
+        stdin=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+    last_bg = Image.new("RGB", (W, H), (30, 34, 42))
+    try:
+        for f_idx in range(total_frames):
+            raw = dec.stdout.read(frame_bytes)
+            if len(raw) == frame_bytes:
+                bg = Image.frombytes("RGB", (W, H), raw)
+                last_bg = bg
+            frame = last_bg.copy()
+            t = f_idx / FPS
+
+            for c_idx, member in enumerate(cast):
+                cid = member["id"].upper()
+                sx, sy = SLOT_POS.get(member.get("slot", "center_stand"), (480, 175))
+                # Breathing bob + quick hop when starting a line
+                bob = int(round(math.sin(t * 2.2 + c_idx * 1.4) * 3))
+                hop = int(round(math.sin(t / 0.18 * math.pi) * 14)) if (cid == speaker and t < 0.18) else 0
+                # Blink for 3 frames every ~3.8s
+                cycle = (t + blink_offsets[c_idx]) % 3.8
+                eyes = "blink" if cycle < 0.125 else member.get("eyes", "open")
+                mouth = "open" if (cid == speaker and mouth_flags[f_idx]) else "closed"
+                spr = sprite_cache[(c_idx, eyes, mouth)]
+                frame.paste(spr, (sx, sy + bob - hop), spr)
+
+            if fg_mask is not None:
+                frame.paste(fg_mask, (0, 0), fg_mask)
+            frame.paste(caption_pill, (0, H - 148), caption_pill)
+            enc.stdin.write(frame.tobytes())
+        enc.stdin.close()
+    except BrokenPipeError:
+        pass
+
+    dec.stdout.close()
+    dec.wait()
+    enc_err = enc.stderr.read().decode("utf-8", errors="replace").strip()
+    enc.stderr.close()
+    if enc.wait() != 0:
+        raise RuntimeError(f"FFmpeg encode failed on shot {idx}: {enc_err}")
+
+
+def concat_shots(shot_paths: list[Path], out_mp4: Path):
+    list_file = BUILD_DIR / "concat.txt"
+    lines = []
+    for p in shot_paths:
+        safe = p.name.replace("'", "'\\''")
+        lines.append(f"file '{safe}'")
+    list_file.write_text("\n".join(lines), encoding="utf-8")
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "concat.txt", "-c", "copy", str(out_mp4)],
+        cwd=str(BUILD_DIR),
+        check=True,
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Automated 2.5D long-form video builder.")
+    parser.add_argument("--mode", choices=["demo", "file", "auto"], default="demo")
+    parser.add_argument("--tts", choices=["edge", "kokoro", "gtts", "espeak"], default="edge")
+    parser.add_argument("--story", type=str, help="Path to story.json (for --mode file)")
+    parser.add_argument("--topic", type=str, default="The Mystery Note Left in Room 7")
+    parser.add_argument("--target-min", type=float, default=10.0)
+    parser.add_argument("--target-max", type=float, default=12.0)
+    parser.add_argument("--test", action="store_true", help="Quick ~30-second test run")
+    parser.add_argument("--out", type=str, default=str(OUT_DIR / "episode.mp4"))
+    parser.add_argument("--keep-temp", action="store_true")
+    args = parser.parse_args()
+
+    t_start = time.time()
+    check_ffmpeg()
+    ensure_starter_assets()
+
+    if args.mode == "file":
+        if not args.story:
+            sys.exit("ERROR: Pass --story path/to/story.json with --mode file.")
+        story = json.loads(Path(args.story).read_text(encoding="utf-8-sig"))
+    elif args.mode == "auto":
+        story = generate_long_story_with_gemini(args.topic, args.target_min, args.target_max)
+    else:
+        story = build_demo_story(args.test)
+
+    shots = story["shots"]
+    log(f"Synthesizing audio for {len(shots)} shots using {args.tts}...")
+    wavs, durs = [], []
+    for i, shot in enumerate(shots):
+        wp = BUILD_DIR / f"shot_{i:03d}.wav"
+        dur = synthesize_line(shot["text"], shot.get("speaker", "NARRATOR"), wp, args.tts)
+        wavs.append(wp)
+        durs.append(dur)
+        log(f"  Audio {i + 1}/{len(shots)} ({shot.get('speaker', 'NARRATOR')}): {dur:.1f}s")
+        # Short polite delay between Edge requests to reduce rate-limiting
+        if args.tts == "edge" and i < len(shots) - 1:
+            time.sleep(random.uniform(0.25, 0.55))
+
+    total_sec = sum(durs)
+    log(f"Total audio length: {total_sec / 60:.2f} minutes ({total_sec:.1f}s)")
+    if not args.test and total_sec < args.target_min * 60:
+        log(f"WARNING: Under {args.target_min} min! Add more shots (about ~150 words/min) to hit {args.target_min}-{args.target_max} min.")
+    elif not args.test and total_sec > args.target_max * 60:
+        log(f"WARNING: Over {args.target_max} min! Trim a few shots if you want to stay under {args.target_max} min.")
+
+    shot_mp4s = []
+    for i, (shot, wp, dur) in enumerate(zip(shots, wavs, durs)):
+        s_t0 = time.time()
+        mp4 = BUILD_DIR / f"shot_{i:03d}.mp4"
+        log(f"Rendering shot {i + 1}/{len(shots)} ({dur:.1f}s)...")
+        render_shot(i, shot, wp, dur, mp4)
+        log(f"  Shot {i + 1}/{len(shots)} finished in {time.time() - s_t0:.1f}s")
+        shot_mp4s.append(mp4)
+
+    out_path = Path(args.out).resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    log("Joining all shots into final MP4...")
+    concat_shots(shot_mp4s, out_path)
+    log(f"DONE -> {out_path} ({total_sec / 60:.2f} min) | elapsed {time.time() - t_start:.1f}s")
+
+    if not args.keep_temp:
+        for p in wavs + shot_mp4s + [BUILD_DIR / "concat.txt"]:
+            p.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    main()
