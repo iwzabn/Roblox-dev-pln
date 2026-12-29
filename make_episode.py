@@ -1,9 +1,14 @@
+#!/usr/bin/env python3
 """
 make_episode.py - Automated Headless Blender 3D "What If..." Episode Builder.
-Generates expressive TTS voices, procedural SFX & tension music bed, runs Blender
-once for the entire episode, composites clean outlined subtitles / glowing title
-cards / rain / flashes / micro-shake, and exports a crisp 24fps H.264 MP4.
+Generates expressive TTS voices (Kokoro or Edge), procedural SFX & music bed
+(with optional royalty-free tracks + speech ducking + room ambience), includes a
+standalone Kokoro voice audition mode (--mode voice_test), runs Blender once for
+the entire episode, composites clean outlined subtitles / glowing title cards /
+rain / flashes / mood grading / micro-shake, and exports a 24fps H.264 MP4.
 """
+from __future__ import annotations
+
 import argparse
 import asyncio
 import json
@@ -32,11 +37,13 @@ BASE_DIR = Path(__file__).parent.resolve()
 BLENDER_SCRIPT = BASE_DIR / "blender_scene.py"
 BUILD_DIR = BASE_DIR / "build"
 OUT_DIR = BASE_DIR / "output"
+MUSIC_DIR = BASE_DIR / "music"
+AUDIO_EXTS = (".wav", ".mp3", ".ogg", ".m4a", ".flac")
 
 DARK_MOODS = {"storm", "night_neon", "lab_alert", "gold_epic"}
 BRIGHT_MOODS = {"morning", "day"}
 
-# Locked voice profiles matching fast, crisp "What If..." story channels
+# Locked voice profiles matching fast, crisp American "What If..." Roblox story channels
 VOICE_PROFILES = {
     "NARRATOR": {
         "edge_voices": [
@@ -46,7 +53,17 @@ VOICE_PROFILES = {
             "en-US-GuyNeural",
             "en-US-EricNeural",
         ],
-        "kokoro_voice": "bm_george",
+        "kokoro_voice": "am_michael",
+        "kokoro_speed": {
+            "normal": 1.08,
+            "dramatic": 1.00,
+            "hype": 1.14,
+            "title": 1.05,
+            "list": 1.18,
+            "twist": 0.96,
+            "punchline": 0.97,
+            "fast": 1.15,
+        },
         "prosody": {
             "normal": ("+6%", "-2Hz"),
             "dramatic": ("+0%", "-4Hz"),
@@ -65,6 +82,12 @@ VOICE_PROFILES = {
             "en-US-GuyNeural",
         ],
         "kokoro_voice": "am_fenrir",
+        "kokoro_speed": {
+            "normal": 1.08,
+            "shock": 1.15,
+            "dramatic": 1.02,
+            "punchline": 1.05,
+        },
         "prosody": {
             "normal": ("+6%", "+4Hz"),
             "shock": ("+12%", "+8Hz"),
@@ -80,6 +103,12 @@ VOICE_PROFILES = {
             "en-US-EmmaNeural",
         ],
         "kokoro_voice": "af_heart",
+        "kokoro_speed": {
+            "normal": 1.10,
+            "shock": 1.15,
+            "punchline": 1.12,
+            "dramatic": 1.02,
+        },
         "prosody": {
             "normal": ("+8%", "+2Hz"),
             "shock": ("+12%", "+6Hz"),
@@ -93,7 +122,12 @@ VOICE_PROFILES = {
             "en-US-EricNeural",
             "en-US-RogerNeural",
         ],
-        "kokoro_voice": "am_fenrir",
+        "kokoro_voice": "am_puck",
+        "kokoro_speed": {
+            "normal": 1.10,
+            "shock": 1.16,
+            "punchline": 1.08,
+        },
         "prosody": {
             "normal": ("+8%", "+2Hz"),
             "shock": ("+14%", "+5Hz"),
@@ -106,7 +140,12 @@ VOICE_PROFILES = {
             "en-US-RogerNeural",
             "en-US-EricNeural",
         ],
-        "kokoro_voice": "bm_george",
+        "kokoro_voice": "am_onyx",
+        "kokoro_speed": {
+            "normal": 0.98,
+            "dramatic": 0.93,
+            "shock": 1.06,
+        },
         "prosody": {
             "normal": ("-2%", "-4Hz"),
             "dramatic": ("-6%", "-6Hz"),
@@ -115,19 +154,32 @@ VOICE_PROFILES = {
     },
 }
 SPEAKER_ALIASES = {"MIA": "NOVA", "LEO": "JAX", "SCIENTIST": "DOC", "TEACHER": "DOC"}
-_KOKORO_PIPELINE = None
+_KOKORO_PIPELINES: dict[str, object] = {}
 
 
 # ---------- UTILITIES ----------
-def log(msg: str):
+def log(msg: str) -> None:
     print(msg, flush=True)
 
 
-def check_bins(need_blender: bool = True):
+def check_bins(need_blender: bool = True) -> None:
     if not shutil.which("ffmpeg"):
         sys.exit("ERROR: ffmpeg not found on PATH.")
     if need_blender and not shutil.which("blender"):
         sys.exit("ERROR: blender not found on PATH. Install Blender in your workflow/machine.")
+
+
+def check_kokoro_installed() -> None:
+    try:
+        import kokoro  # noqa: F401
+        import soundfile  # noqa: F401
+    except ImportError as exc:
+        sys.exit(
+            f"ERROR: Kokoro dependencies missing ({exc}).\n"
+            "Install them first:\n"
+            "  sudo apt-get install -y espeak-ng ffmpeg\n"
+            '  pip install "kokoro>=0.9.4" soundfile'
+        )
 
 
 def resolve_speaker(raw: str) -> str:
@@ -303,7 +355,7 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
         variant: str = Field(default="", description="Only for ENTITY: storm, solar, ocean, crimson, or shadow")
 
     class Shot(BaseModel):
-        room: str = Field(description="bedroom_window, city_street, lab_interior, classroom, hallway, or rooftop")
+        room: str = Field(description="bedroom_window, city_street, lab_interior, classroom, hallway, rooftop, alleyway, or subway_platform")
         mood: str = Field(description="storm, night_neon, morning, day, sunset, lab_alert, or gold_epic")
         camera: str = Field(description="wide_push, low_hero, over_shoulder, closeup_face, dutch_twist, orbit_left, orbit_right, whip_pan, title_wide, montage_snap, or street_reveal")
         speaker: str = Field(description="NARRATOR, KAI, NOVA, JAX, or DOC")
@@ -339,7 +391,7 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
         ),
         (
             "Act 2: Testing the Rules & Escalation",
-            "KAI tests the weird rules in classroom, lab_interior, and city_street with NOVA and JAX reacting. "
+            "KAI tests the weird rules in classroom, lab_interior, alleyway, subway_platform, and city_street with NOVA and JAX reacting. "
             "Mix funny everyday consequences with rising mystery clues.",
         ),
         (
@@ -391,7 +443,7 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
     return story
 
 
-# ---------- TTS + AUDIO ENVELOPE ----------
+# ---------- TTS + KOKORO AUDITION + AUDIO ENVELOPE ----------
 def _write_silence_wav(wav_path: Path, seconds: float = 0.8) -> float:
     samples = np.zeros(max(1, int(round(SR * seconds))), dtype=np.int16)
     with wave.open(str(wav_path), "wb") as wf:
@@ -415,6 +467,151 @@ def _normalize_to_wav(raw_path: Path, wav_path: Path, pad_sec: float) -> float:
     raw_path.unlink(missing_ok=True)
     with wave.open(str(wav_path), "rb") as wf:
         return wf.getnframes() / float(wf.getframerate())
+
+
+def _get_kokoro_pipeline(voice_id: str):
+    from kokoro import KPipeline
+    lang = "b" if str(voice_id or "").strip().lower().startswith(("bf_", "bm_")) else "a"
+    if lang not in _KOKORO_PIPELINES:
+        log(f"  [KOKORO] Loading KPipeline(lang_code='{lang}')...")
+        _KOKORO_PIPELINES[lang] = KPipeline(lang_code=lang)
+    return _KOKORO_PIPELINES[lang]
+
+
+def _kokoro_synthesize_raw(text: str, voice_id: str, speed: float, raw_wav: Path) -> None:
+    import soundfile as sf
+    pipe = _get_kokoro_pipeline(voice_id)
+    chunks = []
+    for _, _, audio in pipe(text, voice=voice_id, speed=float(speed)):
+        if audio is None:
+            continue
+        if hasattr(audio, "detach"):
+            audio = audio.detach().cpu().numpy()
+        elif hasattr(audio, "cpu"):
+            audio = audio.cpu().numpy()
+        chunks.append(np.asarray(audio, dtype=np.float32).reshape(-1))
+    if not chunks:
+        raise RuntimeError(f"Kokoro returned no audio for voice '{voice_id}'.")
+    sf.write(str(raw_wav), np.concatenate(chunks), 24000, format="WAV")
+
+
+def _read_wav_int16(wav_path: Path) -> np.ndarray:
+    with wave.open(str(wav_path), "rb") as wf:
+        return np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).copy()
+
+
+def _write_wav_int16(wav_path: Path, pcm: np.ndarray) -> float:
+    pcm = np.asarray(pcm, dtype=np.int16)
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(SR)
+        wf.writeframes(pcm.tobytes())
+    return len(pcm) / float(SR)
+
+
+def _format_ts(sec: float) -> str:
+    mins = int(sec // 60)
+    rem = sec - mins * 60
+    return f"{mins:02d}:{rem:04.1f}"
+
+
+def run_kokoro_voice_test(out_dir: Path, narrator_override: str | None = None) -> None:
+    """Generate a single audition reel + individual WAVs + timestamped report (no Blender needed)."""
+    check_kokoro_installed()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    narrator_sample = (
+        "The worst blackout in the city just hit your street. "
+        "Your lamp blinks out. And your shadow stays standing."
+    )
+    items = [
+        ("01_narrator_am_michael", "NARRATOR (new default - US smooth)", "Michael.", "am_michael", 1.08, narrator_sample),
+        ("02_narrator_am_adam", "NARRATOR (alt - US classic)", "Adam.", "am_adam", 1.06, narrator_sample),
+        ("03_narrator_am_fenrir", "NARRATOR (alt - US punchy)", "Fenrir.", "am_fenrir", 1.08, narrator_sample),
+        ("04_narrator_am_onyx", "NARRATOR (alt - US deep)", "Onyx.", "am_onyx", 1.05, narrator_sample),
+        ("05_narrator_bm_george_OLD", "NARRATOR (old default - British)", "George.", "bm_george", 1.06, narrator_sample),
+        ("06_kai_am_fenrir", "KAI (hero shock)", "Kai.", "am_fenrir", 1.14, "Wait. Did you just see something forty feet tall lean past my window?"),
+        ("07_nova_af_heart", "NOVA (default reaction - US bright)", "Nova, Heart.", "af_heart", 1.12, "Kai! Why is a skyscraper standing in my driveway?"),
+        ("08_nova_af_bella", "NOVA (alt reaction - US expressive)", "Nova, Bella.", "af_bella", 1.12, "Kai! Why is a skyscraper standing in my driveway?"),
+        ("09_jax_am_puck", "JAX (hype friend - US lively)", "Jax.", "am_puck", 1.14, "Tell me you actually just ordered a whole storm cloud to sit down!"),
+        ("10_doc_am_onyx", "DOC (scientist warning - US deep)", "Doc.", "am_onyx", 0.96, "Listen carefully. If sunrise hits while they are awake, the whole grid goes dark."),
+    ]
+    if narrator_override:
+        nv = narrator_override.strip()
+        seen_narr = {it[3] for it in items[:5]}
+        if nv and nv not in seen_narr:
+            safe_nv = re.sub(r"[^a-z0-9_]+", "_", nv.lower()).strip("_") or "custom"
+            items.append((f"11_narrator_{safe_nv}", f"NARRATOR (override - {nv})", "Custom narrator.", nv, 1.08, narrator_sample))
+
+    log(f"Running Kokoro voice audition ({len(items)} clips) -> {out_dir}")
+    reel_chunks: list[np.ndarray] = []
+    gap_pcm = np.zeros(int(round(SR * 0.40)), dtype=np.int16)
+    cursor_sec = 0.0
+    ok_count = 0
+    report_lines = [
+        "Kokoro Voice Audition Report (matched to American Roblox 'What If...' style)",
+        "=" * 76,
+        "",
+    ]
+
+    for stem, role_desc, spoken_label, voice_id, speed, sample_text in items:
+        raw_lbl = out_dir / f"_{stem}_lbl.raw.wav"
+        raw_body = out_dir / f"_{stem}_body.raw.wav"
+        lbl_wav = out_dir / f"_{stem}_lbl.wav"
+        body_wav = out_dir / f"_{stem}_body.wav"
+        clip_wav = out_dir / f"{stem}.wav"
+        try:
+            _kokoro_synthesize_raw(spoken_label, voice_id, 1.02, raw_lbl)
+            _normalize_to_wav(raw_lbl, lbl_wav, pad_sec=0.22)
+            _kokoro_synthesize_raw(sample_text, voice_id, speed, raw_body)
+            _normalize_to_wav(raw_body, body_wav, pad_sec=0.50)
+
+            clip_pcm = np.concatenate([_read_wav_int16(lbl_wav), _read_wav_int16(body_wav)])
+            dur = _write_wav_int16(clip_wav, clip_pcm)
+            ts = _format_ts(cursor_sec)
+            report_lines.append(f"[{ts}] OK     | {voice_id:12s} | speed={speed:.2f} | {dur:4.1f}s | {role_desc} -> {clip_wav.name}")
+            log(f"  [{ts}] OK     {voice_id:12s} ({role_desc}) -> {clip_wav.name}")
+            reel_chunks.append(clip_pcm)
+            reel_chunks.append(gap_pcm)
+            cursor_sec += dur + (len(gap_pcm) / float(SR))
+            ok_count += 1
+        except Exception as exc:
+            report_lines.append(f"[--:--] FAILED | {voice_id:12s} | speed={speed:.2f} | {role_desc} -> {type(exc).__name__}: {exc}")
+            log(f"  [SKIP] {voice_id}: {type(exc).__name__}: {exc}")
+        finally:
+            for tmp in (raw_lbl, raw_body, lbl_wav, body_wav):
+                tmp.unlink(missing_ok=True)
+
+    if ok_count == 0:
+        report_path = out_dir / "voice_test_report.txt"
+        report_path.write_text("\n".join(report_lines) + "\n", encoding="utf-8")
+        sys.exit(f"ERROR: No Kokoro voices rendered. Check {report_path} for details.")
+
+    reel_wav = out_dir / "kokoro_audition.wav"
+    reel_mp3 = out_dir / "kokoro_audition.mp3"
+    total_dur = _write_wav_int16(reel_wav, np.concatenate(reel_chunks))
+    mp3_ok = True
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(reel_wav), "-c:a", "libmp3lame", "-b:a", "160k", str(reel_mp3)],
+            check=True,
+        )
+    except Exception as exc:
+        mp3_ok = False
+        log(f"  [WARN] MP3 conversion failed ({exc}); use {reel_wav.name} instead.")
+
+    report_lines.extend([
+        "",
+        f"Total clips rendered: {ok_count}/{len(items)} | Reel length: {total_dur:.1f}s",
+        f"Reel file: {reel_mp3.name if mp3_ok else reel_wav.name}",
+        "",
+        "To use your favorite narrator voice in an episode run:",
+        "  python3 make_episode.py --mode demo --tts kokoro --narrator-voice am_adam",
+    ])
+    report_path = out_dir / "voice_test_report.txt"
+    report_path.write_text("\n".join(report_lines) + "\n", encoding="utf-8")
+    log(f"DONE -> {reel_mp3 if mp3_ok else reel_wav} ({total_dur:.1f}s)")
+    log(f"Report -> {report_path}")
 
 
 async def _edge_save(text: str, voice: str, out_path: Path, rate=None, pitch=None):
@@ -456,7 +653,15 @@ def _try_espeak(text: str, raw_wav: Path) -> bool:
     return False
 
 
-def synthesize_line(text: str, speaker: str, beat: str, pause_sec: float, wav_path: Path, tts_engine: str) -> float:
+def synthesize_line(
+    text: str,
+    speaker: str,
+    beat: str,
+    pause_sec: float,
+    wav_path: Path,
+    tts_engine: str,
+    voice_override: str | None = None,
+) -> float:
     sp = resolve_speaker(speaker)
     prof = VOICE_PROFILES[sp]
     pros = prof["prosody"].get(beat, prof["prosody"].get("normal", ("+6%", "-2Hz")))
@@ -471,21 +676,10 @@ def synthesize_line(text: str, speaker: str, beat: str, pause_sec: float, wav_pa
         return _write_silence_wav(wav_path, 0.5)
 
     if tts_engine == "kokoro":
-        global _KOKORO_PIPELINE
-        import soundfile as sf
-        from kokoro import KPipeline
-        if _KOKORO_PIPELINE is None:
-            _KOKORO_PIPELINE = KPipeline(lang_code="a")
-        chunks = []
-        for _, _, audio in _KOKORO_PIPELINE(text, voice=prof["kokoro_voice"], speed=1.06):
-            if audio is None:
-                continue
-            if hasattr(audio, "cpu"):
-                audio = audio.cpu().numpy()
-            chunks.append(audio)
-        if not chunks:
-            raise RuntimeError(f"Kokoro returned no audio for: {text}")
-        sf.write(str(raw_wav), np.concatenate(chunks), 24000, format="WAV")
+        k_voice = voice_override.strip() if (voice_override and sp == "NARRATOR") else prof["kokoro_voice"]
+        k_speeds = prof.get("kokoro_speed", {})
+        speed = float(k_speeds.get(beat, k_speeds.get("normal", 1.06)))
+        _kokoro_synthesize_raw(text, k_voice, speed, raw_wav)
         return _normalize_to_wav(raw_wav, wav_path, pause_sec)
 
     if tts_engine == "gtts":
@@ -621,6 +815,143 @@ def synth_sfx(kind: str, seed: int = 0) -> np.ndarray:
     return np.zeros(1, dtype=np.float32)
 
 
+# ---------- OPTIONAL ROYALTY-FREE MUSIC LOADER (falls back to synth drone) ----------
+_MUSIC_CACHE: dict[str, dict[str, np.ndarray]] = {}
+
+
+def _decode_audio_mono(path: Path) -> np.ndarray | None:
+    """Load .wav natively or .mp3/.ogg/.m4a/.flac via ffmpeg as mono float32 @ SR."""
+    try:
+        if path.suffix.lower() == ".wav":
+            with wave.open(str(path), "rb") as wf:
+                ch = wf.getnchannels()
+                sw = wf.getsampwidth()
+                sr_in = wf.getframerate()
+                raw = wf.readframes(wf.getnframes())
+            if sw == 2:
+                pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+            elif sw == 4:
+                pcm = np.frombuffer(raw, dtype=np.int32).astype(np.float32) / 2147483648.0
+            elif sw == 1:
+                pcm = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+            else:
+                pcm = None
+            if pcm is not None:
+                if ch > 1:
+                    pcm = pcm.reshape(-1, ch).mean(axis=1)
+                if sr_in != SR and len(pcm) > 1:
+                    new_len = max(1, int(round(len(pcm) * (SR / float(sr_in)))))
+                    pcm = np.interp(
+                        np.linspace(0, len(pcm) - 1, new_len, dtype=np.float32),
+                        np.arange(len(pcm), dtype=np.float32),
+                        pcm,
+                    ).astype(np.float32)
+                if len(pcm) > SR // 4:
+                    rms = float(np.sqrt(np.mean(pcm ** 2))) + 1e-6
+                    return np.clip(pcm * (0.20 / rms), -0.95, 0.95).astype(np.float32)
+        if shutil.which("ffmpeg"):
+            proc = subprocess.run(
+                [
+                    "ffmpeg", "-v", "error", "-i", str(path),
+                    "-ac", "1", "-ar", str(SR), "-f", "s16le", "-",
+                ],
+                capture_output=True,
+                check=False,
+            )
+            if proc.returncode == 0 and len(proc.stdout) > 2:
+                pcm = np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+                if len(pcm) > SR // 4:
+                    rms = float(np.sqrt(np.mean(pcm ** 2))) + 1e-6
+                    return np.clip(pcm * (0.20 / rms), -0.95, 0.95).astype(np.float32)
+    except Exception as exc:
+        log(f"  [MUSIC] Could not load {path.name}: {exc}")
+    return None
+
+
+def _load_music_bank(music_dir: Path | None = None) -> dict[str, np.ndarray]:
+    """Scan music/ for dark & bright royalty-free tracks; concatenate each mood pool into a seamless loop."""
+    mdir = (music_dir or MUSIC_DIR).resolve()
+    key = str(mdir)
+    if key in _MUSIC_CACHE:
+        return _MUSIC_CACHE[key]
+    bank: dict[str, np.ndarray] = {}
+    if not mdir.exists() or not mdir.is_dir():
+        _MUSIC_CACHE[key] = bank
+        return bank
+
+    dark_kw = ("dark", "storm", "tense", "suspense", "epic", "night", "horror", "action")
+    bright_kw = ("bright", "morning", "day", "happy", "comedy", "light", "fun", "chill")
+    dark_parts, bright_parts, neutral_parts = [], [], []
+
+    for fp in sorted(mdir.rglob("*")):
+        if not fp.is_file() or fp.suffix.lower() not in AUDIO_EXTS:
+            continue
+        rel = fp.relative_to(mdir).as_posix().lower()
+        pcm = _decode_audio_mono(fp)
+        if pcm is None:
+            continue
+        if any(k in rel for k in bright_kw):
+            bright_parts.append(pcm)
+            log(f"  [MUSIC] Loaded bright track: {rel} ({len(pcm) / SR:.1f}s)")
+        elif any(k in rel for k in dark_kw):
+            dark_parts.append(pcm)
+            log(f"  [MUSIC] Loaded dark track: {rel} ({len(pcm) / SR:.1f}s)")
+        else:
+            neutral_parts.append(pcm)
+            log(f"  [MUSIC] Loaded track: {rel} ({len(pcm) / SR:.1f}s)")
+
+    if not dark_parts and neutral_parts:
+        dark_parts = neutral_parts
+    if dark_parts:
+        bank["dark"] = np.concatenate(dark_parts)
+    if bright_parts:
+        bank["bright"] = np.concatenate(bright_parts)
+    _MUSIC_CACHE[key] = bank
+    return bank
+
+
+def _slice_loop(track: np.ndarray, offset_sec: float, n: int) -> np.ndarray:
+    tl = len(track)
+    if tl == 0 or n <= 0:
+        return np.zeros(n, dtype=np.float32)
+    start = int(round(offset_sec * SR)) % tl
+    idx = (np.arange(n) + start) % tl
+    return track[idx]
+
+
+def _speech_duck_curve(voice: np.ndarray, bed_gain: float = 0.62, duck_gain: float = 0.28) -> np.ndarray:
+    """Smoothly lowers background music while narration/dialogue RMS is active."""
+    n = len(voice)
+    if n == 0:
+        return np.zeros(0, dtype=np.float32)
+    win = max(1, int(SR * 0.08))
+    kernel = np.ones(win, dtype=np.float32) / float(win)
+    env = np.sqrt(np.maximum(0.0, np.convolve(voice * voice, kernel, mode="same")))
+    talking = np.clip((env - 0.015) / 0.05, 0.0, 1.0)
+    return (bed_gain - (bed_gain - duck_gain) * talking).astype(np.float32)
+
+
+def _synth_room_ambience(room: str, mood: str, n: int, seed: int) -> np.ndarray:
+    if n <= 0:
+        return np.zeros(0, dtype=np.float32)
+    m = str(mood or "").lower()
+    r = str(room or "").lower()
+    rng = np.random.default_rng(seed + 409)
+    if m == "storm":
+        noise = rng.standard_normal(n).astype(np.float32)
+        soft = np.convolve(noise, np.ones(10, dtype=np.float32) / 10.0, mode="same")
+        return (soft * 0.024).astype(np.float32)
+    if r == "lab_interior":
+        t = np.arange(n, dtype=np.float32) / SR
+        hum = np.sin(2 * np.pi * 60.0 * t) * 0.65 + np.sin(2 * np.pi * 120.0 * t) * 0.35
+        return (hum * 0.012).astype(np.float32)
+    if r == "subway_platform":
+        t = np.arange(n, dtype=np.float32) / SR
+        rumble = np.convolve(rng.standard_normal(n).astype(np.float32), np.ones(45, dtype=np.float32) / 45.0, mode="same")
+        return ((rumble * 0.030) + np.sin(2 * np.pi * 48.0 * t) * 0.008).astype(np.float32)
+    return np.zeros(n, dtype=np.float32)
+
+
 def mix_shot_audio(
     voice_wav: Path,
     out_wav: Path,
@@ -628,25 +959,49 @@ def mix_shot_audio(
     bed_offset_sec: float,
     shot_idx: int,
     bed_active: bool,
-):
+    music_dir: Path | None = None,
+    music_enabled: bool = True,
+) -> None:
     with wave.open(str(voice_wav), "rb") as wf:
         voice = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
     n = len(voice)
     mixed = voice.copy()
+    mood = str(shot.get("mood", "storm")).lower()
+    room = str(shot.get("room", "")).lower()
+    music_cut = bool(shot.get("music_cut", False))
 
-    if bed_active:
-        t = (np.arange(n, dtype=np.float32) / SR) + bed_offset_sec
-        drone = (
-            np.sin(2 * np.pi * 55.0 * t) * 0.55
-            + np.sin(2 * np.pi * 82.4 * t) * 0.30
-            + np.sin(2 * np.pi * 110.3 * t) * 0.15
-        )
-        pulse = 0.65 + 0.35 * np.sin(2 * np.pi * 1.15 * t)
-        bed = drone * pulse * 0.085
-        fade_len = min(n, int(SR * 0.12))
-        if fade_len > 0 and shot_idx == 0:
-            bed[:fade_len] *= np.linspace(0.0, 1.0, fade_len, dtype=np.float32)
-        mixed += bed
+    if music_enabled and not music_cut:
+        bank = _load_music_bank(music_dir)
+        bed = np.zeros(n, dtype=np.float32)
+        duck = _speech_duck_curve(voice, bed_gain=0.62, duck_gain=0.28)
+        if bed_active:
+            if "dark" in bank:
+                bed = _slice_loop(bank["dark"], bed_offset_sec, n) * duck
+            else:
+                t = (np.arange(n, dtype=np.float32) / SR) + bed_offset_sec
+                drone = (
+                    np.sin(2 * np.pi * 55.0 * t) * 0.55
+                    + np.sin(2 * np.pi * 82.4 * t) * 0.30
+                    + np.sin(2 * np.pi * 110.3 * t) * 0.15
+                )
+                pulse = 0.65 + 0.35 * np.sin(2 * np.pi * 1.15 * t)
+                bed = drone * pulse * (duck * 0.15)
+        elif mood in BRIGHT_MOODS and "bright" in bank:
+            bed = _slice_loop(bank["bright"], bed_offset_sec, n) * (duck * 0.85)
+
+        if np.any(bed):
+            micro = min(n // 2, int(SR * 0.015))
+            if micro > 0:
+                bed[:micro] *= np.linspace(0.0, 1.0, micro, dtype=np.float32)
+                bed[-micro:] *= np.linspace(1.0, 0.0, micro, dtype=np.float32)
+            fade_len = min(n, int(SR * 0.12))
+            if fade_len > 0 and shot_idx == 0:
+                bed[:fade_len] *= np.linspace(0.0, 1.0, fade_len, dtype=np.float32)
+            mixed += bed
+
+    amb = _synth_room_ambience(room, mood, n, seed=shot_idx)
+    if np.any(amb):
+        mixed += amb
 
     sfx_name = str(shot.get("sfx", "")).lower().strip()
     if sfx_name:
@@ -663,18 +1018,43 @@ def mix_shot_audio(
         wf.writeframes(pcm.tobytes())
 
 
-# ---------- PILLOW POST-COMPOSITE (glow, rain, flash, clean subtitles, Title Card) ----------
-def apply_soft_glow(rgb_img: Image.Image, strength: float = 0.42) -> Image.Image:
+# ---------- PILLOW POST-COMPOSITE (glow, mood grade, rain, flash, clean subtitles, Title Card) ----------
+MOOD_GRADES = {
+    "storm":      {"gain": (0.78, 0.90, 1.18), "gamma": 1.06, "vig": 0.42},
+    "night_neon": {"gain": (0.86, 0.80, 1.20), "gamma": 1.08, "vig": 0.45},
+    "lab_alert":  {"gain": (1.16, 0.78, 0.92), "gamma": 1.05, "vig": 0.45},
+    "gold_epic":  {"gain": (1.14, 0.98, 0.78), "gamma": 1.02, "vig": 0.34},
+    "sunset":     {"gain": (1.18, 0.90, 0.76), "gamma": 1.02, "vig": 0.30},
+    "morning":    {"gain": (1.03, 1.01, 0.98), "gamma": 0.97, "vig": 0.14},
+    "day":        {"gain": (1.00, 1.00, 1.00), "gamma": 0.98, "vig": 0.12},
+}
+
+_yy, _xx = np.ogrid[:H, :W]
+_cx, _cy = (W - 1) * 0.5, (H - 1) * 0.5
+VIG_DIST = np.clip((((_xx - _cx) / _cx) ** 2 + ((_yy - _cy) / _cy) ** 2) * 0.55, 0.0, 1.0).astype(np.float32)[:, :, None]
+
+
+def apply_soft_glow(rgb_img: Image.Image, strength: float = 0.48) -> Image.Image:
+    """Fast CPU glow on bright cyan/gold emissives so Workbench renders pop like neon/Eevee."""
     small = rgb_img.resize((W // 4, H // 4), Image.Resampling.BILINEAR)
     arr = np.asarray(small, dtype=np.float32)
     luma = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
-    mask = np.clip((luma - 190.0) / 65.0, 0.0, 1.0)[:, :, None]
+    mask = np.clip((luma - 155.0) / 100.0, 0.0, 1.0)[:, :, None]
     bright = Image.fromarray((arr * mask).astype(np.uint8))
     blur = bright.filter(ImageFilter.GaussianBlur(radius=6)).resize((W, H), Image.Resampling.BILINEAR)
     b_arr = np.asarray(blur, dtype=np.float32)
     base_arr = np.asarray(rgb_img, dtype=np.float32)
     out = np.clip(base_arr + b_arr * strength, 0.0, 255.0).astype(np.uint8)
     return Image.fromarray(out)
+
+
+def apply_mood_grade(rgb_img: Image.Image, mood: str) -> Image.Image:
+    """Fast Pillow/NumPy color tint + gamma + subtle vignette to replace flat Workbench studio lighting."""
+    g = MOOD_GRADES.get(str(mood or "day").lower(), MOOD_GRADES["day"])
+    arr = np.power(np.clip(np.asarray(rgb_img, dtype=np.float32) / 255.0, 0.0, 1.0), g["gamma"])
+    gain = np.array(g["gain"], dtype=np.float32).reshape(1, 1, 3)
+    vig = 1.0 - VIG_DIST * g["vig"]
+    return Image.fromarray(np.clip(arr * gain * vig * 255.0, 0.0, 255.0).astype(np.uint8))
 
 
 def make_rain_overlay(frame_idx: int, seed: int) -> Image.Image:
@@ -694,10 +1074,21 @@ def make_subtitle_overlay(text: str) -> Image.Image:
     cleaned = str(text or "").strip()
     if not cleaned:
         return ov
-    lines = textwrap.wrap(cleaned, width=52)[:3]
-    font = load_font(34, heavy=False)
     d = ImageDraw.Draw(ov)
+    font = load_font(34, heavy=False)
     line_h = 42
+    lines = []
+    for font_sz, wrap_w, lh in ((34, 52, 42), (28, 62, 35), (24, 72, 30)):
+        cand = textwrap.wrap(cleaned, width=wrap_w)
+        if len(cand) <= 3:
+            lines = cand
+            font = load_font(font_sz, heavy=False)
+            line_h = lh
+            break
+    else:
+        lines = textwrap.wrap(cleaned, width=78)[:4]
+        font = load_font(22, heavy=False)
+        line_h = 27
     total_h = len(lines) * line_h
     y_start = H - 56 - total_h
     for i, line in enumerate(lines):
@@ -785,7 +1176,7 @@ def encode_shot(
     n_frames: int,
     render_fps: int,
     use_glow: bool,
-):
+) -> None:
     mood = str(shot.get("mood", "storm")).lower()
     sub_ov = make_subtitle_overlay(shot.get("text", ""))
     badge_ov = make_badge_overlay(shot.get("badge", ""))
@@ -822,8 +1213,9 @@ def encode_shot(
             frame = last_frame.copy()
 
             if use_glow and mood in DARK_MOODS:
-                frame = apply_soft_glow(frame, strength=0.38)
+                frame = apply_soft_glow(frame, strength=0.48)
 
+            frame = apply_mood_grade(frame, mood)
             frame = apply_shake(frame, f_idx, render_fps, do_shake)
 
             if do_flash and f_idx in (1, 2, 5):
@@ -862,7 +1254,7 @@ def encode_shot(
         raise RuntimeError(f"FFmpeg encode failed on shot {shot_idx}: {err}")
 
 
-def concat_shots(shot_mp4s: list[Path], out_mp4: Path):
+def concat_shots(shot_mp4s: list[Path], out_mp4: Path) -> None:
     list_file = BUILD_DIR / "concat.txt"
     lines = [f"file '{p.name.replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in shot_mp4s]
     list_file.write_text("\n".join(lines), encoding="utf-8")
@@ -876,10 +1268,13 @@ def concat_shots(shot_mp4s: list[Path], out_mp4: Path):
     )
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Headless Blender 3D automated episode builder.")
-    parser.add_argument("--mode", choices=["demo", "file", "auto"], default="demo")
-    parser.add_argument("--tts", choices=["edge", "kokoro", "gtts", "espeak"], default="edge")
+    parser.add_argument("--mode", choices=["demo", "test", "file", "auto", "voice_test"], default="demo")
+    parser.add_argument("--voice-test", action="store_true", help="Generate Kokoro voice audition reel (no Blender needed)")
+    parser.add_argument("--voice-test-dir", type=str, default=str(OUT_DIR / "voice_tests"), help="Output folder for Kokoro audition files")
+    parser.add_argument("--tts", choices=["edge", "kokoro", "gtts", "espeak"], default="kokoro")
+    parser.add_argument("--narrator-voice", type=str, default="", help="Override Kokoro voice ID for NARRATOR (e.g. am_michael, am_adam)")
     parser.add_argument("--engine", choices=["workbench", "eevee"], default="workbench")
     parser.add_argument("--render-fps", choices=["12", "24"], default="12")
     parser.add_argument("--scale", choices=["100", "75"], default="100")
@@ -888,12 +1283,23 @@ def main():
     parser.add_argument("--target-min", type=float, default=10.0)
     parser.add_argument("--target-max", type=float, default=12.0)
     parser.add_argument("--test", action="store_true", help="Quick ~30s 3D showcase render")
+    parser.add_argument("--music-dir", type=str, default=str(MUSIC_DIR), help="Folder with optional royalty-free dark/bright audio tracks")
+    parser.add_argument("--no-music", action="store_true", help="Disable background music bed (keeps SFX and room ambience)")
     parser.add_argument("--out", type=str, default=str(OUT_DIR / "episode.mp4"))
     parser.add_argument("--keep-temp", action="store_true")
     args = parser.parse_args()
 
+    narrator_override = args.narrator_voice.strip() or None
+
+    if args.voice_test or args.mode == "voice_test":
+        check_bins(need_blender=False)
+        run_kokoro_voice_test(Path(args.voice_test_dir).resolve(), narrator_override=narrator_override)
+        return
+
     t_start = time.time()
     check_bins(need_blender=True)
+    if args.tts == "kokoro":
+        check_kokoro_installed()
     if not BLENDER_SCRIPT.exists():
         sys.exit(f"ERROR: Missing {BLENDER_SCRIPT}. Upload blender_scene.py to the repo root.")
 
@@ -910,11 +1316,16 @@ def main():
     elif args.mode == "auto":
         story = generate_long_story_with_gemini(args.topic, args.target_min, args.target_max)
     else:
-        story = build_demo_story(args.test)
+        story = build_demo_story(args.test or args.mode == "test")
 
     shots = story["shots"]
-    log(f"Story: {story.get('title', 'Untitled')} | {len(shots)} shots | engine={args.engine} | render_fps={render_fps} | scale={scale_pct}%")
+    log(
+        f"Story: {story.get('title', 'Untitled')} | {len(shots)} shots | "
+        f"tts={args.tts} | music={'off' if args.no_music else 'on'} | "
+        f"engine={args.engine} | render_fps={render_fps} | scale={scale_pct}%"
+    )
 
+    # 1. Synthesize voices + compute frame counts + mouth lip-sync envelopes
     log(f"Step 1/4: Synthesizing voices using {args.tts}...")
     voice_wavs, mixed_wavs, durs, manifest_shots = [], [], [], []
     bed_offset = 0.0
@@ -925,7 +1336,15 @@ def main():
         m_wav = BUILD_DIR / f"mix_{i:03d}.wav"
         pause = auto_pause_sec(shot)
         beat = str(shot.get("beat", "normal")).lower()
-        dur = synthesize_line(shot.get("text", ""), shot.get("speaker", "NARRATOR"), beat, pause, v_wav, args.tts)
+        dur = synthesize_line(
+            shot.get("text", ""),
+            shot.get("speaker", "NARRATOR"),
+            beat,
+            pause,
+            v_wav,
+            args.tts,
+            voice_override=narrator_override,
+        )
         n_frames = max(2, int(math.ceil(dur * render_fps)))
         mouth_flags, energy = compute_audio_envelope(v_wav, n_frames, render_fps)
 
@@ -935,7 +1354,16 @@ def main():
         elif mood in DARK_MOODS and not shot.get("music_cut"):
             bed_active = True
 
-        mix_shot_audio(v_wav, m_wav, shot, bed_offset, i, bed_active)
+        mix_shot_audio(
+            v_wav,
+            m_wav,
+            shot,
+            bed_offset,
+            i,
+            bed_active,
+            music_dir=Path(args.music_dir),
+            music_enabled=not args.no_music,
+        )
         bed_offset += dur
 
         fdir = BUILD_DIR / "frames" / f"shot_{i:03d}"
@@ -960,6 +1388,7 @@ def main():
     total_sec = sum(durs)
     log(f"Total audio length: {total_sec / 60:.2f} min ({total_sec:.1f}s)")
 
+    # 2. Single persistent headless Blender 3D render pass for ALL shots!
     manifest_path = BUILD_DIR / "manifest.json"
     manifest = {
         "engine": args.engine,
@@ -977,6 +1406,7 @@ def main():
     if res.returncode != 0:
         sys.exit(f"ERROR: Blender exited with code {res.returncode}. Check the [BLENDER] logs above.")
 
+    # 3. Composite clean subtitles, Title Cards, rain, flashes, glow, shake & encode MP4 shots
     log("Step 3/4: Compositing overlays & encoding H.264 shots...")
     shot_mp4s = []
     use_glow = (args.engine == "workbench")
@@ -989,6 +1419,7 @@ def main():
         if not args.keep_temp:
             shutil.rmtree(fdir, ignore_errors=True)
 
+    # 4. Concat into final deliverable MP4
     out_path = Path(args.out).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     log("Step 4/4: Joining shots into final MP4...")
