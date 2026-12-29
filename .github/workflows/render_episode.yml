@@ -4,12 +4,30 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "demo = ~30s test clip | file = JSON from episodes/"
+        description: "voice_test = Kokoro audition reel | demo = ~30s test clip | file = JSON from episodes/"
         type: choice
         options:
+          - voice_test
           - demo
           - file
-        default: demo
+        default: voice_test
+      tts:
+        description: "Voice engine (kokoro = offline US Roblox style | edge = Microsoft neural)"
+        type: choice
+        options:
+          - kokoro
+          - edge
+          - gtts
+          - espeak
+        default: kokoro
+      narrator_voice:
+        description: "Optional Kokoro narrator override (e.g. am_michael, am_adam, am_fenrir)"
+        type: string
+        default: ""
+      music:
+        description: "Include background music bed (royalty-free music/ tracks or synth drone fallback)"
+        type: boolean
+        default: true
       story_path:
         description: "Path to episode JSON (only used when mode = file)"
         type: string
@@ -50,32 +68,64 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install Blender, FFmpeg, fonts, and virtual display
+      - name: Install FFmpeg, espeak-ng (and Blender for video renders)
+        env:
+          MODE: ${{ inputs.mode }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y blender ffmpeg fonts-dejavu-core espeak-ng xvfb
+          if [ "$MODE" = "voice_test" ]; then
+            sudo apt-get install -y ffmpeg espeak-ng
+          else
+            sudo apt-get install -y blender ffmpeg fonts-dejavu-core espeak-ng xvfb
+          fi
 
       - name: Install Python packages
+        env:
+          MODE: ${{ inputs.mode }}
+          TTS: ${{ inputs.tts }}
         run: |
           python3 -m pip install --upgrade pip
           python3 -m pip install numpy pillow edge-tts gtts
+          if [ "$MODE" = "voice_test" ] || [ "$TTS" = "kokoro" ]; then
+            python3 -m pip install "kokoro>=0.9.4" soundfile
+          fi
 
-      - name: Render episode
+      - name: Run Kokoro voice audition or render episode
         env:
           MODE: ${{ inputs.mode }}
+          TTS: ${{ inputs.tts }}
+          NARR_VOICE: ${{ inputs.narrator_voice }}
+          MUSIC: ${{ inputs.music }}
           STORY_PATH: ${{ inputs.story_path }}
           ENGINE: ${{ inputs.engine }}
           SCALE: ${{ inputs.scale }}
           RENDER_FPS: ${{ inputs.render_fps }}
         run: |
-          if [ "$MODE" = "file" ]; then
+          VOICE_ARGS=()
+          if [ -n "$NARR_VOICE" ]; then
+            VOICE_ARGS+=(--narrator-voice "$NARR_VOICE")
+          fi
+
+          MUSIC_ARGS=()
+          if [ "$MUSIC" = "false" ]; then
+            MUSIC_ARGS+=(--no-music)
+          fi
+
+          if [ "$MODE" = "voice_test" ]; then
+            python3 make_episode.py \
+              --mode voice_test \
+              --tts kokoro \
+              "${VOICE_ARGS[@]}"
+          elif [ "$MODE" = "file" ]; then
             xvfb-run -a python3 make_episode.py \
               --mode file \
               --story "$STORY_PATH" \
               --engine "$ENGINE" \
               --render-fps "$RENDER_FPS" \
               --scale "$SCALE" \
-              --tts edge \
+              --tts "$TTS" \
+              "${VOICE_ARGS[@]}" \
+              "${MUSIC_ARGS[@]}" \
               --out output/episode.mp4
           else
             xvfb-run -a python3 make_episode.py \
@@ -84,11 +134,22 @@ jobs:
               --engine "$ENGINE" \
               --render-fps "$RENDER_FPS" \
               --scale "$SCALE" \
-              --tts edge \
+              --tts "$TTS" \
+              "${VOICE_ARGS[@]}" \
+              "${MUSIC_ARGS[@]}" \
               --out output/episode.mp4
           fi
 
+      - name: Upload Kokoro voice audition
+        if: inputs.mode == 'voice_test'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kokoro-voice-audition
+          path: output/voice_tests/
+          retention-days: 14
+
       - name: Upload MP4 artifact
+        if: inputs.mode != 'voice_test'
         uses: actions/upload-artifact@v4
         with:
           name: episode-mp4
