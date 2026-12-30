@@ -24,6 +24,7 @@ EDGE_TIMEOUT_SEC = 30.0  # stop a single stalled TTS request from hanging the ru
 BASE_DIR = Path(__file__).parent.resolve()
 BUILD_DIR = BASE_DIR / "build"
 OUT_DIR = BASE_DIR / "output"
+MUSIC_DIR = BASE_DIR / "music"
 
 # Speaker colors + default voices (edge-tts with fallbacks, and Kokoro)
 CAST_STYLE = {
@@ -90,7 +91,6 @@ CAST_STYLE = {
 BLENDER_WORKER_PY = r'''
 import json
 import math
-import os
 import sys
 from pathlib import Path
 
@@ -232,7 +232,6 @@ def add_torus(name, major_r, minor_r, maj_segs, min_segs, mat, col, loc=(0, 0, 0
 
 
 def add_mouth_arc(name, radius, tube_r, smile_sign, mat, col, loc=(0, 0, 0), parent=None):
-    """Builds a smile (smile_sign=-1) or frown (smile_sign=+1) arc facing -Y."""
     bm = bmesh.new()
     arc_segs = 12
     ring_segs = 8
@@ -241,7 +240,6 @@ def add_mouth_arc(name, radius, tube_r, smile_sign, mat, col, loc=(0, 0, 0), par
         a = (i / arc_segs) * math.pi
         cx = -math.cos(a) * radius
         cz = smile_sign * math.sin(a) * radius * 0.72
-        # Tangent along arc in XZ plane
         tx = math.sin(a)
         tz = smile_sign * math.cos(a) * 0.72
         tlen = max(1e-6, math.hypot(tx, tz))
@@ -269,7 +267,6 @@ def add_text_3d(name, body, size, mat, col, loc=(0, 0, 0), extrude=0.012, parent
     curve.materials.append(mat)
     obj = bpy.data.objects.new(name, curve)
     obj.location = loc
-    # Rotate from flat XY (+Z normal) to upright facing -Y (toward camera)
     obj.rotation_euler = (math.pi / 2, 0.0, 0.0)
     col.objects.link(obj)
     if parent is not None:
@@ -293,14 +290,12 @@ def build_desk_unit(col, prefix, cx, cy, accent_hex, with_notebook=True):
     metal = make_mat("DeskMetal", hex_lin(0x454C58), roughness=0.35, metallic=0.6)
     chair_mat = make_mat("ChairBlue", hex_lin(0x546880), roughness=0.5)
 
-    # Chair behind desk (+Y side, facing -Y)
     add_box(f"{prefix}_seat", (0.78, 0.72, 0.08), chair_mat, col, loc=(0, 0.06, 0.50), parent=root)
     add_box(f"{prefix}_back", (0.76, 0.08, 0.62), chair_mat, col, loc=(0, 0.39, 0.84), parent=root)
     for lx in (-0.32, 0.32):
         for ly in (-0.24, 0.34):
             add_box(f"{prefix}_cl_{lx}_{ly}", (0.06, 0.06, 0.50), metal, col, loc=(lx, ly, 0.25), parent=root)
 
-    # Desk in front of chair (-Y side, occluding seated character's lap)
     add_box(f"{prefix}_dtop", (1.70, 0.72, 0.07), wood_top, col, loc=(0, -0.72, 0.86), parent=root)
     add_box(f"{prefix}_dfront", (1.58, 0.06, 0.58), wood_front, col, loc=(0, -1.02, 0.54), parent=root)
     for lx in (-0.76, 0.76):
@@ -330,12 +325,9 @@ def build_classroom(col):
     win_frame = make_mat("WinFrame", hex_lin(0x8E7254), roughness=0.6)
     sky = make_mat("SkyBlue", hex_lin(0xAEDCF8), roughness=0.2)
 
-    # Wood plank floor
-    plank_w = 1.0
     for i in range(-8, 8):
-        add_box(f"cr_plank_{i}", (plank_w - 0.01, 12.0, 0.08), wood_a if i % 2 == 0 else wood_b, col, loc=(i + 0.5, -0.2, -0.04))
+        add_box(f"cr_plank_{i}", (0.99, 12.0, 0.08), wood_a if i % 2 == 0 else wood_b, col, loc=(i + 0.5, -0.2, -0.04))
 
-    # Walls, baseboard, ceiling
     add_box("cr_wall_back", (16.0, 0.25, 5.0), wall_back, col, loc=(0, 4.35, 2.5))
     add_box("cr_trim", (16.0, 0.08, 0.28), trim, col, loc=(0, 4.19, 0.14))
     add_box("cr_wall_l", (0.25, 12.0, 5.0), wall_side, col, loc=(-5.8, -0.4, 2.5))
@@ -344,7 +336,6 @@ def build_classroom(col):
     for lx in (-2.4, 2.4):
         add_box(f"cr_light_{lx}", (1.9, 0.55, 0.06), light_p, col, loc=(lx, 0.8, 4.78))
 
-    # Sunlit left windows
     for wy in (2.2, -0.35):
         add_box(f"cr_wf_{wy}", (0.14, 1.65, 2.15), win_frame, col, loc=(-5.64, wy, 2.45))
         add_box(f"cr_ws_{wy}", (0.06, 1.38, 1.88), sky, col, loc=(-5.56, wy, 2.45))
@@ -352,7 +343,6 @@ def build_classroom(col):
         add_box(f"cr_wh_{wy}", (0.09, 1.44, 0.07), win_frame, col, loc=(-5.54, wy, 2.45))
         add_box(f"cr_wsill_{wy}", (0.26, 1.80, 0.09), win_frame, col, loc=(-5.52, wy, 1.36))
 
-    # Whiteboard + crisp 3D text
     wb_frame = make_mat("WBFrame", hex_lin(0x7C8A96), roughness=0.4, metallic=0.4)
     wb_face = make_mat("WBFace", hex_lin(0xF9FAF6), roughness=0.35)
     txt_dark = make_mat("WBTxtDark", hex_lin(0x2B4257), roughness=0.5)
@@ -369,7 +359,6 @@ def build_classroom(col):
     add_box("cr_wb_st1", (0.48, 0.02, 0.36), note_y, col, loc=(-1.62, 4.05, 1.62))
     add_box("cr_wb_st2", (0.50, 0.02, 0.34), note_g, col, loc=(1.58, 4.05, 1.62))
 
-    # Wall clock left of whiteboard
     clk_ring = make_mat("ClkRing", hex_lin(0x3C4654), roughness=0.4)
     clk_face = make_mat("ClkFace", hex_lin(0xFFFDF8), roughness=0.4)
     add_cyl("cr_clk_b", 0.40, 0.40, 0.08, 24, clk_ring, col, loc=(-3.45, 4.18, 3.25), rot=(math.pi / 2, 0, 0))
@@ -377,7 +366,6 @@ def build_classroom(col):
     add_box("cr_clk_h1", (0.03, 0.02, 0.18), clk_ring, col, loc=(-3.45, 4.10, 3.33))
     add_box("cr_clk_h2", (0.20, 0.02, 0.026), clk_ring, col, loc=(-3.36, 4.10, 3.24), rot=(0, 0.2, 0))
 
-    # Cork bulletin board right of whiteboard
     cork_f = make_mat("CorkFrame", hex_lin(0x7A5436), roughness=0.65)
     cork_b = make_mat("CorkBody", hex_lin(0xC28F5C), roughness=0.9)
     add_box("cr_cork_f", (2.05, 0.10, 1.55), cork_f, col, loc=(3.85, 4.16, 2.25))
@@ -386,13 +374,11 @@ def build_classroom(col):
     add_box("cr_cork_n2", (0.62, 0.02, 0.50), note_g, col, loc=(4.22, 4.07, 2.30))
     add_box("cr_cork_n3", (0.68, 0.02, 0.44), note_p, col, loc=(3.86, 4.07, 1.88))
 
-    # Back row & front row desks
     build_desk_unit(col, "cr_bk_l", -2.6, 2.5, 0xD8B24C, with_notebook=False)
     build_desk_unit(col, "cr_bk_r", 2.6, 2.5, 0x6EA998, with_notebook=False)
     build_desk_unit(col, "cr_fr_l", -1.65, 0.0, 0x5C82D6, with_notebook=True)
     build_desk_unit(col, "cr_fr_r", 1.65, 0.0, 0xD67648, with_notebook=True)
 
-    # Lights (used when engine is EEVEE or Cycles)
     key = bpy.data.lights.new("cr_sun", type="SUN")
     key.energy = 3.2
     key.color = (1.0, 0.95, 0.86)
@@ -419,7 +405,6 @@ def build_hallway(col):
     ceil = make_mat("HCeil", hex_lin(0xDFE4EA), roughness=0.9)
     glow = make_mat("HGlow", hex_lin(0xFEFCE8), roughness=0.2)
 
-    # Checkered vinyl floor tiles
     for ix in range(-6, 6):
         for iy in range(-5, 4):
             mat = tile_a if (ix + iy) % 2 == 0 else tile_b
@@ -434,7 +419,6 @@ def build_hallway(col):
     for lx in (-2.8, 0.0, 2.8):
         add_box(f"hw_lg_{lx}", (1.5, 0.55, 0.08), glow, col, loc=(lx, 1.2, 4.62))
 
-    # Double classroom doors + Room 7 sign
     dframe = make_mat("DoorFrame", hex_lin(0x524030), roughness=0.6)
     dwood = make_mat("DoorWood", hex_lin(0xB68A5E), roughness=0.55)
     glass = make_mat("DoorGlass", hex_lin(0xAED4E8), roughness=0.15)
@@ -454,7 +438,6 @@ def build_hallway(col):
     add_box("hw_sign_bg", (1.48, 0.06, 0.38), sign_bg, col, loc=(0, 3.71, 3.32))
     add_text_3d("hw_sign_txt", "ROOM 7", 0.25, white, col, loc=(0, 3.66, 3.32), extrude=0.015)
 
-    # Blue locker banks
     lk_body = make_mat("LkBody", hex_lin(0x4B77A8), roughness=0.45, metallic=0.3)
     lk_door = make_mat("LkDoor", hex_lin(0x5D8BBF), roughness=0.42, metallic=0.3)
     lk_vent = make_mat("LkVent", hex_lin(0x2A4362), roughness=0.6)
@@ -465,7 +448,6 @@ def build_hallway(col):
             add_box(f"hw_lkv_{lx}_{vz}", (0.46, 0.03, 0.05), lk_vent, col, loc=(lx, 3.19, vz))
         add_box(f"hw_lkh_{lx}", (0.06, 0.06, 0.14), metal, col, loc=(lx + 0.25, 3.18, 1.32))
 
-    # Lights (EEVEE / Cycles)
     key = bpy.data.lights.new("hw_key", type="SUN")
     key.energy = 2.8
     ko = bpy.data.objects.new("hw_key", key)
@@ -525,7 +507,6 @@ def build_character(char_id: str, style: dict, col):
         add_sphere(f"{char_id}_ear_{sx}", 0.068, skin, col, loc=(sx, 0.01, -0.02), u=10, v=8, parent=head_p)
     add_sphere(f"{char_id}_nose", 0.042, skin, col, loc=(0, -0.302, -0.02), u=10, v=8, parent=head_p)
 
-    # Hair
     add_sphere(f"{char_id}_haircap", 0.325, hair, col, loc=(0, 0.04, 0.065), scale=(1.02, 0.95, 0.92), u=20, v=14, parent=head_p)
     if char_id == "MIA":
         add_capsule(f"{char_id}_hback", 0.24, 0.28, hair, col, loc=(0, 0.14, -0.11), scale=(1.34, 0.72, 1.0), parent=head_p)
@@ -537,7 +518,6 @@ def build_character(char_id: str, style: dict, col):
         for idx, (tx, ty, tz, ry) in enumerate(((-0.08, -0.13, 0.30, 0.30), (0.06, -0.11, 0.32, -0.20), (0.16, -0.14, 0.27, -0.48))):
             add_cyl(f"{char_id}_tuft_{idx}", 0.095, 0.01, 0.20, 10, hair, col, loc=(tx, ty, tz), rot=(-0.45, ry, 0), parent=head_p)
 
-    # Eyes
     def make_eye(name_s, ex):
         eg = add_empty(f"{char_id}_eye_{name_s}", col, loc=(ex, -0.278, 0.025), parent=head_p)
         add_sphere(f"{char_id}_sc_{name_s}", 0.062, sclera, col, scale=(1.0, 0.45, 1.08), u=12, v=10, parent=eg)
@@ -551,7 +531,6 @@ def build_character(char_id: str, style: dict, col):
     brow_l = add_box(f"{char_id}_brow_L", (0.115, 0.032, 0.030), hair, col, loc=(-0.112, -0.285, 0.135), parent=head_p)
     brow_r = add_box(f"{char_id}_brow_R", (0.115, 0.032, 0.030), hair, col, loc=(0.112, -0.285, 0.135), parent=head_p)
 
-    # Mouth shapes
     mouth_p = add_empty(f"{char_id}_mouth_p", col, loc=(0, -0.282, -0.132), parent=head_p)
     m_smile = add_mouth_arc(f"{char_id}_m_smile", 0.062, 0.013, -1.0, mouth_dark, col, loc=(0, -0.006, 0.018), parent=mouth_p)
     m_frown = add_mouth_arc(f"{char_id}_m_frown", 0.056, 0.013, +1.0, mouth_dark, col, loc=(0, -0.006, -0.032), parent=mouth_p)
@@ -641,7 +620,6 @@ def apply_character(rig, member, is_speaker, t, mouth_level, blink_phase):
     rig["root"].location = (slot[0], slot[1], (-0.14 if is_sit else 0.0) + hop)
     rig["root"].rotation_euler = (0.0, 0.0, slot[2])
 
-    # Seated vs standing leg rotations
     if is_sit:
         rig["l_leg"].rotation_euler = (-math.pi / 2, 0.0, 0.0)
         rig["r_leg"].rotation_euler = (-math.pi / 2, 0.0, 0.0)
@@ -665,13 +643,11 @@ def apply_character(rig, member, is_speaker, t, mouth_level, blink_phase):
     rig["l_arm"].rotation_euler = (-0.42 + swing * 0.5 if is_sit else swing, -0.14 - (0.06 if is_speaker else 0.0), 0.0)
     rig["r_arm"].rotation_euler = (-0.42 - swing * 0.5 if is_sit else -0.06 - swing, 0.14 + (0.06 if is_speaker else 0.0), 0.0)
 
-    # Blinking
     is_blink = ((t + blink_phase) % 3.8) < 0.125
     ez = 0.10 if is_blink else (0.62 if eyes == "happy" else 1.0)
     rig["eye_l"].scale = (1.0, 1.0, ez)
     rig["eye_r"].scale = (1.0, 1.0, ez)
 
-    # Eyebrows
     if eyes == "worried":
         rig["brow_l"].rotation_euler = (0.0, -0.28, 0.0)
         rig["brow_r"].rotation_euler = (0.0, 0.28, 0.0)
@@ -688,7 +664,6 @@ def apply_character(rig, member, is_speaker, t, mouth_level, blink_phase):
         rig["brow_l"].location.z = 0.135
         rig["brow_r"].location.z = 0.135
 
-    # Mouth visibility + lip-sync scale
     speaking_open = is_speaker and mouth_level > 0.08
     set_vis([rig["m_smile"]], (not speaking_open) and eyes == "happy")
     set_vis([rig["m_frown"]], (not speaking_open) and eyes == "worried")
@@ -747,6 +722,8 @@ def main():
     scene.render.resolution_y = rh
     scene.render.resolution_percentage = 100
     scene.render.fps = fps
+    if hasattr(scene.render.image_settings, "media_type"):
+        scene.render.image_settings.media_type = "IMAGE"
     scene.render.image_settings.file_format = "JPEG"
     scene.render.image_settings.color_mode = "RGB"
     scene.render.image_settings.quality = 92
@@ -762,7 +739,6 @@ def main():
 
     configure_render_engine(scene, job.get("engine", "workbench"))
 
-    # Camera
     cam_data = bpy.data.cameras.new("Cam")
     cam_data.lens = 36.0
     cam_data.sensor_width = 36.0
@@ -787,8 +763,7 @@ def main():
             continue
         rigs[cid] = build_character(cid, style, new_collection(f"char_{cid}"))
 
-    shots = job["shots"]
-    for s_info in shots:
+    for s_info in job["shots"]:
         idx = int(s_info["idx"])
         room_name = s_info["room"] if s_info["room"] in rooms else "classroom_wide"
         speaker = s_info["speaker"].upper()
@@ -842,10 +817,10 @@ def log(msg: str):
     print(msg, flush=True)
 
 
-def check_deps():
+def check_deps(need_blender: bool):
     if not shutil.which("ffmpeg"):
         sys.exit("ERROR: ffmpeg not found on PATH. Install FFmpeg and restart.")
-    if not shutil.which("blender"):
+    if need_blender and not shutil.which("blender"):
         sys.exit("ERROR: blender not found on PATH. Install Blender (e.g. apt install blender).")
 
 
@@ -865,20 +840,70 @@ def load_font(size: int):
     return ImageFont.load_default()
 
 
+def normalize_shot(shot: dict) -> dict:
+    """Accept varied story JSON schemas cleanly without crashing."""
+    raw_room = str(shot.get("room") or "classroom_wide").strip().lower()
+    room = "hallway" if any(k in raw_room for k in ("hall", "corridor", "locker")) else "classroom_wide"
+    speaker = str(shot.get("speaker") or "NARRATOR").strip().upper()
+    text = re.sub(r"[\x00-\x1f\x7f]+", " ", str(shot.get("text") or "")).strip()
+
+    if "cast" in shot and isinstance(shot["cast"], list):
+        raw_cast = shot["cast"]
+    elif speaker in ("MIA", "LEO"):
+        raw_cast = [{"id": speaker}]
+    else:
+        raw_cast = []
+
+    cast = []
+    for member in raw_cast:
+        if not isinstance(member, dict):
+            continue
+        cid = str(member.get("id") or "").strip().upper()
+        if cid not in ("MIA", "LEO"):
+            continue
+        default_pose = "stand" if room == "hallway" else "sit"
+        pose = str(member.get("pose") or default_pose).strip().lower()
+        if pose not in ("sit", "stand"):
+            pose = default_pose
+
+        default_slot = (
+            ("left_seat" if cid == "MIA" else "right_seat")
+            if pose == "sit"
+            else ("left_stand" if cid == "MIA" else "right_stand")
+        )
+        slot = str(member.get("slot") or default_slot).strip().lower()
+        if slot not in ("left_seat", "right_seat", "left_stand", "center_stand", "right_stand"):
+            slot = default_slot
+
+        raw_eyes = str(member.get("eyes") or "open").strip().lower()
+        if raw_eyes in ("happy", "smile", "excited", "cheerful", "laugh", "proud"):
+            eyes = "happy"
+        elif raw_eyes in ("worried", "sad", "nervous", "scared", "anxious", "surprised", "upset", "shocked"):
+            eyes = "worried"
+        else:
+            eyes = "open"
+
+        cast.append({"id": cid, "slot": slot, "pose": pose, "eyes": eyes})
+
+    return {"room": room, "speaker": speaker, "text": text, "cast": cast}
+
+
 # ---------- STORY GENERATION ----------
 def build_demo_story(quick_test: bool) -> dict:
-    shots = [
+    full_shots = [
         {"room": "classroom_wide", "speaker": "NARRATOR", "text": "Room Seven was always quiet before the first bell, except for the squeak of desk chair four.", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "worried"}]},
         {"room": "classroom_wide", "speaker": "MIA", "text": "Okay, breathe. First day in a new school. Just sit near the window and don't trip on your own backpack.", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "worried"}]},
         {"room": "hallway", "speaker": "LEO", "text": "Wait, I definitely grabbed the wrong locker schedule. Room Seven... left door, right door?", "cast": [{"id": "LEO", "slot": "center_stand", "pose": "stand", "eyes": "worried"}]},
         {"room": "classroom_wide", "speaker": "LEO", "text": "Hey! Is anyone sitting here, or is this seat officially reserved for someone invisible?", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "open"}, {"id": "LEO", "slot": "right_seat", "pose": "sit", "eyes": "happy"}]},
         {"room": "classroom_wide", "speaker": "MIA", "text": "Unless my backpack counts as a transfer student, it's all yours.", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "happy"}, {"id": "LEO", "slot": "right_seat", "pose": "sit", "eyes": "happy"}]},
+        {"room": "classroom_wide", "speaker": "LEO", "text": "Cool! Also, did you notice the folded blue note taped under your desk tray?", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "open"}, {"id": "LEO", "slot": "right_seat", "pose": "sit", "eyes": "open"}]},
+        {"room": "hallway", "speaker": "MIA", "text": "Check locker twelve right after the bell. Whoever wrote this drew a tiny map of the courtyard.", "cast": [{"id": "MIA", "slot": "left_stand", "pose": "stand", "eyes": "worried"}, {"id": "LEO", "slot": "right_stand", "pose": "stand", "eyes": "open"}]},
+        {"room": "hallway", "speaker": "LEO", "text": "First day here and we already unlocked a side quest. Best Monday ever.", "cast": [{"id": "MIA", "slot": "left_stand", "pose": "stand", "eyes": "happy"}, {"id": "LEO", "slot": "right_stand", "pose": "stand", "eyes": "happy"}]},
         {"room": "classroom_wide", "speaker": "NARRATOR", "text": "And that was how a very awkward Monday turned into the weirdest treasure hunt the school had ever seen.", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "happy"}, {"id": "LEO", "slot": "right_seat", "pose": "sit", "eyes": "happy"}]},
     ]
     if quick_test:
-        return {"title": "Save Me a Seat 3D (Test)", "shots": shots}
-    log("TIP: Demo mode creates a short sample. Use --mode file or --mode auto for full 10-12 minute episodes.")
-    return {"title": "Save Me a Seat 3D (Demo)", "shots": shots}
+        return {"title": "Save Me a Seat 3D (Smoke Test)", "shots": full_shots[:4]}
+    return {"title": "Save Me a Seat 3D (Demo)", "shots": full_shots}
 
 
 def generate_long_story_with_gemini(topic: str, target_min: float, target_max: float) -> dict:
@@ -954,6 +979,47 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
 _KOKORO_PIPELINE = None
 
 
+def _get_kokoro_pipeline():
+    global _KOKORO_PIPELINE
+    if _KOKORO_PIPELINE is not None:
+        return _KOKORO_PIPELINE
+
+    import torch
+
+    # Fallback shim if a torch build omits torch.jit.script (required by curated_transformers on import).
+    if not hasattr(torch.jit, "script"):
+        log(f"  [TTS] torch {torch.__version__} lacks torch.jit.script; applying no-op shim.")
+        def _jit_script_noop(obj=None, *args, **kwargs):
+            return (lambda fn: fn) if obj is None else obj
+        torch.jit.script = _jit_script_noop
+
+    from kokoro import KPipeline
+
+    _KOKORO_PIPELINE = KPipeline(lang_code="a")
+    return _KOKORO_PIPELINE
+
+
+def _kokoro_save_wav(text: str, voice: str, out_wav: Path, pad_sec: float = GAP_SEC) -> float:
+    import soundfile as sf
+
+    pipeline = _get_kokoro_pipeline()
+    chunks = []
+    for _, _, audio in pipeline(text, voice=voice, speed=1.0):
+        if audio is None:
+            continue
+        if hasattr(audio, "detach"):
+            audio = audio.detach().cpu().numpy()
+        elif hasattr(audio, "cpu"):
+            audio = audio.cpu().numpy()
+        chunks.append(np.asarray(audio, dtype=np.float32).reshape(-1))
+    if not chunks:
+        raise RuntimeError(f"Kokoro returned no audio for voice={voice!r}: {text}")
+
+    raw_wav = out_wav.with_suffix(".raw.wav")
+    sf.write(str(raw_wav), np.concatenate(chunks), 24000, format="WAV")
+    return _normalize_audio_to_wav(raw_wav, out_wav, pad_sec=pad_sec)
+
+
 def _write_silence_wav(wav_path: Path, seconds: float = 1.0) -> float:
     silence = np.zeros(max(1, int(round(SR * seconds))), dtype=np.int16)
     with wave.open(str(wav_path), "wb") as wf:
@@ -964,19 +1030,75 @@ def _write_silence_wav(wav_path: Path, seconds: float = 1.0) -> float:
     return len(silence) / float(SR)
 
 
-def _normalize_audio_to_wav(raw_audio: Path, wav_path: Path) -> float:
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-v", "error", "-i", str(raw_audio),
-            "-af", f"apad=pad_dur={GAP_SEC}",
-            "-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le",
-            str(wav_path),
-        ],
-        check=True,
-    )
+def _normalize_audio_to_wav(raw_audio: Path, wav_path: Path, pad_sec: float = GAP_SEC) -> float:
+    cmd = [
+        "ffmpeg", "-y", "-v", "error", "-i", str(raw_audio),
+        "-af", f"apad=pad_dur={pad_sec}",
+        "-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le",
+        str(wav_path),
+    ]
+    subprocess.run(cmd, check=True)
     raw_audio.unlink(missing_ok=True)
     with wave.open(str(wav_path), "rb") as wf:
         return wf.getnframes() / float(wf.getframerate())
+
+
+def run_voice_test(narrator_voice: str = ""):
+    vt_dir = OUT_DIR / "voice_tests"
+    vt_dir.mkdir(parents=True, exist_ok=True)
+    for old in vt_dir.iterdir():
+        if old.is_file():
+            old.unlink()
+
+    candidates = [
+        ("mia_af_heart", "af_heart", "Okay, breathe. First day in Room Seven. Just sit by the window and act normal."),
+        ("leo_am_fenrir", "am_fenrir", "Hey! Is anyone sitting here, or is that chair reserved for someone invisible?"),
+    ]
+    narr_list = []
+    if narrator_voice:
+        narr_list.append(narrator_voice)
+    for v in ("bm_george", "am_michael", "am_adam", "am_puck"):
+        if v not in narr_list:
+            narr_list.append(v)
+
+    for v in narr_list:
+        candidates.append((f"narrator_{v}", v, "Room Seven was quiet before the first bell, except for the note taped under desk four."))
+
+    reel_wavs = []
+    log(f"Generating {len(candidates)} Kokoro voice audition samples in {vt_dir}...")
+    for label, voice, line in candidates:
+        wav_p = vt_dir / f"{label}.wav"
+        mp3_p = vt_dir / f"{label}.mp3"
+        try:
+            dur = _kokoro_save_wav(line, voice, wav_p, pad_sec=0.45)
+            subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-i", str(wav_p), "-c:a", "libmp3lame", "-b:a", "128k", str(mp3_p)],
+                check=True,
+            )
+            log(f"  OK {label} ({voice}): {dur:.1f}s -> {mp3_p.name}")
+            reel_wavs.append(wav_p)
+        except Exception as exc:
+            wav_p.unlink(missing_ok=True)
+            log(f"  [voice_test] Skipped {label} ({voice}): {exc}")
+
+    if not reel_wavs:
+        raise RuntimeError("No Kokoro voice audition samples could be generated.")
+
+    list_file = vt_dir / "_reel.txt"
+    list_file.write_text(
+        "\n".join(f"file '{p.name}'" for p in reel_wavs),
+        encoding="utf-8",
+    )
+    reel_mp3 = vt_dir / "audition_reel.mp3"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", list_file.name, "-c:a", "libmp3lame", "-b:a", "128k", reel_mp3.name],
+        cwd=str(vt_dir),
+        check=True,
+    )
+    list_file.unlink(missing_ok=True)
+    for wp in reel_wavs:
+        wp.unlink(missing_ok=True)
+    log(f"DONE -> {len(reel_wavs)} samples + {reel_mp3.name} saved in {vt_dir}")
 
 
 async def _edge_save_async(text: str, voice: str, out_path: Path):
@@ -1011,7 +1133,7 @@ def _try_espeak(text: str, raw_wav: Path) -> bool:
     return False
 
 
-def synthesize_line(text: str, speaker: str, wav_path: Path, tts_engine: str) -> float:
+def synthesize_line(text: str, speaker: str, wav_path: Path, tts_engine: str, narrator_voice: str = "") -> float:
     style = CAST_STYLE.get(speaker.upper(), CAST_STYLE["NARRATOR"])
     raw_mp3 = wav_path.with_suffix(".mp3")
     raw_wav = wav_path.with_suffix(".raw.wav")
@@ -1023,23 +1145,8 @@ def synthesize_line(text: str, speaker: str, wav_path: Path, tts_engine: str) ->
         return _write_silence_wav(wav_path, 0.7)
 
     if tts_engine == "kokoro":
-        global _KOKORO_PIPELINE
-        import soundfile as sf
-        from kokoro import KPipeline
-
-        if _KOKORO_PIPELINE is None:
-            _KOKORO_PIPELINE = KPipeline(lang_code="a")
-        chunks = []
-        for _, _, audio in _KOKORO_PIPELINE(text, voice=style["kokoro_voice"], speed=1.0):
-            if audio is None:
-                continue
-            if hasattr(audio, "cpu"):
-                audio = audio.cpu().numpy()
-            chunks.append(audio)
-        if not chunks:
-            raise RuntimeError(f"Kokoro returned no audio for: {text}")
-        sf.write(str(raw_wav), np.concatenate(chunks), 24000, format="WAV")
-        return _normalize_audio_to_wav(raw_wav, wav_path)
+        voice = narrator_voice if (narrator_voice and speaker.upper() == "NARRATOR") else style["kokoro_voice"]
+        return _kokoro_save_wav(text, voice, wav_path, pad_sec=GAP_SEC)
 
     if tts_engine == "gtts":
         if _try_gtts(text, raw_mp3):
@@ -1081,8 +1188,79 @@ def synthesize_line(text: str, speaker: str, wav_path: Path, tts_engine: str) ->
     )
 
 
+def _generate_synth_bed(bed_wav: Path, duration_sec: float):
+    """Creates a gentle, warm ambient drone pad WAV so episodes have a soft music bed."""
+    dur = max(2.0, float(duration_sec))
+    n = int(round(SR * dur))
+    t = np.arange(n, dtype=np.float32) / float(SR)
+    lfo = 0.72 + 0.28 * np.sin(2.0 * math.pi * 0.09 * t)
+    pad = (
+        0.42 * np.sin(2.0 * math.pi * 130.81 * t)
+        + 0.26 * np.sin(2.0 * math.pi * 196.00 * t)
+        + 0.20 * np.sin(2.0 * math.pi * 246.94 * t)
+        + 0.12 * np.sin(2.0 * math.pi * 293.66 * t)
+    ) * lfo * 0.032
+
+    fade_n = min(n // 4, int(SR * 2.0))
+    if fade_n > 0:
+        env = np.linspace(0.0, 1.0, fade_n, dtype=np.float32)
+        pad[:fade_n] *= env
+        pad[-fade_n:] *= env[::-1]
+
+    pcm = np.clip(pad * 32767.0, -32767, 32767).astype(np.int16)
+    with wave.open(str(bed_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(SR)
+        wf.writeframes(pcm.tobytes())
+
+
+def mix_background_music(video_in: Path, video_out: Path, total_sec: float):
+    """Mixes a track from music/ (or soft synth drone fallback) underneath dialogue."""
+    music_files = []
+    if MUSIC_DIR.is_dir():
+        for ext in ("*.mp3", "*.wav", "*.m4a", "*.ogg", "*.flac"):
+            music_files.extend(MUSIC_DIR.glob(ext))
+        music_files = sorted(music_files)
+
+    temp_bed = None
+    try:
+        if music_files:
+            bed_path = music_files[0]
+            log(f"Mixing background track: {bed_path.name}")
+            cmd = [
+                "ffmpeg", "-y", "-v", "error",
+                "-i", str(video_in),
+                "-stream_loop", "-1", "-i", str(bed_path),
+                "-filter_complex", "[1:a]volume=0.09,aresample=44100,aformat=channel_layouts=stereo[bg];[0:a][bg]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]",
+                "-map", "0:v:0", "-map", "[aout]",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
+                str(video_out),
+            ]
+        else:
+            temp_bed = BUILD_DIR / "_synth_bed.wav"
+            log("No files in music/; generating soft synth ambient bed...")
+            _generate_synth_bed(temp_bed, total_sec + 1.0)
+            cmd = [
+                "ffmpeg", "-y", "-v", "error",
+                "-i", str(video_in),
+                "-i", str(temp_bed),
+                "-filter_complex", "[1:a]aresample=44100,aformat=channel_layouts=stereo[bg];[0:a][bg]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]",
+                "-map", "0:v:0", "-map", "[aout]",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
+                str(video_out),
+            ]
+        subprocess.run(cmd, check=True)
+        return True
+    except Exception as exc:
+        log(f"  [MUSIC] Skipping music bed due to error: {exc}")
+        return False
+    finally:
+        if temp_bed is not None:
+            temp_bed.unlink(missing_ok=True)
+
+
 def compute_mouth_levels(wav_path: Path, total_frames: int, fps: int) -> list[float]:
-    """Compute smooth normalized [0..1] mouth openness envelope per video frame."""
     with wave.open(str(wav_path), "rb") as wf:
         data = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
         sr = wf.getframerate()
@@ -1163,6 +1341,7 @@ def encode_shot_from_frames(idx: int, shot: dict, frames_dir: Path, total_frames
     speaker = shot.get("speaker", "NARRATOR").upper()
     caption_pill = make_caption_pill(speaker, shot.get("text", ""))
     pill_y = H - caption_pill.height - 8
+    vf_args = ["-vf", "fps=24"] if fps == 12 else []
 
     enc = subprocess.Popen(
         [
@@ -1171,6 +1350,7 @@ def encode_shot_from_frames(idx: int, shot: dict, frames_dir: Path, total_frames
             "-s", f"{W}x{H}", "-pix_fmt", "rgb24", "-r", str(fps),
             "-i", "-",
             "-i", str(wav_path),
+            *vf_args,
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "128k", "-ar", str(SR), "-ac", "2",
             "-shortest",
@@ -1205,6 +1385,7 @@ def encode_shot_from_frames(idx: int, shot: dict, frames_dir: Path, total_frames
 def render_with_blender(shots, wavs, durs, rw, rh, fps, engine, keep_temp) -> list[Path]:
     worker_py = BUILD_DIR / "_blender_worker.py"
     job_json = BUILD_DIR / "_blender_job.json"
+    blender_log = BUILD_DIR / "blender_render.log"
     worker_py.write_text(BLENDER_WORKER_PY, encoding="utf-8")
 
     job_shots = []
@@ -1219,9 +1400,9 @@ def render_with_blender(shots, wavs, durs, rw, rh, fps, engine, keep_temp) -> li
         frame_dirs[i] = fdir
         job_shots.append({
             "idx": i,
-            "room": shot.get("room", "classroom_wide"),
-            "speaker": shot.get("speaker", "NARRATOR").upper(),
-            "cast": shot.get("cast", []),
+            "room": shot["room"],
+            "speaker": shot["speaker"],
+            "cast": shot["cast"],
             "mouth_levels": compute_mouth_levels(wp, total_frames, fps),
             "frames_dir": str(fdir),
         })
@@ -1256,29 +1437,32 @@ def render_with_blender(shots, wavs, durs, rw, rh, fps, engine, keep_temp) -> li
     )
 
     tail_lines = []
-    for raw_line in proc.stdout:
-        line = raw_line.rstrip("\r\n")
-        if not line:
-            continue
-        tail_lines.append(line)
-        if len(tail_lines) > 40:
-            tail_lines.pop(0)
+    with blender_log.open("w", encoding="utf-8") as lf:
+        for raw_line in proc.stdout:
+            lf.write(raw_line)
+            line = raw_line.rstrip("\r\n")
+            if not line:
+                continue
+            tail_lines.append(line)
+            if len(tail_lines) > 40:
+                tail_lines.pop(0)
 
-        if line.startswith("BLENDER_READY"):
-            log(f"  {line}")
-        elif line.startswith("SHOT_DONE "):
-            parts = line.split()
-            idx = int(parts[1])
-            nframes = int(parts[2])
-            mp4 = BUILD_DIR / f"shot_{idx:03d}.mp4"
-            log(f"Encoding shot {idx + 1}/{len(shots)} ({nframes} frames @ {fps}fps)...")
-            encode_shot_from_frames(idx, shots[idx], frame_dirs[idx], nframes, wavs[idx], mp4, fps)
-            shot_mp4s[idx] = mp4
-            if not keep_temp:
-                shutil.rmtree(frame_dirs[idx], ignore_errors=True)
-            log(f"  Shot {idx + 1}/{len(shots)} done ({time.time() - t0_all:.1f}s elapsed)")
-        elif any(k in line for k in ("Error", "ERROR", "Traceback", "Unable to open a display", "Exception")):
-            log(f"  [blender] {line}")
+            if line.startswith("BLENDER_READY"):
+                log(f"  {line}")
+            elif line.startswith("SHOT_DONE "):
+                parts = line.split()
+                idx = int(parts[1])
+                nframes = int(parts[2])
+                mp4 = BUILD_DIR / f"shot_{idx:03d}.mp4"
+                out_fps_note = f"{fps}fps -> 24fps" if fps == 12 else f"{fps}fps"
+                log(f"Encoding shot {idx + 1}/{len(shots)} ({nframes} frames @ {out_fps_note})...")
+                encode_shot_from_frames(idx, shots[idx], frame_dirs[idx], nframes, wavs[idx], mp4, fps)
+                shot_mp4s[idx] = mp4
+                if not keep_temp:
+                    shutil.rmtree(frame_dirs[idx], ignore_errors=True)
+                log(f"  Shot {idx + 1}/{len(shots)} done ({time.time() - t0_all:.1f}s elapsed)")
+            elif any(k in line for k in ("Error", "ERROR", "Traceback", "Unable to open a display", "Exception")):
+                log(f"  [blender] {line}")
 
     rc = proc.wait()
     if rc != 0:
@@ -1287,7 +1471,7 @@ def render_with_blender(shots, wavs, durs, rw, rh, fps, engine, keep_temp) -> li
         if any(k in joined for k in ("Unable to open a display", "OpenGL", "EGL", "GLEW", "GLX")):
             hint = (
                 "\nHINT: Workbench/EEVEE needs OpenGL/EGL on headless Linux. "
-                "Install `xvfb libegl1 libgl1 libgl1-mesa-dri` in your workflow, or pass `--engine cycles`."
+                "Ensure `xvfb libegl1 libgl1 libgl1-mesa-dri` are installed, or pass `--engine cycles`."
             )
         raise RuntimeError(
             f"Blender exited with code {rc}.{hint}\nLast output lines:\n" + "\n".join(tail_lines[-20:])
@@ -1320,21 +1504,36 @@ def concat_shots(shot_paths: list[Path], out_mp4: Path):
 
 def main():
     parser = argparse.ArgumentParser(description="Automated True 3D (Blender) long-form video builder.")
-    parser.add_argument("--mode", choices=["demo", "file", "auto"], default="demo")
+    parser.add_argument("--mode", choices=["voice_test", "demo", "file", "auto"], default="demo")
     parser.add_argument("--tts", choices=["edge", "kokoro", "gtts", "espeak"], default="edge")
+    parser.add_argument("--narrator-voice", type=str, default="", help="Optional Kokoro narrator voice override")
+    parser.add_argument("--no-music", action="store_true", help="Disable background music bed")
     parser.add_argument("--story", type=str, help="Path to story.json (for --mode file)")
     parser.add_argument("--topic", type=str, default="The Mystery Note Left in Room 7")
     parser.add_argument("--target-min", type=float, default=10.0)
     parser.add_argument("--target-max", type=float, default=12.0)
     parser.add_argument("--engine", type=str, default="workbench", help="workbench, eevee, or cycles")
     parser.add_argument("--render-fps", type=int, default=None, help="Alias for --fps (workflow compatibility)")
-    parser.add_argument("--fps", type=int, default=24, help="Frames per second (default 24; use 15 for faster CPU renders)")
-    parser.add_argument("--scale", type=float, default=None, help="Render scale % (1-100) or multiplier (0.5-1.0)")
+    parser.add_argument("--fps", type=int, default=24, help="Frames per second (12 doubled to 24, or 24)")
+    parser.add_argument("--scale", type=float, default=None, help="Render scale %% (1-100) or multiplier (0.5-1.0)")
     parser.add_argument("--render-scale", type=float, default=1.0, help="3D scale vs 1280x720 (0.5-1.0)")
-    parser.add_argument("--test", action="store_true", help="Quick ~30-second test run")
+    parser.add_argument("--test", action="store_true", help="Quick 4-shot smoke test run")
     parser.add_argument("--out", type=str, default=str(OUT_DIR / "episode.mp4"))
     parser.add_argument("--keep-temp", action="store_true")
     args = parser.parse_args()
+
+    t_start = time.time()
+    BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    narrator_voice = args.narrator_voice.strip()
+
+    if args.mode == "voice_test":
+        check_deps(need_blender=False)
+        run_voice_test(narrator_voice)
+        return
+
+    check_deps(need_blender=True)
 
     eng_raw = args.engine.strip().lower()
     if "cycle" in eng_raw:
@@ -1353,11 +1552,6 @@ def main():
     rw = max(320, int(round(W * scale / 2)) * 2)
     rh = max(180, int(round(H * scale / 2)) * 2)
 
-    t_start = time.time()
-    check_deps()
-    BUILD_DIR.mkdir(parents=True, exist_ok=True)
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-
     if args.mode == "file":
         if not args.story:
             sys.exit("ERROR: Pass --story path/to/story.json with --mode file.")
@@ -1370,31 +1564,44 @@ def main():
     else:
         story = build_demo_story(args.test)
 
-    shots = story["shots"]
+    shots = [normalize_shot(s) for s in story["shots"] if isinstance(s, dict) and str(s.get("text", "")).strip()]
+    if not shots:
+        sys.exit("ERROR: Story JSON contained no valid shots with non-empty text.")
+
     log(f"Synthesizing audio for {len(shots)} shots using {args.tts}...")
     wavs, durs = [], []
     for i, shot in enumerate(shots):
         wp = BUILD_DIR / f"shot_{i:03d}.wav"
-        dur = synthesize_line(shot["text"], shot.get("speaker", "NARRATOR"), wp, args.tts)
+        dur = synthesize_line(shot["text"], shot["speaker"], wp, args.tts, narrator_voice=narrator_voice)
         wavs.append(wp)
         durs.append(dur)
-        log(f"  Audio {i + 1}/{len(shots)} ({shot.get('speaker', 'NARRATOR')}): {dur:.1f}s")
+        log(f"  Audio {i + 1}/{len(shots)} ({shot['speaker']}): {dur:.1f}s")
         if args.tts == "edge" and i < len(shots) - 1:
             time.sleep(random.uniform(0.25, 0.55))
 
     total_sec = sum(durs)
     log(f"Total audio length: {total_sec / 60:.2f} minutes ({total_sec:.1f}s) | Blender ({engine}): {rw}x{rh} -> {W}x{H} @ {fps}fps")
-    if not args.test and total_sec < args.target_min * 60:
+    if args.mode != "demo" and not args.test and total_sec < args.target_min * 60:
         log(f"WARNING: Under {args.target_min} min! Add more shots (about ~150 words/min) to hit {args.target_min}-{args.target_max} min.")
-    elif not args.test and total_sec > args.target_max * 60:
+    elif args.mode != "demo" and not args.test and total_sec > args.target_max * 60:
         log(f"WARNING: Over {args.target_max} min! Trim a few shots if you want to stay under {args.target_max} min.")
 
     shot_mp4s = render_with_blender(shots, wavs, durs, rw, rh, fps, engine, args.keep_temp)
 
     out_path = Path(args.out).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    raw_mp4 = BUILD_DIR / "_joined_no_music.mp4"
     log("Joining all 3D shots into final MP4...")
-    concat_shots(shot_mp4s, out_path)
+    concat_shots(shot_mp4s, raw_mp4)
+
+    if not args.no_music and mix_background_music(raw_mp4, out_path, total_sec):
+        raw_mp4.unlink(missing_ok=True)
+    else:
+        shutil.move(str(raw_mp4), str(out_path))
+
+    if not out_path.exists() or out_path.stat().st_size == 0:
+        raise RuntimeError(f"Output video missing or empty: {out_path}")
+
     log(f"DONE -> {out_path} ({total_sec / 60:.2f} min) | elapsed {time.time() - t_start:.1f}s")
 
     if not args.keep_temp:
