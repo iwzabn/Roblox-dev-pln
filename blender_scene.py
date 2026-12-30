@@ -15,6 +15,7 @@ import time
 import traceback
 from pathlib import Path
 
+import os
 import bpy
 import bmesh
 from mathutils import Matrix, Vector
@@ -376,6 +377,81 @@ def _load_or_make_image(tex_name: str | None, hex_color: str, alpha: float = 1.0
         pass
     _IMG_CACHE[key] = img
     return img
+
+
+# ---------------------------------------------------------------- CC0 textures
+_CC0_CACHE: dict = {}
+
+# material-name keyword -> assets/textures/<key>.jpg (all CC0, see fetch_assets.py)
+_CC0_RULES = (
+    ("asphalt", ("road", "asphalt", "tarmac")),
+    ("concrete", ("walk", "sidewalk", "concrete", "kerb", "curb", "stripe")),
+    ("plaster", ("wall", "plaster", "ceiling")),
+    ("wood", ("wood", "floor", "desk", "table", "door", "shelf", "cabinet")),
+    ("metal", ("locker", "metal", "pole", "steel", "fridge", "trim")),
+    ("brick", ("brick",)),
+    ("grass", ("grass", "leaf", "foliage", "hedge", "trunk")),
+)
+
+
+def _cc0_image(key: str):
+    """Load a CC0 texture once, or None when it is not on disk."""
+    if key in _CC0_CACHE:
+        return _CC0_CACHE[key]
+    img = None
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "textures", f"{key}.jpg")
+    if os.path.exists(path):
+        try:
+            img = bpy.data.images.load(path, check_existing=True)
+        except Exception:
+            img = None
+    _CC0_CACHE[key] = img
+    return img
+
+
+def _cc0_key_for(mat_name: str) -> str | None:
+    low = mat_name.lower()
+    for key, words in _CC0_RULES:
+        if any(w in low for w in words):
+            return key
+    return None
+
+
+def bind_cc0_textures(col) -> int:
+    """Give flat room materials a real photographed surface (CC0, no key).
+
+    Safe by design: any material without a matching texture, or any Blender that
+    refuses the node setup, simply keeps the colour it already had.
+    """
+    bound = 0
+    for obj in col.objects:
+        for slot in getattr(obj, "material_slots", []):
+            mat = slot.material
+            if mat is None or mat.name in _CC0_CACHE.get("_done", set()):
+                continue
+            key = _cc0_key_for(mat.name)
+            img = _cc0_image(key) if key else None
+            if img is None:
+                continue
+            try:
+                if not mat.use_nodes:
+                    mat.use_nodes = True
+                nt = mat.node_tree
+                bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+                if bsdf is None:
+                    continue
+                tex = nt.nodes.new("ShaderNodeTexImage")
+                tex.image = img
+                tex.location = (-420, 240)
+                uvn = next((n for n in nt.nodes if n.type == "UVMAP"), None)
+                if uvn is not None:
+                    nt.links.new(uvn.outputs["UV"], tex.inputs["Vector"])
+                nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+                bound += 1
+            except Exception:
+                continue
+    _CC0_CACHE.setdefault("_done", set()).add("bound")
+    return bound
 
 
 def make_mat(
@@ -940,6 +1016,15 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
     # Pelvis & Torso
     create_box(f"{name}_pelvis", (0.64, 0.35, 0.16), (0.0, 0.0, -0.02), m_pants, col, bevel=0.025, parent=body)
     create_box(f"{name}_torso", (0.68, 0.38, 0.74), (0.0, 0.0, 0.41), m_torso, col, bevel=0.04, parent=body)
+    # collar, hem and shoulder seams: real garment structure instead of one slab
+    create_box(f"{name}_collar", (0.44, 0.30, 0.075), (0.0, -0.02, 0.775), m_accent, col,
+               bevel=0.028, bevel_segs=2, parent=body)
+    create_box(f"{name}_hem", (0.70, 0.40, 0.070), (0.0, 0.0, 0.055), m_accent, col,
+               bevel=0.022, bevel_segs=2, parent=body)
+    for _sd in ("L", "R"):
+        _sx = -1.0 if _sd == "L" else 1.0
+        create_box(f"{name}_seam_{_sd}", (0.045, 0.395, 0.60), (_sx * 0.335, 0.0, 0.44), m_accent, col,
+                   bevel=0.018, bevel_segs=2, parent=body)
 
     # Outfit details (front faces -Y)
     acc = base_def["accessory"]
@@ -1006,6 +1091,8 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
     for side, sx in (("L", -0.49), ("R", 0.49)):
         arm_p = create_empty(f"{name}_arm_{side}", (sx, 0.0, 0.68), col=col, parent=body)
         create_box(f"{name}_armbox_{side}", (0.25, 0.26, 0.62), (0.0, 0.0, 0.0), m_sleeve, col, bevel=0.04, pivot_offset=(0.0, 0.0, -0.25), parent=arm_p)
+        create_box(f"{name}_cuff_{side}", (0.265, 0.275, 0.085), (0.0, 0.0, -0.285), m_accent, col,
+                   bevel=0.025, bevel_segs=2, pivot_offset=(0.0, 0.0, -0.25), parent=arm_p)
         create_box(f"{name}_hand_{side}", (0.21, 0.21, 0.18), (0.0, 0.0, -0.63), m_skin, col, bevel=0.04, parent=arm_p)
         if base_def.get("cuff"):
             # Zane's forearms are bare skin below a short black sleeve, like the reference
@@ -1021,6 +1108,12 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
         knee_p = create_empty(f"{name}_knee_{side}", (0.0, 0.0, -0.37), col=col, parent=hip_p)
         create_box(f"{name}_shin_{side}", (0.26, 0.27, 0.38), (0.0, 0.0, 0.0), m_pants, col, bevel=0.03, pivot_offset=(0.0, 0.0, -0.18), parent=knee_p)
         create_box(f"{name}_shoe_{side}", (0.29, 0.41, 0.18), (0.0, -0.07, -0.42), m_shoe, col, bevel=0.04, parent=knee_p)
+        create_box(f"{name}_sole_{side}", (0.30, 0.43, 0.055), (0.0, -0.07, -0.505), m_white, col,
+                   bevel=0.02, bevel_segs=2, parent=knee_p)
+        for _li in range(3):
+            create_box(f"{name}_lace_{side}_{_li}", (0.16, 0.028, 0.020),
+                       (0.0, -0.24 + _li * 0.055, -0.375), m_white, col,
+                       bevel=0.006, bevel_segs=1, parent=knee_p)
         create_box(f"{name}_sole_{side}", (0.30, 0.42, 0.06), (0.0, -0.07, -0.48), m_trim, col, bevel=0.015, parent=knee_p)
         legs[side] = hip_p
         knees[side] = knee_p
@@ -1029,6 +1122,12 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
     create_cylinder(f"{name}_neck", 0.14, 0.14, (0.0, 0.0, 0.82), m_skin, col, segs=12, parent=body)
     head_p = create_empty(f"{name}_head_pivot", (0.0, 0.0, 0.86), col=col, parent=body)
     create_box(f"{name}_head", (0.64, 0.58, 0.58), (0.0, 0.0, 0.32), m_skin, col, bevel=0.14, bevel_segs=3, parent=head_p)
+    # ears: two small beveled slabs, the cheapest way to stop the head reading
+    # as a crate from the side and three-quarter angles
+    for _sd in ("L", "R"):
+        _sx = -1.0 if _sd == "L" else 1.0
+        create_box(f"{name}_ear_{_sd}", (0.07, 0.16, 0.20), (_sx * 0.325, 0.02, 0.30), m_skin, col,
+                   bevel=0.03, bevel_segs=2, parent=head_p)
 
     # Hair & Signature Accessories
     hs = base_def["hair_style"]
@@ -1577,6 +1676,33 @@ def build_bedroom_window():
     create_sphere("br_moon", 2.3, (-4.2, 26.0, 9.2), m_moon, col, segs=20, rings=12)
     _add_skyline(col, "br_sky", 15.0, 26.0, 14.0, 12, seed=11)
     return col
+
+
+
+def apply_cc0_world(mood: str) -> bool:
+    """Image-based lighting from a CC0 HDRI (Eevee only; Workbench ignores it)."""
+    key = "night" if mood in ("night_neon", "horror", "storm") else ("sunset" if mood == "sunset" else "day_clear")
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "hdri", f"{key}.hdr")
+    if not os.path.exists(path):
+        return False
+    try:
+        world = bpy.context.scene.world or bpy.data.worlds.new("World")
+        bpy.context.scene.world = world
+        world.use_nodes = True
+        nt = world.node_tree
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputWorld")
+        bg = nt.nodes.new("ShaderNodeBackground")
+        env = nt.nodes.new("ShaderNodeTexEnvironment")
+        env.image = bpy.data.images.load(path, check_existing=True)
+        # Keep the sky as bounce light, not the main source: the mood lights stay
+        # dominant so colours remain saturated instead of washing out to grey.
+        bg.inputs["Strength"].default_value = 0.35
+        nt.links.new(env.outputs["Color"], bg.inputs["Color"])
+        nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+        return True
+    except Exception:
+        return False
 
 
 def build_city_street():
@@ -3164,6 +3290,22 @@ def configure_render(
         f"Engine={scene.render.engine} | Res={w}x{h}@{pct}% | Format={fmt}(q={jq_logged}) | "
         f"AA={aa_logged} | Fast={fast_mode} | Tex={_USE_TEXTURES} | Available={sorted(avail_engines)}"
     )
+    # Eevee is the only engine that reads image-based lighting, so give it the
+    # CC0 sky. Workbench ignores worlds entirely and keeps its fast path.
+    if not is_workbench and _USE_TEXTURES:
+        if apply_cc0_world("day_clear"):
+            log("CC0 HDRI world applied for image-based lighting")
+        try:
+            vs = scene.view_settings
+            if getattr(vs, "view_transform", "") in ("AgX", "Filmic"):
+                for _look in ("AgX - Punchy", "Punchy", "Medium High Contrast"):
+                    try:
+                        vs.look = _look
+                        break
+                    except Exception:
+                        continue
+        except Exception:
+            pass
     return is_workbench, out_ext
 
 
@@ -3349,6 +3491,10 @@ def main():
     for rk in sorted(needed_rooms):
         log(f"Building 3D set: {rk}")
         room_cols[rk] = ROOM_BUILDERS[rk]()
+        if _USE_TEXTURES:
+            n_t = bind_cc0_textures(room_cols[rk])
+            if n_t:
+                log(f"CC0 textures bound in {rk}: {n_t} materials")
         set_collection_visible(room_cols[rk], False)
 
     char_rigs = {}
