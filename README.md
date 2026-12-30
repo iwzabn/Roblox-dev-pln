@@ -40,6 +40,36 @@ rather than flat panels.
 Tune it in `_MOOD_GRADE_PARAMS` in `make_episode.py` (`gamma`, `sat`, `contrast`,
 `vig_strength`) and `MOOD_PRESETS` in `blender_scene.py` (`exposure`, `sky`).
 
+## Characters that actually speak
+
+The mouth used to be a four-state switch (closed / open / shock / smile) driven by
+a boolean loud/quiet flag, so it snapped open and shut and never matched the words.
+
+Now `_compute_speech_track` analyses the narration audio for each shot and writes a
+per-frame track into the manifest:
+
+- **openness** follows the syllable envelope, with a fast attack (22 ms) and a slower
+  release (85 ms) so the jaw snaps open on a vowel and eases shut. Values below the
+  0.12 noise gate close the mouth completely.
+- **wideness** follows the spectral centroid, so bright `ee`/`ih` sounds stretch the
+  mouth sideways while `oh`/`oo` keep it round.
+
+`pose_character` scales the jaw and mouth width from those values continuously, and
+head nod, hand gesture amplitude and body bob follow the same envelope instead of a
+fixed sine. A narrator line with exactly one character on screen drives that
+character's mouth (`mouth_target`), so the on-screen cast is never frozen.
+
+Verified by rendering the same 27 frames twice, once with the real track and once
+with the mouth shut: pixel change in the mouth region correlates 0.962 with the
+openness value, and is 7.5x larger when the mouth is open than when it is closed.
+
+Character life also got:
+
+- Organic blinks: irregular 2.6 to 5.0 s gaps with occasional double blinks, seeded
+  per character so a crowd does not blink in unison. A blink changes the eye region
+  3.5x more than one normal frame step.
+- A slow idle weight shift through the hips with a counter-lean in the shoulders.
+
 ## Constant camera life
 
 Workbench shots used to ease to a dead stop at the start and end of every camera

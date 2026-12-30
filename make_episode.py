@@ -750,18 +750,105 @@ def synthesize_line(text: str, speaker: str, beat: str, tts_engine: str, narrato
     raise RuntimeError(f"All TTS engines failed: {last_err}")
 
 
-def _compute_mouth_track(samples: np.ndarray, n_frames: int, is_narrator: bool) -> tuple[list[bool], list[float]]:
-    if is_narrator or samples.size == 0 or n_frames <= 0:
-        return [False] * max(0, n_frames), [0.0] * max(0, n_frames)
-    edges = np.linspace(0, samples.size, num=n_frames + 1, dtype=int)
-    rms_vals = []
+def _h01(x: float) -> float:
+    """Deterministic hash -> [0, 1). Used for organic per-character variation."""
+    v = math.sin(x * 12.9898 + 78.233) * 43758.5453
+    return v - math.floor(v)
+
+
+def _envelope_track(samples: np.ndarray, sr: int = SR, hop_hz: float = 200.0):
+    """Return (rms envelope, spectral centroid) sampled at hop_hz."""
+    if samples is None or samples.size == 0:
+        return np.zeros(0, dtype=np.float32), np.zeros(0, dtype=np.float32)
+    hop = max(1, int(round(sr / hop_hz)))
+    win = hop * 2
+    env, cent = [], []
+    freqs = None
+    for i in range(0, samples.size, hop):
+        seg = samples[i:i + win]
+        if seg.size < 8:
+            continue
+        env.append(float(np.sqrt(np.mean(seg ** 2))))
+        spec = np.abs(np.fft.rfft(seg * np.hanning(seg.size)))
+        if freqs is None or freqs.size != spec.size:
+            freqs = np.fft.rfftfreq(seg.size, 1.0 / sr)
+        total = float(spec.sum())
+        cent.append(float((spec * freqs).sum() / total) if total > 1e-9 else 0.0)
+    return np.asarray(env, dtype=np.float32), np.asarray(cent, dtype=np.float32)
+
+
+def _smooth_asym(x: np.ndarray, dt: float, attack: float = 0.022, release: float = 0.085) -> np.ndarray:
+    """Fast attack / slower release, like a real jaw."""
+    out = np.empty_like(x)
+    a_att = 1.0 - math.exp(-dt / max(1e-4, attack))
+    a_rel = 1.0 - math.exp(-dt / max(1e-4, release))
+    cur = 0.0
+    for i, v in enumerate(x):
+        cur += (float(v) - cur) * (a_att if v > cur else a_rel)
+        out[i] = cur
+    return out
+
+
+def _compute_speech_track(samples: np.ndarray, n_frames: int, sr: int = SR):
+    """Drive a mouth from the actual narration audio.
+
+    Returns (openness, wideness, energy) lists, one value per rendered frame.
+    openness follows the syllable envelope so the jaw opens on loud vowels and
+    closes on consonants; wideness follows the spectral centroid so 'ee' sounds
+    stretch the mouth sideways while 'oh'/'oo' keep it round.
+    """
+    if samples is None or samples.size == 0 or n_frames <= 0:
+        return [0.0] * max(0, n_frames), [0.5] * max(0, n_frames), [0.0] * max(0, n_frames)
+
+    env, cent = _envelope_track(samples, sr)
+    if env.size == 0:
+        return [0.0] * n_frames, [0.5] * n_frames, [0.0] * n_frames
+
+    dt = 1.0 / 200.0
+    ref = max(float(np.percentile(env, 95)), 1e-4)
+    norm = np.clip(env / ref, 0.0, 1.0)
+    gate = 0.12
+    norm = np.where(norm < gate, 0.0, (norm - gate) / (1.0 - gate))
+    # Slight curve so mid-level syllables still read as open, not mumbling.
+    openness = _smooth_asym(np.power(norm, 0.62), dt)
+    openness = np.clip(openness, 0.0, 1.0)
+
+    # Wideness: where the voice energy sits. Speech frames only.
+    voiced = norm > 0.02
+    if voiced.any():
+        c = cent[voiced]
+        lo, hi = float(np.percentile(c, 20)), float(np.percentile(c, 80))
+    else:
+        lo, hi = 0.0, 1.0
+    span = max(hi - lo, 1e-3)
+    wide = np.clip((cent - lo) / span, 0.0, 1.0)
+    wide = _smooth_asym(wide, dt, attack=0.05, release=0.12)
+    wide = np.where(voiced, wide, 0.5)
+
+    edges = np.linspace(0, openness.size, num=n_frames + 1, dtype=int)
+    open_out, wide_out, en_out = [], [], []
     for i in range(n_frames):
-        seg = samples[edges[i]:max(edges[i] + 1, edges[i + 1])]
-        rms_vals.append(float(np.sqrt(np.mean(seg ** 2))) if seg.size else 0.0)
-    ref = max(float(np.percentile(rms_vals, 95)) if rms_vals else 0.0, 0.05)
-    energies = [round(clamp(v / ref, 0.0, 1.0), 3) for v in rms_vals]
-    flags = [e > 0.16 for e in energies]
-    return flags, energies
+        a, b = edges[i], max(edges[i] + 1, edges[i + 1])
+        seg_o = openness[a:b]
+        seg_w = wide[a:b]
+        seg_n = norm[a:b]
+        # Peak-weighted: the jaw reaches the strongest syllable inside the frame,
+        # so fast speech does not get averaged into a half-open mouth.
+        o = 0.65 * float(seg_o.max()) + 0.35 * float(seg_o.mean()) if seg_o.size else 0.0
+        w = float(np.median(seg_w)) if seg_w.size else 0.5
+        e = float(seg_n.max()) if seg_n.size else 0.0
+        open_out.append(round(clamp(o, 0.0, 1.0), 3))
+        wide_out.append(round(clamp(w, 0.0, 1.0), 3))
+        en_out.append(round(clamp(e, 0.0, 1.0), 3))
+    return open_out, wide_out, en_out
+
+
+def _compute_mouth_track(samples: np.ndarray, n_frames: int, is_narrator: bool) -> tuple[list[bool], list[float]]:
+    """Legacy helper kept for callers that still want the boolean track."""
+    if is_narrator:
+        return [False] * max(0, n_frames), [0.0] * max(0, n_frames)
+    openness, _wide, energies = _compute_speech_track(samples, n_frames)
+    return [o > 0.14 for o in openness], energies
 
 
 def run_voice_test(narrator_voice: str = "") -> Path:
@@ -966,6 +1053,27 @@ def mix_episode_audio(story: dict, shot_samples: list[np.ndarray], enable_music:
 
 
 # ---------- BLENDER MANIFEST, CLI & DIAGNOSTICS ----------
+def _mouth_target_for_shot(shot: dict) -> str:
+    """Which character's mouth follows this line's audio.
+
+    The speaker always drives their own mouth. When the narrator is speaking and
+    exactly one character is on screen, that character speaks the line instead of
+    standing there with a frozen face.
+    """
+    speaker = str(shot.get("speaker") or "NARRATOR").strip()
+    raw_cast = shot.get("cast")
+    cast = [m for m in raw_cast if isinstance(m, dict)] if isinstance(raw_cast, list) else []
+    ids = [str(m.get("id") or "").strip() for m in cast]
+    if speaker.upper() != "NARRATOR":
+        for cid in ids:
+            if cid.upper() == speaker.upper():
+                return cid
+        return ""
+    if len(ids) == 1 and ids[0]:
+        return ids[0]
+    return ""
+
+
 def write_blender_manifest(
     story: dict,
     shot_spans: list[dict],
@@ -988,7 +1096,10 @@ def write_blender_manifest(
     rf_cursor = 1
     for shot, sp, samples in zip(story["shots"], shot_spans, shot_samples):
         rf_count = max(1, int(round(sp["duration"] * render_fps)))
-        flags, energies = _compute_mouth_track(samples, rf_count, shot["speaker"] == "NARRATOR")
+        openness, wideness, energies = _compute_speech_track(samples, rf_count)
+        mouth_target = _mouth_target_for_shot(shot)
+        if not mouth_target:
+            openness = [0.0] * rf_count
         render_shots.append({
             **shot,
             "index": sp["index"],
@@ -997,7 +1108,10 @@ def write_blender_manifest(
             "frames": rf_count,
             "num_frames": rf_count,
             "duration": sp["duration"],
-            "mouth_flags": flags,
+            "mouth_flags": [o > 0.14 for o in openness],
+            "mouth_open": openness,
+            "mouth_wide": wideness,
+            "mouth_target": mouth_target,
             "energy": energies,
             "out_start_frame": sp["start_frame"],
             "out_end_frame": sp["end_frame"],

@@ -1032,11 +1032,13 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
         brows[side] = br
 
     mouths = {}
+    mouth_rest_z = 0.0
     if not is_glow_char:
         mouths["closed"] = create_box(f"{name}_m_closed", (0.13, 0.03, 0.028), (0.0, -0.302, 0.165), m_mouth, col, bevel=0.01, parent=head_p)
         m_open = create_sphere(f"{name}_m_open", 0.075, (0.0, -0.298, 0.162), m_mouth, col, scale=(1.15, 0.35, 0.92), segs=14, rings=8, parent=head_p)
         create_sphere(f"{name}_m_tongue", 0.044, (0.0, -0.312, 0.135), m_tongue, col, scale=(1.0, 0.35, 0.55), segs=10, rings=6, parent=m_open)
         mouths["open"] = m_open
+        mouth_rest_z = 0.162
         mouths["shock"] = create_sphere(f"{name}_m_shock", 0.072, (0.0, -0.298, 0.160), m_mouth, col, scale=(0.82, 0.35, 1.25), segs=14, rings=8, parent=head_p)
         mouths["smile"] = create_box(f"{name}_m_smile", (0.19, 0.03, 0.042), (0.0, -0.302, 0.165), m_mouth, col, bevel=0.018, parent=head_p)
         for k, mobj in mouths.items():
@@ -1058,12 +1060,36 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
         "blink_bars": blink_bars,
         "brows": brows,
         "mouths": mouths,
+        "mouth_rest_z": mouth_rest_z,
+        "blink_seed": float(sum((i + 1) * ord(c) for i, c in enumerate(str(char_id))) % 997) / 97.0,
         "scale": s,
         "is_glow": is_glow_char,
     }
 
 
-def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energy, blink):
+def _h01(x: float) -> float:
+    v = math.sin(x * 12.9898 + 78.233) * 43758.5453
+    return v - math.floor(v)
+
+
+def blink_at(t: float, seed: float) -> bool:
+    """Organic blink schedule: irregular gaps, occasional double blinks."""
+    acc = 0.0
+    for k in range(64):
+        span = 2.6 + 2.4 * _h01(seed + k * 1.7)
+        start = acc + 0.45 * span * _h01(seed + k * 3.3)
+        if start <= t < start + 0.13:
+            return True
+        if _h01(seed + k * 5.5) > 0.74 and start + 0.30 <= t < start + 0.41:
+            return True
+        acc += span
+        if acc > t:
+            break
+    return False
+
+
+def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energy, blink,
+                   mouth_open: float = 0.0, mouth_wide: float = 0.5):
     root = rig["root"]
     body = rig["body"]
     head = rig["head"]
@@ -1078,6 +1104,7 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
 
     # Defaults (standing, relaxed)
     body_z = 0.92 + math.sin(t * 2.1) * 0.014
+    weight = math.sin(t * 0.85 + rig.get("blink_seed", 0.0))
     body_rx, body_ry = 0.0, 0.0
     head_rx, head_ry, head_rz = math.sin(t * 1.4) * 0.03, 0.0, math.sin(t * 0.9) * 0.05
     armL_e = (0.08 + math.sin(t * 2.0) * 0.04, 0.0, -0.08)
@@ -1096,11 +1123,13 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
         armL_e = (-0.65, 0.0, -0.08)
         armR_e = (-0.65, 0.0, 0.08)
     elif act == "talk":
-        body_z += energy * 0.025
-        head_rx = -0.05 * energy + math.sin(t * 5.0) * 0.03
-        head_rz = math.sin(t * 2.6) * 0.08
-        armR_e = (-0.55 - 0.35 * math.sin(t * 6.5) * (0.4 + energy), 0.0, 0.20)
-        armL_e = (-0.25 + 0.18 * math.cos(t * 5.2), 0.0, -0.14)
+        # Head and hands follow the syllable envelope instead of a fixed sine.
+        mo = clamp(safe_float(mouth_open, 0.0), 0.0, 1.0)
+        body_z += energy * 0.025 + mo * 0.012
+        head_rx = -0.05 * energy - 0.09 * mo + math.sin(t * 5.0) * 0.02
+        head_rz = math.sin(t * 2.6) * 0.08 + 0.05 * math.sin(t * 7.3) * mo
+        armR_e = (-0.55 - 0.35 * math.sin(t * 6.5) * (0.4 + energy) - 0.30 * mo, 0.0, 0.20)
+        armL_e = (-0.25 + 0.18 * math.cos(t * 5.2) + 0.12 * mo, 0.0, -0.14)
     elif act == "shock":
         body_rx = 0.16
         head_rx = -0.18
@@ -1147,6 +1176,12 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
         hipL_e = (0.18, 0.0, 0.0)
         hipR_e = (-0.12, 0.0, 0.0)
 
+    # Slow weight shift on the hips with a counter-lean in the shoulders.
+    hipL_e = (hipL_e[0], hipL_e[1], hipL_e[2] + weight * 0.03)
+    hipR_e = (hipR_e[0], hipR_e[1], hipR_e[2] - weight * 0.03)
+    body_ry += weight * 0.022
+    head_rz += -weight * 0.03
+
     root.location = (px, py, pz + root_dz * rig["scale"])
     body.location = (0.0, 0.0, body_z)
     body.rotation_euler = (body_rx, body_ry, 0.0)
@@ -1189,14 +1224,23 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
         bL.rotation_euler = (0.0, 0.0, 0.0)
 
     if rig["mouths"]:
-        ms = mouth_state if mouth_state in rig["mouths"] else "closed"
+        openness = clamp(safe_float(mouth_open, 0.0), 0.0, 1.0)
+        wideness = clamp(safe_float(mouth_wide, 0.5), 0.0, 1.0)
+        if openness < 0.05:
+            ms = mouth_state if mouth_state in ("closed", "smile") else "closed"
+        else:
+            ms = "open"
         for k, mobj in rig["mouths"].items():
             vis = (k == ms)
             mobj.hide_render = not vis
             mobj.hide_viewport = not vis
             if k == "open" and vis:
-                sc = 0.72 + energy * 0.75
-                mobj.scale = (1.05, 1.0, sc)
+                # Jaw drops with the syllable envelope, mouth widens on 'ee'
+                # sounds and stays round on 'oh'/'oo'.
+                h = 0.28 + 1.20 * openness
+                w = 0.88 + 0.42 * wideness
+                mobj.scale = (1.05 * w, 1.0, 0.92 * h)
+                mobj.location.z = rig.get("mouth_rest_z", 0.162) - 0.028 * (h - 0.6)
 
 
 # ---------------------------------------------------------------------------
@@ -2435,6 +2479,14 @@ def main():
         mouth_flags = raw_mouth if isinstance(raw_mouth, list) else []
         raw_energy = sh.get("energy")
         energy_vals = raw_energy if isinstance(raw_energy, list) else []
+        raw_open = sh.get("mouth_open")
+        open_vals = raw_open if isinstance(raw_open, list) else []
+        raw_wide = sh.get("mouth_wide")
+        wide_vals = raw_wide if isinstance(raw_wide, list) else []
+        mouth_target = str(sh.get("mouth_target") or "").strip()
+        if not mouth_target and mouth_flags:
+            # Older manifests only carry the boolean track: the speaker owns it.
+            mouth_target = speaker if speaker != "NARRATOR" else ""
         cam_preset = str(sh.get("camera") or "wide_push").lower().strip()
 
         shot_frames = 0
@@ -2443,18 +2495,20 @@ def main():
             u = f_idx / float(max(1, n_frames - 1))
             mf = bool(mouth_flags[f_idx]) if f_idx < len(mouth_flags) else False
             en_val = safe_float(energy_vals[f_idx], 0.0, 0.0, 2.0) if f_idx < len(energy_vals) else 0.0
+            open_val = safe_float(open_vals[f_idx], 0.0, 0.0, 1.0) if f_idx < len(open_vals) else (0.55 if mf else 0.0)
+            wide_val = safe_float(wide_vals[f_idx], 0.5, 0.0, 1.0) if f_idx < len(wide_vals) else 0.5
 
             for c_idx, rig, m, pos, rot_z in active_rigs:
                 cid = rig["char_id"]
                 is_spk = (cid == speaker)
+                speaks = bool(mouth_target) and (cid.upper() == mouth_target.upper())
                 act = str(m.get("action") or "idle").lower().strip()
-                if act == "idle" and is_spk and mf:
+                if act == "idle" and speaks and open_val > 0.12:
                     act = "talk"
                 eyes = str(m.get("eyes") or "open").lower().strip()
-                blink_phase = (t + 1.1 + c_idx * 0.95) % 3.5
-                blink = (blink_phase < 0.14) and (not rig["is_glow"])
-                en = en_val if is_spk else 0.0
-                if is_spk and mf:
+                blink = blink_at(t + c_idx * 0.37, rig.get("blink_seed", 0.0)) and (not rig["is_glow"])
+                en = en_val if (is_spk or speaks) else 0.0
+                if speaks and open_val > 0.05:
                     ms = "shock" if eyes == "shock" else "open"
                 elif eyes == "happy":
                     ms = "smile"
@@ -2462,7 +2516,11 @@ def main():
                     ms = "shock"
                 else:
                     ms = "closed"
-                pose_character(rig, pos, rot_z, act, eyes, ms, t + s_idx * 0.3, en, blink)
+                pose_character(
+                    rig, pos, rot_z, act, eyes, ms, t + s_idx * 0.3, en, blink,
+                    mouth_open=open_val if speaks else 0.0,
+                    mouth_wide=wide_val if speaks else 0.5,
+                )
 
             cpos, ctgt, clens, croll = get_camera_pose(cam_preset, u, focus_pt, group_pt, rk)
             if camera_float:
