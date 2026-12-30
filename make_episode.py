@@ -28,7 +28,17 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 # ---------- CONFIG ----------
-W, H = 1280, 720
+# Composition reference size: all overlay/UI pixel values are authored for 720p
+# and then scaled to the chosen output resolution.
+REF_W, REF_H = 1280, 720
+W, H = REF_W, REF_H          # live output resolution (set from --out-res in main)
+_UI = 1.0                    # UI/effect scale factor = H / REF_H
+OUT_RES_PRESETS = {
+    "720p": (1280, 720),
+    "1080p": (1920, 1080),
+    "1440p": (2560, 1440),
+}
+DEFAULT_OUT_RES = "720p"
 OUT_FPS = 24
 SR = 44100
 DEFAULT_PRESET = "balanced"
@@ -65,6 +75,18 @@ QUALITY_PRESETS = {
         "jpeg_quality": 95,
         "ffmpeg_preset": "medium",
         "ffmpeg_crf": 16,
+    },
+    "youtube": {
+        "desc": "Upload grade: 1080p native, PNG frames, 8x MSAA @ 12 fps -> smooth 24 fps",
+        "engine": "workbench",
+        "render_fps": 12,
+        "scale": 100,
+        "img_format": "PNG",
+        "aa": "8",
+        "jpeg_quality": 95,
+        "ffmpeg_preset": "medium",
+        "ffmpeg_crf": 15,
+        "out_res": "1080p",
     },
 }
 _MOOD_LUT_CACHE: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, float]] = {}
@@ -1075,64 +1097,91 @@ def collect_rendered_frames(frames_dir: Path, manifest_path: Path, tail_lines: l
 
 
 # ---------- COMPOSITING & ENCODE ----------
+# Grade presets are tuned for a bright, saturated, readable "YouTube Roblox" look:
+# lifted midtones, punchy contrast, vivid colour, and only a whisper of vignette.
+# gamma  > 1.0 brightens midtones (the big fix vs the old murky test render)
+# contrast is a real S-curve (the old curve was inverted and flattened the image)
 _MOOD_GRADE_PARAMS = {
     "storm": {
-        "gains": (0.90, 0.96, 1.12), "offsets": (-3.0, 0.0, 7.0),
-        "contrast": 0.16, "sat": 0.96,
-        "vig_strength": 0.34, "vig_color": (8, 16, 36),
-        "bloom_thresh": 182.0, "bloom_strength": 0.50,
+        "gains": (1.02, 1.06, 1.14), "offsets": (10.0, 10.0, 16.0),
+        "contrast": 0.26, "gamma": 1.34,
+        "vig_strength": 0.16, "vig_color": (16, 28, 56),
+        "bloom_thresh": 200.0, "bloom_strength": 0.34, "clarity": 0.38, "sat": 1.36,
     },
     "night_neon": {
-        "gains": (0.96, 0.92, 1.14), "offsets": (2.0, -2.0, 9.0),
-        "contrast": 0.22, "sat": 1.18,
-        "vig_strength": 0.32, "vig_color": (12, 8, 32),
-        "bloom_thresh": 175.0, "bloom_strength": 0.56,
+        "gains": (1.06, 1.00, 1.16), "offsets": (10.0, 6.0, 16.0),
+        "contrast": 0.26, "gamma": 1.32,
+        "vig_strength": 0.16, "vig_color": (22, 14, 48),
+        "bloom_thresh": 195.0, "bloom_strength": 0.40, "clarity": 0.38, "sat": 1.42,
     },
     "morning": {
-        "gains": (1.05, 1.03, 0.99), "offsets": (5.0, 4.0, 2.0),
-        "contrast": 0.08, "sat": 1.10,
-        "vig_strength": 0.10, "vig_color": (36, 28, 18),
-        "bloom_thresh": 212.0, "bloom_strength": 0.24,
+        "gains": (1.06, 1.04, 0.99), "offsets": (8.0, 7.0, 4.0),
+        "contrast": 0.16, "gamma": 1.10,
+        "vig_strength": 0.05, "vig_color": (60, 46, 30),
+        "bloom_thresh": 220.0, "bloom_strength": 0.20, "clarity": 0.34, "sat": 1.24,
     },
     "day": {
-        "gains": (1.01, 1.01, 1.02), "offsets": (2.0, 2.0, 2.0),
-        "contrast": 0.10, "sat": 1.07,
-        "vig_strength": 0.08, "vig_color": (20, 24, 30),
-        "bloom_thresh": 218.0, "bloom_strength": 0.20,
+        "gains": (1.03, 1.03, 1.04), "offsets": (6.0, 6.0, 6.0),
+        "contrast": 0.18, "gamma": 1.08,
+        "vig_strength": 0.05, "vig_color": (30, 36, 44),
+        "bloom_thresh": 222.0, "bloom_strength": 0.16, "clarity": 0.34, "sat": 1.22,
     },
     "sunset": {
-        "gains": (1.12, 0.97, 0.85), "offsets": (6.0, 0.0, -2.0),
-        "contrast": 0.16, "sat": 1.14,
-        "vig_strength": 0.24, "vig_color": (38, 16, 22),
-        "bloom_thresh": 192.0, "bloom_strength": 0.40,
+        "gains": (1.14, 1.00, 0.86), "offsets": (9.0, 3.0, 0.0),
+        "contrast": 0.20, "gamma": 1.14,
+        "vig_strength": 0.12, "vig_color": (64, 30, 34),
+        "bloom_thresh": 205.0, "bloom_strength": 0.30, "clarity": 0.36, "sat": 1.30,
     },
     "lab_alert": {
-        "gains": (1.09, 0.90, 1.00), "offsets": (4.0, -2.0, 4.0),
-        "contrast": 0.20, "sat": 1.12,
-        "vig_strength": 0.35, "vig_color": (34, 8, 14),
-        "bloom_thresh": 180.0, "bloom_strength": 0.52,
+        "gains": (1.12, 0.94, 1.04), "offsets": (8.0, 2.0, 8.0),
+        "contrast": 0.24, "gamma": 1.28,
+        "vig_strength": 0.16, "vig_color": (58, 14, 26),
+        "bloom_thresh": 198.0, "bloom_strength": 0.38, "clarity": 0.38, "sat": 1.36,
     },
     "gold_epic": {
-        "gains": (1.11, 1.02, 0.90), "offsets": (3.0, 1.0, -1.0),
-        "contrast": 0.18, "sat": 1.15,
-        "vig_strength": 0.26, "vig_color": (16, 18, 32),
-        "bloom_thresh": 188.0, "bloom_strength": 0.44,
+        "gains": (1.14, 1.06, 0.92), "offsets": (8.0, 5.0, 2.0),
+        "contrast": 0.22, "gamma": 1.22,
+        "vig_strength": 0.14, "vig_color": (26, 30, 54),
+        "bloom_thresh": 202.0, "bloom_strength": 0.34, "clarity": 0.36, "sat": 1.36,
     },
 }
 
+_GRADE_DEFAULTS = {
+    "gains": (1.0, 1.0, 1.0), "offsets": (0.0, 0.0, 0.0),
+    "contrast": 0.18, "sat": 1.12, "gamma": 1.08,
+    "vig_strength": 0.10, "vig_color": (24, 28, 40),
+    "bloom_thresh": 210.0, "bloom_strength": 0.24, "clarity": 0.34,
+}
+
+
+def _grade_params(mood: str) -> dict:
+    key = str(mood or "day").lower().strip()
+    base = dict(_GRADE_DEFAULTS)
+    if key in _MOOD_GRADE_PARAMS:
+        base.update(_MOOD_GRADE_PARAMS[key])
+    return base
+
+
+def _contrast_curve(x: np.ndarray, contrast: float) -> np.ndarray:
+    """True S-curve: deepens shadows, brightens highlights, keeps 0/0.5/1 fixed."""
+    d = np.clip(x * 2.0 - 1.0, -1.0, 1.0)
+    k = min(0.45, max(0.0, float(contrast)) * 1.5)
+    s = 0.5 + 0.5 * (d + k * d * (1.0 - d * d))
+    return np.clip(s, 0.0, 1.0)
+
 
 def _get_mood_luts(mood: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
-    key = mood if mood in _MOOD_GRADE_PARAMS else "day"
+    key = str(mood or "day").lower().strip()
     if key in _MOOD_LUT_CACHE:
         return _MOOD_LUT_CACHE[key]
-    p = _MOOD_GRADE_PARAMS[key]
+    p = _grade_params(key)
     x = np.linspace(0.0, 1.0, 256, dtype=np.float32)
-    # Smooth S-curve contrast centered at mid-gray.
-    s_curve = x + p["contrast"] * np.sin(2.0 * np.pi * (x - 0.5)) * (-0.5)
-    s_curve = np.clip(s_curve, 0.0, 1.0)
+    y = _contrast_curve(x, p["contrast"])
+    # Midtone lift (gamma) is what turns a murky night render into a bright, readable one.
+    y = np.power(np.clip(y, 0.0, 1.0), 1.0 / max(0.2, float(p["gamma"])))
     luts = []
     for g, off in zip(p["gains"], p["offsets"]):
-        ch = np.clip(s_curve * 255.0 * g + off, 0.0, 255.0).astype(np.uint8)
+        ch = np.clip(y * 255.0 * float(g) + float(off), 0.0, 255.0).astype(np.uint8)
         luts.append(ch)
     res = (luts[0], luts[1], luts[2], float(p["sat"]))
     _MOOD_LUT_CACHE[key] = res
@@ -1140,16 +1189,17 @@ def _get_mood_luts(mood: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, float
 
 
 def _get_vignette_mask(w: int, h: int, mood: str) -> tuple[np.ndarray, np.ndarray]:
-    key = mood if mood in _MOOD_GRADE_PARAMS else "day"
+    key = str(mood or "day").lower().strip()
     ck = (w, h, key)
     if ck in _VIGNETTE_CACHE:
         return _VIGNETTE_CACHE[ck]
-    p = _MOOD_GRADE_PARAMS[key]
+    p = _grade_params(key)
     yy, xx = np.ogrid[:h, :w]
     nx = (xx - (w - 1) * 0.5) / max(1.0, w * 0.5)
     ny = (yy - (h - 1) * 0.5) / max(1.0, h * 0.5)
     dist2 = nx * nx + ny * ny
-    alpha = np.clip((dist2 - 0.35) / 1.45, 0.0, 1.0) ** 1.6 * float(p["vig_strength"])
+    # Start the falloff much further out so the frame stays bright and clean.
+    alpha = np.clip((dist2 - 0.55) / 1.65, 0.0, 1.0) ** 1.9 * float(p["vig_strength"])
     alpha = alpha.astype(np.float32)[..., None]
     keep = (1.0 - alpha).astype(np.float32)
     tint = (alpha * np.array(p["vig_color"], dtype=np.float32)[None, None, :]).astype(np.float32)
@@ -1165,7 +1215,7 @@ def _apply_upscale_sharpen(img: Image.Image, scale: int) -> Image.Image:
 
 
 def _apply_fake_bloom(img: Image.Image, mood: str) -> Image.Image:
-    p = _MOOD_GRADE_PARAMS.get(mood, _MOOD_GRADE_PARAMS["day"])
+    p = _grade_params(mood)
     strength = float(p["bloom_strength"])
     thresh = float(p["bloom_thresh"])
     if strength <= 0.01:
@@ -1183,6 +1233,15 @@ def _apply_fake_bloom(img: Image.Image, mood: str) -> Image.Image:
     return Image.fromarray(np.clip(screened, 0.0, 255.0).astype(np.uint8), "RGB")
 
 
+def _apply_clarity(img: Image.Image, mood: str) -> Image.Image:
+    """Local-contrast (unsharp) pass: makes blocky shapes read as solid 3D form."""
+    amount = float(_grade_params(mood).get("clarity", 0.0) or 0.0)
+    if amount <= 0.01:
+        return img
+    pct = int(clamp(round(amount * 100.0), 0, 120))
+    return img.filter(ImageFilter.UnsharpMask(radius=1.6, percent=pct, threshold=3))
+
+
 def apply_mood_grade(img: Image.Image, mood: str, enable_bloom: bool = True) -> Image.Image:
     lut_r, lut_g, lut_b, sat = _get_mood_luts(mood)
     arr = np.asarray(img, dtype=np.uint8)
@@ -1198,11 +1257,13 @@ def apply_mood_grade(img: Image.Image, mood: str, enable_bloom: bool = True) -> 
     graded = Image.fromarray(np.clip(out, 0.0, 255.0).astype(np.uint8), "RGB")
     if enable_bloom:
         graded = _apply_fake_bloom(graded, mood)
+    # Clarity goes last so the bloom pass cannot soften the edge definition away.
+    graded = _apply_clarity(graded, mood)
     return graded
 
 
 def apply_shake(img: Image.Image, local_frame: int, local_t: float) -> Image.Image:
-    amp = int(round(12.0 * math.exp(-3.5 * local_t)))
+    amp = int(round(12.0 * _UI * math.exp(-3.5 * local_t)))
     if amp <= 0:
         return img
     dx = math.sin(local_frame * 2.9) * amp
@@ -1297,12 +1358,30 @@ def _wrap_balanced(text: str, width: int = 38, max_lines: int = 3) -> list[str]:
     return lines[:max_lines]
 
 
+def _new_overlay() -> Image.Image:
+    """Overlays are authored at the 720p reference size, then scaled to output."""
+    return Image.new("RGBA", (REF_W, REF_H), (0, 0, 0, 0))
+
+
+def _blit_overlay(base: Image.Image, overlay: Image.Image) -> Image.Image:
+    if overlay.size != base.size:
+        overlay = overlay.resize(base.size, RESAMPLE_LANCZOS)
+    return Image.alpha_composite(base, overlay)
+
+
 def _composite_title_card(rgba: Image.Image, title_card: str, local_t: float) -> Image.Image:
-    tl = _build_title_layers(rgba.size, title_card, ease_out_back(min(1.0, local_t / 0.28), overshoot=1.18))
+    tl = _build_title_layers((REF_W, REF_H), title_card, ease_out_back(min(1.0, local_t / 0.28), overshoot=1.18))
     if tl is None:
         return rgba
     shadow, glow, layer = tl
-    return Image.alpha_composite(Image.alpha_composite(Image.alpha_composite(rgba, shadow), glow), layer)
+    out = Image.alpha_composite(Image.alpha_composite(Image.alpha_composite(rgba, _scale_up(shadow, rgba.size)), _scale_up(glow, rgba.size)), _scale_up(layer, rgba.size))
+    return out
+
+
+def _scale_up(layer: Image.Image, size: tuple[int, int]) -> Image.Image:
+    if layer.size == size:
+        return layer
+    return layer.resize(size, RESAMPLE_LANCZOS)
 
 
 def _draw_subtitle(overlay: Image.Image, text: str, speaker: str) -> None:
@@ -1368,17 +1447,17 @@ def composite_frame(raw_frame: Image.Image, shot: dict, gf: int, lf: int, scale:
     if shot.get("flash"):
         img = apply_flash(img, local_t, mood=mood)
     rgba = img.convert("RGBA")
-    overlay = Image.new("RGBA", rgba.size, (0, 0, 0, 0))
+    overlay = _new_overlay()
     if mood == "storm":
         _draw_rain(overlay, gf)
     if shot.get("badge"):
         _draw_badge(overlay, shot["badge"])
-    rgba = Image.alpha_composite(rgba, overlay)
+    rgba = _blit_overlay(rgba, overlay)
     if shot.get("title_card"):
         rgba = _composite_title_card(rgba, shot["title_card"], local_t)
-    sub = Image.new("RGBA", rgba.size, (0, 0, 0, 0))
+    sub = _new_overlay()
     _draw_subtitle(sub, shot["text"], shot["speaker"])
-    return Image.alpha_composite(rgba, sub).convert("RGB")
+    return _blit_overlay(rgba, sub).convert("RGB")
 
 
 def _build_title_layers(size: tuple[int, int], title_card: str, scale: float) -> tuple[Image.Image, Image.Image, Image.Image] | None:
@@ -1413,6 +1492,8 @@ def composite_and_encode(
     ffmpeg_preset: str = "medium",
     ffmpeg_crf: int = 17,
     render_scale: int = 100,
+    render_fps: int = 12,
+    interp: bool = True,
 ) -> None:
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     preset = os.getenv("FFMPEG_PRESET", "").strip() or ffmpeg_preset
@@ -1435,11 +1516,28 @@ def composite_and_encode(
     total_out_frames = shot_spans[-1]["end_frame"]
     rf_total = len(rendered_frames)
     use_per_shot = rf_total == sum(cnt for _s, cnt in render_ranges) and len(render_ranges) == len(shot_spans)
-    cached_key: tuple[int, str] | None = None
-    cached_img: Image.Image | None = None
-    last_static_key: tuple[int, int] | None = None
+    graded_cache: dict[tuple[int, str], Image.Image] = {}
+    graded_order: list[tuple[int, str]] = []
+    interpolate = bool(interp) and int(render_fps) < OUT_FPS
+    last_static_key: tuple | None = None
     last_static_bytes: bytes | None = None
     frames_written = 0
+
+    def _graded(idx: int, mood_key: str) -> Image.Image:
+        ck = (idx, mood_key)
+        hit = graded_cache.get(ck)
+        if hit is not None:
+            return hit
+        with Image.open(rendered_frames[idx]) as im:
+            base = im.convert("RGB")
+            if base.size != (W, H):
+                base = _apply_upscale_sharpen(base.resize((W, H), RESAMPLE_LANCZOS), render_scale)
+        out = apply_mood_grade(base, mood_key)
+        graded_cache[ck] = out
+        graded_order.append(ck)
+        while len(graded_order) > 8:
+            graded_cache.pop(graded_order.pop(0), None)
+        return out
     enc_t0 = time.time()
     last_log_t = enc_t0
     log_step = max(240, total_out_frames // 10)
@@ -1455,59 +1553,67 @@ def composite_and_encode(
 
             badge_layer = None
             if badge_text and not has_rain:
-                badge_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                badge_layer = _new_overlay()
                 _draw_badge(badge_layer, badge_text)
-            sub_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            sub_layer = _new_overlay()
             _draw_subtitle(sub_layer, shot["text"], shot["speaker"])
-            title_settled = _build_title_layers((W, H), title_card, ease_out_back(1.0, overshoot=1.18)) if title_card else None
+            title_settled = _build_title_layers((REF_W, REF_H), title_card, ease_out_back(1.0, overshoot=1.18)) if title_card else None
 
             for lf in range(out_n):
                 gf = sp["start_frame"] + lf
                 local_t = lf / float(OUT_FPS)
+                # Frame position in render space, kept fractional so motion can be
+                # cross-blended up to OUT_FPS instead of stuttering on held frames.
                 if use_per_shot:
-                    src_idx = rf_start + min(rf_count - 1, int(round((lf / max(1, out_n - 1)) * max(0, rf_count - 1))))
+                    pos = (lf / max(1, out_n - 1)) * max(0, rf_count - 1)
+                    limit = rf_count - 1
+                    base_idx = rf_start
                 else:
-                    src_idx = min(rf_total - 1, int(round((gf / max(1, total_out_frames - 1)) * max(0, rf_total - 1))))
+                    pos = (gf / max(1, total_out_frames - 1)) * max(0, rf_total - 1)
+                    limit = rf_total - 1
+                    base_idx = 0
+                i0 = max(0, min(limit, int(pos)))
+                frac = pos - i0
+                if not interpolate or frac < 0.02 or i0 >= limit:
+                    i0 = max(0, min(limit, int(round(pos))))
+                    i1, frac = i0, 0.0
+                else:
+                    i1 = min(limit, i0 + 1)
+                gi0, gi1 = base_idx + i0, base_idx + i1
 
-                key = (src_idx, mood)
-                if key != cached_key or cached_img is None:
-                    with Image.open(rendered_frames[src_idx]) as im:
-                        base = im.convert("RGB")
-                        if base.size != (W, H):
-                            base = _apply_upscale_sharpen(base.resize((W, H), RESAMPLE_LANCZOS), render_scale)
-                    cached_img = apply_mood_grade(base, mood)
-                    cached_key = key
-
-                shake_active = has_shake and int(round(12.0 * math.exp(-3.5 * local_t))) > 0
+                shake_active = has_shake and int(round(12.0 * _UI * math.exp(-3.5 * local_t))) > 0
                 flash_active = has_flash and local_t < 0.22
                 title_animating = bool(title_card) and local_t < 0.28
                 is_static = not (has_rain or shake_active or flash_active or title_animating)
+                static_key = (s_idx, gi0, gi1, round(frac, 4))
 
-                if is_static and last_static_key == (s_idx, src_idx) and last_static_bytes is not None:
+                if is_static and last_static_key == static_key and last_static_bytes is not None:
                     proc.stdin.write(last_static_bytes)
                 else:
-                    img = cached_img
+                    img = _graded(gi0, mood)
+                    if gi1 != gi0 and frac > 0.0:
+                        img = Image.blend(img, _graded(gi1, mood), frac)
                     if shake_active:
                         img = apply_shake(img, lf, local_t)
                     if flash_active:
                         img = apply_flash(img, local_t, mood=mood)
                     rgba = img.convert("RGBA")
                     if has_rain:
-                        overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                        overlay = _new_overlay()
                         _draw_rain(overlay, gf)
                         if badge_text:
                             _draw_badge(overlay, badge_text)
-                        rgba = Image.alpha_composite(rgba, overlay)
+                        rgba = _blit_overlay(rgba, overlay)
                     elif badge_layer is not None:
-                        rgba = Image.alpha_composite(rgba, badge_layer)
+                        rgba = _blit_overlay(rgba, badge_layer)
                     if title_card:
-                        tl = _build_title_layers((W, H), title_card, ease_out_back(local_t / 0.28, overshoot=1.18)) if title_animating else title_settled
+                        tl = _build_title_layers((REF_W, REF_H), title_card, ease_out_back(local_t / 0.28, overshoot=1.18)) if title_animating else title_settled
                         if tl is not None:
                             shadow, glow, layer = tl
-                            rgba = Image.alpha_composite(Image.alpha_composite(Image.alpha_composite(rgba, shadow), glow), layer)
-                    frame_bytes = Image.alpha_composite(rgba, sub_layer).convert("RGB").tobytes()
+                            rgba = _blit_overlay(_blit_overlay(_blit_overlay(rgba, shadow), glow), layer)
+                    frame_bytes = _blit_overlay(rgba, sub_layer).convert("RGB").tobytes()
                     if is_static:
-                        last_static_key = (s_idx, src_idx)
+                        last_static_key = static_key
                         last_static_bytes = frame_bytes
                     proc.stdin.write(frame_bytes)
 
@@ -1529,6 +1635,15 @@ def composite_and_encode(
 
 
 # ---------- CLI & MAIN ----------
+def apply_output_resolution(name: str) -> tuple[int, int]:
+    """Set the live output resolution (and the overlay/effect scale) for this run."""
+    global W, H, _UI
+    w, h = OUT_RES_PRESETS.get(str(name or DEFAULT_OUT_RES).lower().strip(), (REF_W, REF_H))
+    W, H = int(w), int(h)
+    _UI = H / float(REF_H)
+    return W, H
+
+
 def resolve_render_config(args: argparse.Namespace) -> dict:
     preset_name = str(args.preset or DEFAULT_PRESET).lower().strip()
     if preset_name not in QUALITY_PRESETS:
@@ -1550,8 +1665,13 @@ def resolve_render_config(args: argparse.Namespace) -> dict:
         use_textures = False
     else:
         use_textures = True
+    out_res = str(args.out_res or p.get("out_res") or DEFAULT_OUT_RES).lower().strip()
+    if out_res not in OUT_RES_PRESETS:
+        out_res = DEFAULT_OUT_RES
     return {
         "preset": preset_name,
+        "out_res": out_res,
+        "interp": not bool(getattr(args, "no_interp", False)),
         "engine": engine,
         "render_fps": render_fps,
         "scale": scale,
@@ -1567,7 +1687,9 @@ def resolve_render_config(args: argparse.Namespace) -> dict:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Automated Headless Blender 3D 'What If...' Episode Builder")
-    p.add_argument("--preset", choices=("fast", "balanced", "sharp"), default=DEFAULT_PRESET, help="Quality/speed preset (explicit flags override preset)")
+    p.add_argument("--preset", choices=("fast", "balanced", "sharp", "youtube"), default=DEFAULT_PRESET, help="Quality/speed preset (explicit flags override preset)")
+    p.add_argument("--out-res", dest="out_res", choices=tuple(OUT_RES_PRESETS), default=None, help="Output resolution (default 720p; the youtube preset picks 1080p)")
+    p.add_argument("--no-interp", action="store_true", help="Disable motion cross-blending (held frames instead of smooth 24 fps)")
     p.add_argument("--list-presets", action="store_true", help="Show the 3 built-in render presets and exit")
     p.add_argument("--mode", choices=("demo", "file", "generate", "voice_test"), default="demo")
     p.add_argument("--test", action="store_true", help="Short 4-shot demo clip")
@@ -1596,8 +1718,9 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     if args.list_presets:
         for name, cfg in QUALITY_PRESETS.items():
-            rw = (int(round(W * cfg["scale"] / 100.0)) // 2) * 2
-            rh = (int(round(H * cfg["scale"] / 100.0)) // 2) * 2
+            ow, oh = OUT_RES_PRESETS.get(cfg.get("out_res", DEFAULT_OUT_RES), (REF_W, REF_H))
+            rw = (int(round(ow * cfg["scale"] / 100.0)) // 2) * 2
+            rh = (int(round(oh * cfg["scale"] / 100.0)) // 2) * 2
             print(
                 f"{name:8s} | {rw}x{rh} ({cfg['scale']}%) @ {cfg['render_fps']:2d} fps | "
                 f"AA={cfg['aa']:4s} | {cfg['img_format']} q={cfg['jpeg_quality']} | "
@@ -1614,8 +1737,10 @@ def main(argv: list[str] | None = None) -> None:
         check_kokoro_installed()
 
     cfg = resolve_render_config(args)
+    apply_output_resolution(cfg["out_res"])
     log(
         f"Preset={cfg['preset']} | engine={cfg['engine']} | fps={cfg['render_fps']} | "
+        f"out={W}x{H} | interp={cfg['interp']} | "
         f"scale={cfg['scale']}% | fmt={cfg['img_format']}(q={cfg['jpeg_quality']}) | "
         f"aa={cfg['aa']} | tex={cfg['use_textures']} | fast={cfg['fast']} | "
         f"x264={os.getenv('FFMPEG_PRESET', cfg['ffmpeg_preset'])}/crf={os.getenv('FFMPEG_CRF', str(cfg['ffmpeg_crf']))}"
@@ -1664,6 +1789,7 @@ def main(argv: list[str] | None = None) -> None:
     composite_and_encode(
         story, shot_spans, render_ranges, rendered_frames, mixed_wav, Path(args.out),
         ffmpeg_preset=cfg["ffmpeg_preset"], ffmpeg_crf=cfg["ffmpeg_crf"], render_scale=cfg["scale"],
+        render_fps=cfg["render_fps"], interp=cfg["interp"],
     )
     log(f"ALL DONE in {time.time() - t0:.1f}s.")
 

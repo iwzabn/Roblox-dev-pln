@@ -1755,7 +1755,7 @@ def resolve_slot_pos(room_key: str, slot_name):
 # ---------------------------------------------------------------------------
 MOOD_PRESETS = {
     "storm": {
-        "sky": "#101E42",
+        "sky": "#1B2E5C",
         "key_color": "#7AC4FF",
         "key_energy": 3.4,
         "key_rot": (0.85, 0.0, -0.55),
@@ -1765,9 +1765,10 @@ MOOD_PRESETS = {
         "rim_energy": 2.4,
         "shadow_intensity": 0.68,
         "outline": (0.02, 0.03, 0.07),
+        "exposure": 0.34, "gamma": 1.1, "studio_light": "outdoor.sl",
     },
     "night_neon": {
-        "sky": "#131736",
+        "sky": "#1E2450",
         "key_color": "#64C8FF",
         "key_energy": 3.0,
         "key_rot": (0.95, 0.0, 0.5),
@@ -1777,9 +1778,10 @@ MOOD_PRESETS = {
         "rim_energy": 2.2,
         "shadow_intensity": 0.65,
         "outline": (0.02, 0.02, 0.06),
+        "exposure": 0.3, "gamma": 1.08, "studio_light": "outdoor.sl",
     },
     "morning": {
-        "sky": "#7ACBFF",
+        "sky": "#8FD6FF",
         "key_color": "#FFF0C2",
         "key_energy": 4.2,
         "key_rot": (0.75, 0.0, -0.7),
@@ -1789,9 +1791,10 @@ MOOD_PRESETS = {
         "rim_energy": 1.6,
         "shadow_intensity": 0.36,
         "outline": (0.04, 0.04, 0.06),
+        "exposure": 0.1, "gamma": 1.02, "studio_light": "outdoor.sl",
     },
     "day": {
-        "sky": "#8AD4FF",
+        "sky": "#9BDDFF",
         "key_color": "#FFFFFF",
         "key_energy": 4.0,
         "key_rot": (0.68, 0.0, -0.45),
@@ -1801,6 +1804,7 @@ MOOD_PRESETS = {
         "rim_energy": 1.4,
         "shadow_intensity": 0.34,
         "outline": (0.04, 0.04, 0.06),
+        "exposure": 0.08, "gamma": 1.02, "studio_light": "outdoor.sl",
     },
     "sunset": {
         "sky": "#E87A48",
@@ -1813,9 +1817,10 @@ MOOD_PRESETS = {
         "rim_energy": 2.4,
         "shadow_intensity": 0.56,
         "outline": (0.04, 0.02, 0.05),
+        "exposure": 0.18, "gamma": 1.04, "studio_light": "outdoor.sl",
     },
     "lab_alert": {
-        "sky": "#14182A",
+        "sky": "#222B45",
         "key_color": "#FF5978",
         "key_energy": 3.6,
         "key_rot": (0.85, 0.0, 0.6),
@@ -1825,9 +1830,10 @@ MOOD_PRESETS = {
         "rim_energy": 2.2,
         "shadow_intensity": 0.66,
         "outline": (0.02, 0.02, 0.05),
+        "exposure": 0.3, "gamma": 1.08, "studio_light": "outdoor.sl",
     },
     "gold_epic": {
-        "sky": "#162A4A",
+        "sky": "#233A63",
         "key_color": "#FFD86B",
         "key_energy": 4.2,
         "key_rot": (0.88, 0.0, -0.55),
@@ -1837,6 +1843,7 @@ MOOD_PRESETS = {
         "rim_energy": 2.8,
         "shadow_intensity": 0.58,
         "outline": (0.03, 0.02, 0.04),
+        "exposure": 0.26, "gamma": 1.06, "studio_light": "outdoor.sl",
     },
 }
 
@@ -1885,6 +1892,15 @@ def apply_mood(scene, lights, mood_name, is_workbench: bool):
                 except Exception:
                     pass
 
+    # Colour management lift: Workbench STUDIO lighting renders flat and dim, so
+    # every mood carries its own exposure/gamma push (stacks with the Python grade).
+    try:
+        vs = scene.view_settings
+        vs.exposure = float(m.get("exposure", 0.0))
+        vs.gamma = float(m.get("gamma", 1.0))
+    except Exception as exc:
+        log(f"WARN: Could not set exposure/gamma for mood {mood_name!r}: {exc}")
+
     try:
         lights["key"].color = hex_to_rgba(m["key_color"], linear=True)[:3]
         lights["key"].energy = m["key_energy"]
@@ -1903,12 +1919,25 @@ def apply_mood(scene, lights, mood_name, is_workbench: bool):
             ("background_color", sky_rgba[:3]),
             ("shadow_intensity", m["shadow_intensity"]),
             ("object_outline_color", m["outline"]),
+            ("show_shadows", True),
         ):
             if hasattr(sh, attr):
                 try:
                     setattr(sh, attr, val)
                 except Exception:
                     pass
+        # A brighter studio HDRI is the cheapest way to lift a Workbench render.
+        studio = str(m.get("studio_light") or "outdoor.sl")
+        if hasattr(sh, "studio_light"):
+            try:
+                sh.studio_light = studio
+            except Exception:
+                log(f"WARN: Studio light {studio!r} unavailable; keeping default.")
+        if hasattr(sh, "use_world_space_lighting"):
+            try:
+                sh.use_world_space_lighting = True
+            except Exception:
+                pass
 
 
 # ---------------------------------------------------------------------------
@@ -2027,7 +2056,7 @@ def _apply_workbench_shading(scene, scale_pct: int, fast_mode: bool = False, aa_
     if hasattr(scene.display, "render_aa"):
         aa = str(aa_override or "").strip().upper()
         if not aa:
-            aa = "OFF" if fast_mode else "FXAA"
+            aa = "OFF" if fast_mode else "8"
         elif aa not in _VALID_RENDER_AA:
             log(f"WARN: Ignoring invalid render_aa={aa!r}; using default.")
             aa = "OFF" if fast_mode else "FXAA"
@@ -2164,6 +2193,7 @@ def parse_cli_args(argv: list[str]):
     parser.add_argument("--fps", type=int, default=None)
     parser.add_argument("--format", dest="img_format", default=None)
     parser.add_argument("--aa", default=None)
+    parser.add_argument("--no-camera-float", action="store_true", help="Disable the subtle handheld camera float")
     parser.add_argument("--fast", action="store_true")
     parser.add_argument("--jpeg-quality", type=int, default=None)
     parser.add_argument("--textures-dir", default=None)
@@ -2269,6 +2299,9 @@ def main():
         scale_pct = safe_int(manifest.get("scale", 100), 100, 25, 100)
     img_format = args.img_format or manifest.get("format", "PNG")
     aa_override = args.aa or manifest.get("aa")
+    camera_float = not bool(getattr(args, "no_camera_float", False))
+    if manifest.get("camera_float") is False:
+        camera_float = False
     jpeg_quality = args.jpeg_quality if args.jpeg_quality is not None else manifest.get("jpeg_quality")
 
     is_wb, out_ext = configure_render(
@@ -2432,6 +2465,16 @@ def main():
                 pose_character(rig, pos, rot_z, act, eyes, ms, t + s_idx * 0.3, en, blink)
 
             cpos, ctgt, clens, croll = get_camera_pose(cam_preset, u, focus_pt, group_pt, rk)
+            if camera_float:
+                # Gentle handheld float: keeps the frame breathing even when the
+                # preset's own move has eased to a stop at u = 0 or u = 1.
+                ph = s_idx * 1.7
+                cpos = (
+                    cpos[0] + 0.045 * math.sin(2.0 * math.pi * 0.85 * u + ph),
+                    cpos[1] + 0.020 * math.sin(2.0 * math.pi * 0.40 * u + ph + 2.1),
+                    cpos[2] + 0.032 * math.sin(2.0 * math.pi * 0.62 * u + ph + 1.3),
+                )
+                croll = croll + 0.18 * math.sin(2.0 * math.pi * 0.55 * u + ph)
             cam_data.lens = clamp(safe_float(clens, 28.0), 10.0, 200.0)
             point_camera_at(cam_obj, cpos, ctgt, roll_deg=croll)
 

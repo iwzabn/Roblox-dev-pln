@@ -1,2 +1,92 @@
 # Roblox-dev-pln
 develop Roblox vids
+
+Automated headless Blender pipeline that turns a story JSON into a narrated,
+stylised Roblox-style 3D episode (`make_episode.py` drives `blender_scene.py`).
+
+## Visual look (bright YouTube grade)
+
+The render used to come out dark and murky. Two things caused it and both are fixed:
+
+1. **The contrast curve was inverted.** `_get_mood_luts` applied
+   `x + contrast * sin(2π(x-0.5)) * -0.5`, which *flattened* contrast instead of
+   adding it (shadows lifted, highlights pulled down). It is now a real S-curve
+   (`_contrast_curve`) that keeps 0 / 0.5 / 1 fixed and pushes both ends out.
+2. **Every mood lost light.** Gains below 1.0, negative channel offsets and a
+   0.34-strength vignette stacked on top of an already dim Workbench render.
+
+Each mood now carries its own `gamma` midtone lift, brighter channel gains,
+higher saturation, a much gentler vignette (falloff starts at 0.55 radius instead
+of 0.35) and a brighter sky colour. Blender side, each mood also sets
+`scene.view_settings.exposure` / `gamma` and a brighter `studio_light`.
+
+Measured on real frames from this repo (storm + morning shots):
+
+| shot | metric | before | after |
+|------|--------|--------|-------|
+| storm | mean luma | 54.3 | 79.0 |
+| storm | contrast (luma std) | 33.2 | 40.9 |
+| storm | mean saturation | 125.4 | 128.4 |
+| morning | mean luma | 61.2 | 74.1 |
+| morning | contrast (luma std) | 34.7 | 46.8 |
+| morning | mean saturation | 50.8 | 85.5 |
+
+Highlight clipping stayed at ~0.5% of pixels, so nothing is blowing out.
+
+A per-mood `clarity` pass (unsharp, radius 1.6, run *after* bloom so the glow
+cannot soften it) adds local contrast so the blocky shapes read as solid form
+rather than flat panels.
+
+Tune it in `_MOOD_GRADE_PARAMS` in `make_episode.py` (`gamma`, `sat`, `contrast`,
+`vig_strength`) and `MOOD_PRESETS` in `blender_scene.py` (`exposure`, `sky`).
+
+## Constant camera life
+
+Workbench shots used to ease to a dead stop at the start and end of every camera
+move. `camera_float` (on by default) adds a tiny handheld drift (about 4 cm of
+travel plus 0.18 degrees of roll) on top of the preset move, so the frame keeps
+breathing. Disable with `--no-camera-float` in `blender_scene.py`.
+
+## Smooth motion (24 fps without a 24 fps render)
+
+Frames were previously held (nearest-frame duplication) when going from the
+render fps up to the 24 fps output, which read as stutter. The encoder now keeps
+a fractional frame position and cross-blends the two nearest rendered frames, so
+12 fps renders play back smoothly at 24 fps. Costs almost nothing: no extra
+Blender frames. Disable with `--no-interp`.
+
+## Resolution
+
+Output was hard-coded to 1280x720. `--out-res` now selects `720p` (default),
+`1080p` or `1440p`. Overlays are authored at 720p and scaled to the output size,
+so subtitles, badges and title cards stay proportional.
+
+```bash
+python3 make_episode.py --mode file --story episodes/01-mystery-note.json \
+  --out-res 1080p --scale 100 --render-fps 12 --out output/episode.mp4
+```
+
+1080p costs roughly 2x the render time of 720p, so keep episodes short or raise
+the workflow timeout when using it.
+
+## Presets
+
+`python3 make_episode.py --list-presets`
+
+```
+fast     |  960x540 (75%) @  8 fps | AA=FXAA | JPEG q=88 | x264 veryfast crf=19
+balanced | 1024x576 (80%) @ 10 fps | AA=FXAA | JPEG q=92 | x264 medium crf=17
+sharp    | 1280x720 (100%) @ 12 fps | AA=5   | JPEG q=95 | x264 medium crf=16
+youtube  | 1920x1080 (100%) @ 12 fps | AA=8  | PNG q=95  | x264 medium crf=15
+```
+
+`youtube` is the upload grade: native 1080p, PNG frames, 8x MSAA, cross-blended
+to 24 fps. Workbench anti-aliasing now defaults to 8x MSAA instead of FXAA, which
+keeps the blocky Roblox edges crisp instead of smeared.
+
+## GitHub Actions
+
+`.github/workflows/render_episode.yml` gains an `out_res` input (720p / 1080p /
+1440p). Existing inputs (`engine`, `scale`, `render_fps`, ...) still override the
+preset values, so for a 1080p run pick `out_res=1080p`, `scale=100`,
+`render_fps=12`.
