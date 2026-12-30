@@ -31,6 +31,45 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 W, H = 1280, 720
 OUT_FPS = 24
 SR = 44100
+DEFAULT_PRESET = "balanced"
+QUALITY_PRESETS = {
+    "fast": {
+        "desc": "Fastest 10-12 min run (960x540 upscaled+sharpened @ 8 fps)",
+        "engine": "workbench",
+        "render_fps": 8,
+        "scale": 75,
+        "img_format": "JPEG",
+        "aa": "FXAA",
+        "jpeg_quality": 88,
+        "ffmpeg_preset": "veryfast",
+        "ffmpeg_crf": 19,
+    },
+    "balanced": {
+        "desc": "Best balance of look & speed (1024x576 upscaled+sharpened @ 10 fps)",
+        "engine": "workbench",
+        "render_fps": 10,
+        "scale": 80,
+        "img_format": "JPEG",
+        "aa": "FXAA",
+        "jpeg_quality": 92,
+        "ffmpeg_preset": "medium",
+        "ffmpeg_crf": 17,
+    },
+    "sharp": {
+        "desc": "Sharpest edges & motion (1280x720 native, 5x MSAA @ 12 fps)",
+        "engine": "workbench",
+        "render_fps": 12,
+        "scale": 100,
+        "img_format": "JPEG",
+        "aa": "5",
+        "jpeg_quality": 95,
+        "ffmpeg_preset": "medium",
+        "ffmpeg_crf": 16,
+    },
+}
+_MOOD_LUT_CACHE: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, float]] = {}
+_VIGNETTE_CACHE: dict[tuple[int, int, str], tuple[np.ndarray, np.ndarray]] = {}
+_RAIN_DROPS_CACHE: dict[tuple[int, int], tuple[list[tuple[float, float, float, float, int]], list[tuple[float, float, float, float, int]]]] = {}
 EDGE_TIMEOUT_SEC = 30.0
 KOKORO_REPO_ID = "hexgrad/Kokoro-82M"
 RESAMPLE_LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
@@ -917,6 +956,9 @@ def write_blender_manifest(
     manifest_path: Path,
     fast: bool = False,
     aa: str = "",
+    preset: str = DEFAULT_PRESET,
+    jpeg_quality: int = 92,
+    use_textures: bool | None = None,
 ) -> list[tuple[int, int]]:
     rw = max(160, (int(round(W * (scale / 100.0))) // 2) * 2)
     rh = max(90, (int(round(H * (scale / 100.0))) // 2) * 2)
@@ -944,8 +986,10 @@ def write_blender_manifest(
 
     manifest = {
         "title": story.get("title", "Untitled"),
+        "preset": str(preset),
         "engine": engine,
         "format": img_format.upper(),
+        "jpeg_quality": int(clamp(jpeg_quality, 50, 100)),
         "fast": bool(fast),
         "aa": str(aa or "").strip().upper(),
         "render_fps": int(render_fps),
@@ -960,6 +1004,8 @@ def write_blender_manifest(
         "total_render_frames": rf_cursor - 1,
         "shots": render_shots,
     }
+    if use_textures is not None:
+        manifest["use_textures"] = bool(use_textures)
     _atomic_write_json(manifest_path, manifest)
     return render_ranges
 
@@ -1029,49 +1075,195 @@ def collect_rendered_frames(frames_dir: Path, manifest_path: Path, tail_lines: l
 
 
 # ---------- COMPOSITING & ENCODE ----------
-def apply_mood_grade(img: Image.Image, mood: str) -> Image.Image:
-    if mood == "storm":
-        arr = np.asarray(img, dtype=np.float32)
-        arr[..., 0] *= 0.90; arr[..., 1] *= 0.96; arr[..., 2] = np.minimum(255.0, arr[..., 2] * 1.12)
-        return ImageEnhance.Contrast(Image.fromarray(arr.astype(np.uint8), "RGB")).enhance(1.08)
-    if mood == "morning":
-        return ImageEnhance.Color(ImageEnhance.Brightness(img).enhance(1.06)).enhance(1.08)
-    if mood == "gold_epic":
-        arr = np.asarray(img, dtype=np.float32)
-        arr[..., 0] = np.minimum(255.0, arr[..., 0] * 1.10); arr[..., 2] *= 0.92
-        return Image.fromarray(arr.astype(np.uint8), "RGB")
-    if mood == "sunset":
-        arr = np.asarray(img, dtype=np.float32)
-        arr[..., 0] = np.minimum(255.0, arr[..., 0] * 1.12); arr[..., 1] *= 0.98; arr[..., 2] *= 0.85
-        return Image.fromarray(arr.astype(np.uint8), "RGB")
-    return img
+_MOOD_GRADE_PARAMS = {
+    "storm": {
+        "gains": (0.90, 0.96, 1.12), "offsets": (-3.0, 0.0, 7.0),
+        "contrast": 0.16, "sat": 0.96,
+        "vig_strength": 0.34, "vig_color": (8, 16, 36),
+        "bloom_thresh": 182.0, "bloom_strength": 0.50,
+    },
+    "night_neon": {
+        "gains": (0.96, 0.92, 1.14), "offsets": (2.0, -2.0, 9.0),
+        "contrast": 0.22, "sat": 1.18,
+        "vig_strength": 0.32, "vig_color": (12, 8, 32),
+        "bloom_thresh": 175.0, "bloom_strength": 0.56,
+    },
+    "morning": {
+        "gains": (1.05, 1.03, 0.99), "offsets": (5.0, 4.0, 2.0),
+        "contrast": 0.08, "sat": 1.10,
+        "vig_strength": 0.10, "vig_color": (36, 28, 18),
+        "bloom_thresh": 212.0, "bloom_strength": 0.24,
+    },
+    "day": {
+        "gains": (1.01, 1.01, 1.02), "offsets": (2.0, 2.0, 2.0),
+        "contrast": 0.10, "sat": 1.07,
+        "vig_strength": 0.08, "vig_color": (20, 24, 30),
+        "bloom_thresh": 218.0, "bloom_strength": 0.20,
+    },
+    "sunset": {
+        "gains": (1.12, 0.97, 0.85), "offsets": (6.0, 0.0, -2.0),
+        "contrast": 0.16, "sat": 1.14,
+        "vig_strength": 0.24, "vig_color": (38, 16, 22),
+        "bloom_thresh": 192.0, "bloom_strength": 0.40,
+    },
+    "lab_alert": {
+        "gains": (1.09, 0.90, 1.00), "offsets": (4.0, -2.0, 4.0),
+        "contrast": 0.20, "sat": 1.12,
+        "vig_strength": 0.35, "vig_color": (34, 8, 14),
+        "bloom_thresh": 180.0, "bloom_strength": 0.52,
+    },
+    "gold_epic": {
+        "gains": (1.11, 1.02, 0.90), "offsets": (3.0, 1.0, -1.0),
+        "contrast": 0.18, "sat": 1.15,
+        "vig_strength": 0.26, "vig_color": (16, 18, 32),
+        "bloom_thresh": 188.0, "bloom_strength": 0.44,
+    },
+}
+
+
+def _get_mood_luts(mood: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    key = mood if mood in _MOOD_GRADE_PARAMS else "day"
+    if key in _MOOD_LUT_CACHE:
+        return _MOOD_LUT_CACHE[key]
+    p = _MOOD_GRADE_PARAMS[key]
+    x = np.linspace(0.0, 1.0, 256, dtype=np.float32)
+    # Smooth S-curve contrast centered at mid-gray.
+    s_curve = x + p["contrast"] * np.sin(2.0 * np.pi * (x - 0.5)) * (-0.5)
+    s_curve = np.clip(s_curve, 0.0, 1.0)
+    luts = []
+    for g, off in zip(p["gains"], p["offsets"]):
+        ch = np.clip(s_curve * 255.0 * g + off, 0.0, 255.0).astype(np.uint8)
+        luts.append(ch)
+    res = (luts[0], luts[1], luts[2], float(p["sat"]))
+    _MOOD_LUT_CACHE[key] = res
+    return res
+
+
+def _get_vignette_mask(w: int, h: int, mood: str) -> tuple[np.ndarray, np.ndarray]:
+    key = mood if mood in _MOOD_GRADE_PARAMS else "day"
+    ck = (w, h, key)
+    if ck in _VIGNETTE_CACHE:
+        return _VIGNETTE_CACHE[ck]
+    p = _MOOD_GRADE_PARAMS[key]
+    yy, xx = np.ogrid[:h, :w]
+    nx = (xx - (w - 1) * 0.5) / max(1.0, w * 0.5)
+    ny = (yy - (h - 1) * 0.5) / max(1.0, h * 0.5)
+    dist2 = nx * nx + ny * ny
+    alpha = np.clip((dist2 - 0.35) / 1.45, 0.0, 1.0) ** 1.6 * float(p["vig_strength"])
+    alpha = alpha.astype(np.float32)[..., None]
+    keep = (1.0 - alpha).astype(np.float32)
+    tint = (alpha * np.array(p["vig_color"], dtype=np.float32)[None, None, :]).astype(np.float32)
+    _VIGNETTE_CACHE[ck] = (keep, tint)
+    return keep, tint
+
+
+def _apply_upscale_sharpen(img: Image.Image, scale: int) -> Image.Image:
+    if scale >= 100:
+        return img
+    pct = int(clamp(round((100 - scale) * 2.2), 35, 75))
+    return img.filter(ImageFilter.UnsharpMask(radius=1.1, percent=pct, threshold=3))
+
+
+def _apply_fake_bloom(img: Image.Image, mood: str) -> Image.Image:
+    p = _MOOD_GRADE_PARAMS.get(mood, _MOOD_GRADE_PARAMS["day"])
+    strength = float(p["bloom_strength"])
+    thresh = float(p["bloom_thresh"])
+    if strength <= 0.01:
+        return img
+    bw, bh = max(80, img.width // 4), max(45, img.height // 4)
+    small = np.asarray(img.resize((bw, bh), Image.Resampling.BILINEAR), dtype=np.float32)
+    luma = small[..., 0] * 0.299 + small[..., 1] * 0.587 + small[..., 2] * 0.114
+    mask = np.clip((luma - thresh) / max(1.0, 255.0 - thresh), 0.0, 1.0)[..., None]
+    glow_small = Image.fromarray(np.clip(small * mask, 0.0, 255.0).astype(np.uint8), "RGB")
+    glow_small = glow_small.filter(ImageFilter.GaussianBlur(radius=6))
+    glow = np.asarray(glow_small.resize(img.size, Image.Resampling.BILINEAR), dtype=np.float32)
+    base = np.asarray(img, dtype=np.float32)
+    # Soft screen-blend keeps whites from clipping flatly.
+    screened = 255.0 - (255.0 - base) * (255.0 - np.clip(glow * strength, 0.0, 255.0)) / 255.0
+    return Image.fromarray(np.clip(screened, 0.0, 255.0).astype(np.uint8), "RGB")
+
+
+def apply_mood_grade(img: Image.Image, mood: str, enable_bloom: bool = True) -> Image.Image:
+    lut_r, lut_g, lut_b, sat = _get_mood_luts(mood)
+    arr = np.asarray(img, dtype=np.uint8)
+    out = np.empty_like(arr, dtype=np.float32)
+    out[..., 0] = lut_r[arr[..., 0]]
+    out[..., 1] = lut_g[arr[..., 1]]
+    out[..., 2] = lut_b[arr[..., 2]]
+    if abs(sat - 1.0) > 1e-3:
+        luma = (out[..., 0] * 0.299 + out[..., 1] * 0.587 + out[..., 2] * 0.114)[..., None]
+        out = luma + (out - luma) * sat
+    keep, tint = _get_vignette_mask(img.width, img.height, mood)
+    out = out * keep + tint
+    graded = Image.fromarray(np.clip(out, 0.0, 255.0).astype(np.uint8), "RGB")
+    if enable_bloom:
+        graded = _apply_fake_bloom(graded, mood)
+    return graded
 
 
 def apply_shake(img: Image.Image, local_frame: int, local_t: float) -> Image.Image:
     amp = int(round(12.0 * math.exp(-3.5 * local_t)))
     if amp <= 0:
         return img
-    dx = int(round(math.sin(local_frame * 2.9) * amp))
-    dy = int(round(math.cos(local_frame * 3.7) * amp * 0.6))
-    return img.transform(img.size, Image.Transform.AFFINE, (1, 0, -dx, 0, 1, -dy), resample=Image.Resampling.BILINEAR)
+    dx = math.sin(local_frame * 2.9) * amp
+    dy = math.cos(local_frame * 3.7) * amp * 0.6
+    # Zoom-pad so shake offset never exposes black borders on any edge.
+    pad = 14.0
+    w, h = img.size
+    zoom = max((w + 2.0 * pad) / w, (h + 2.0 * pad) / h)
+    inv_z = 1.0 / zoom
+    ox = (w - w * inv_z) * 0.5 - dx * inv_z
+    oy = (h - h * inv_z) * 0.5 - dy * inv_z
+    # Clamp offsets strictly inside source bounds.
+    ox = clamp(ox, 0.0, max(0.0, w - w * inv_z))
+    oy = clamp(oy, 0.0, max(0.0, h - h * inv_z))
+    return img.transform(img.size, Image.Transform.AFFINE, (inv_z, 0.0, ox, 0.0, inv_z, oy), resample=Image.Resampling.BILINEAR)
 
 
-def apply_flash(img: Image.Image, local_t: float) -> Image.Image:
+def apply_flash(img: Image.Image, local_t: float, mood: str = "") -> Image.Image:
     if local_t >= 0.22:
         return img
     strength = (1.0 - local_t / 0.22) * 0.72
-    white = Image.new("RGB", img.size, (255, 255, 255))
-    return Image.blend(img, white, strength)
+    if mood == "storm":
+        flash_col = (212, 244, 255)
+    elif mood == "lab_alert":
+        flash_col = (255, 214, 224)
+    else:
+        flash_col = (255, 252, 244)
+    tint = Image.new("RGB", img.size, flash_col)
+    return Image.blend(img, tint, strength)
+
+
+def _get_rain_layers(w: int, h: int):
+    key = (w, h)
+    if key in _RAIN_DROPS_CACHE:
+        return _RAIN_DROPS_CACHE[key]
+    rng = random.Random(2026)
+    far_layer = [
+        (rng.uniform(0.0, w + 120.0), rng.uniform(0.0, h + 120.0), rng.uniform(14.0, 22.0), rng.uniform(22.0, 30.0), rng.randint(52, 78))
+        for _ in range(55)
+    ]
+    near_layer = [
+        (rng.uniform(0.0, w + 120.0), rng.uniform(0.0, h + 120.0), rng.uniform(28.0, 44.0), rng.uniform(42.0, 56.0), rng.randint(92, 130))
+        for _ in range(38)
+    ]
+    _RAIN_DROPS_CACHE[key] = (far_layer, near_layer)
+    return far_layer, near_layer
 
 
 def _draw_rain(overlay: Image.Image, gf: int) -> None:
     d = ImageDraw.Draw(overlay)
-    rng = random.Random(1000 + gf)
-    for _ in range(75):
-        x = rng.randint(-40, W + 40)
-        y = rng.randint(-40, H + 40)
-        ln = rng.randint(18, 42)
-        d.line((x, y, x - ln // 3, y + ln), fill=(190, 225, 255, 95), width=2)
+    w, h = overlay.size
+    far_layer, near_layer = _get_rain_layers(w, h)
+    span_x, span_y = w + 120.0, h + 120.0
+    for drops, width, drift_x, rgb in (
+        (far_layer, 1, 0.24, (175, 215, 255)),
+        (near_layer, 2, 0.30, (205, 235, 255)),
+    ):
+        for x0, y0, ln, speed, alpha in drops:
+            x = ((x0 - gf * speed * drift_x) % span_x) - 60.0
+            y = ((y0 + gf * speed) % span_y) - 60.0
+            d.line((x, y, x - ln * drift_x, y + ln), fill=(*rgb, alpha), width=width)
 
 
 def _draw_badge(overlay: Image.Image, badge: str) -> None:
@@ -1080,57 +1272,104 @@ def _draw_badge(overlay: Image.Image, badge: str) -> None:
     bb = d.textbbox((0, 0), badge, font=font)
     tw, th = bb[2] - bb[0], bb[3] - bb[1]
     pad_x, pad_y = 18, 10
-    d.rounded_rectangle((36, 28, 36 + tw + pad_x * 2, 28 + th + pad_y * 2), radius=12, fill=(10, 16, 30, 210), outline=(56, 214, 255, 220), width=3)
+    box = (36, 28, 36 + tw + pad_x * 2, 28 + th + pad_y * 2)
+    shadow = (box[0] + 2, box[1] + 4, box[2] + 2, box[3] + 4)
+    d.rounded_rectangle(shadow, radius=12, fill=(0, 0, 0, 110))
+    d.rounded_rectangle(box, radius=12, fill=(10, 16, 30, 218), outline=(56, 214, 255, 235), width=3)
     d.text((36 + pad_x, 28 + pad_y - bb[1]), badge, font=font, fill=(255, 255, 255, 255))
 
 
+def _wrap_balanced(text: str, width: int = 38, max_lines: int = 3) -> list[str]:
+    clean = " ".join(text.split())
+    if len(clean) <= width:
+        return [clean] if clean else []
+    words = clean.split()
+    lines = textwrap.wrap(clean, width=width)
+    if len(lines) == 2 and len(words) >= 4:
+        best_split = min(
+            range(1, len(words)),
+            key=lambda k: abs(len(" ".join(words[:k])) - len(" ".join(words[k:]))),
+        )
+        left = " ".join(words[:best_split])
+        right = " ".join(words[best_split:])
+        if len(left) <= width + 6 and len(right) <= width + 6:
+            return [left, right]
+    return lines[:max_lines]
+
+
 def _composite_title_card(rgba: Image.Image, title_card: str, local_t: float) -> Image.Image:
-    lines = [ln.strip().upper() for ln in title_card.split("|") if ln.strip()]
-    if not lines:
+    tl = _build_title_layers(rgba.size, title_card, ease_out_back(min(1.0, local_t / 0.28), overshoot=1.18))
+    if tl is None:
         return rgba
-    scale = ease_out_back(min(1.0, local_t / 0.28), overshoot=1.18)
-    layer = Image.new("RGBA", rgba.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    font = load_font(max(32, int(round(68 * scale))), heavy=True)
-    y_cursor = H // 2 - int(len(lines) * 44 * scale)
-    palette = [(255, 255, 255, 255), (255, 214, 64, 255), (72, 225, 255, 255)]
-    for i, ln in enumerate(lines):
-        bb = d.textbbox((0, 0), ln, font=font, stroke_width=6)
-        x = (W - (bb[2] - bb[0])) // 2
-        d.text((x, y_cursor), ln, font=font, fill=palette[i % len(palette)], stroke_width=6, stroke_fill=(8, 12, 24, 245))
-        y_cursor += int(80 * scale)
-    glow = layer.filter(ImageFilter.GaussianBlur(radius=6))
-    return Image.alpha_composite(Image.alpha_composite(rgba, glow), layer)
+    shadow, glow, layer = tl
+    return Image.alpha_composite(Image.alpha_composite(Image.alpha_composite(rgba, shadow), glow), layer)
 
 
 def _draw_subtitle(overlay: Image.Image, text: str, speaker: str) -> None:
     d = ImageDraw.Draw(overlay)
-    font = load_font(34, heavy=True)
-    lines = textwrap.wrap(text, width=38)[:3]
+    font = load_font(33, heavy=True)
+    lines = _wrap_balanced(text, width=40, max_lines=3)
     if not lines:
         return
-    sp_col = SPEAKER_COLORS.get(speaker, (255, 255, 255))
-    lh = 42
-    total_h = len(lines) * lh
-    y = H - total_h - 46
+    sp = (speaker or "NARRATOR").upper().strip()
+    sp_col = SPEAKER_COLORS.get(sp, (255, 255, 255))
+    lh = 41
+    widths = []
+    bboxes = []
     for ln in lines:
-        bb = d.textbbox((0, 0), ln, font=font, stroke_width=4)
-        x = (W - (bb[2] - bb[0])) // 2
-        d.text((x, y), ln, font=font, fill=(*sp_col, 255), stroke_width=4, stroke_fill=(0, 0, 0, 245))
+        bb = d.textbbox((0, 0), ln, font=font, stroke_width=3)
+        bboxes.append(bb)
+        widths.append(bb[2] - bb[0])
+    max_tw = max(widths)
+    total_h = len(lines) * lh
+    pad_x, pad_y = 26, 12
+    pill_w = max_tw + pad_x * 2
+    pill_x0 = (overlay.width - pill_w) // 2
+    pill_y1 = overlay.height - 28
+    pill_y0 = pill_y1 - total_h - pad_y * 2
+    pill_x1 = pill_x0 + pill_w
+
+    # Soft backing pill + subtle drop shadow for instant phone legibility.
+    d.rounded_rectangle((pill_x0 + 2, pill_y0 + 4, pill_x1 + 2, pill_y1 + 4), radius=18, fill=(0, 0, 0, 95))
+    d.rounded_rectangle(
+        (pill_x0, pill_y0, pill_x1, pill_y1),
+        radius=18,
+        fill=(8, 12, 22, 178),
+        outline=(*sp_col, 145) if sp != "NARRATOR" else (255, 255, 255, 70),
+        width=2,
+    )
+
+    # Colored speaker tag pill sitting cleanly above box when non-narrator speaks.
+    if sp != "NARRATOR":
+        tag_font = load_font(20, heavy=True)
+        tbb = d.textbbox((0, 0), sp, font=tag_font)
+        tag_w = tbb[2] - tbb[0] + 24
+        tag_h = tbb[3] - tbb[1] + 10
+        tx0 = pill_x0 + 18
+        ty0 = pill_y0 - tag_h + 6
+        d.rounded_rectangle((tx0, ty0, tx0 + tag_w, ty0 + tag_h), radius=9, fill=(*sp_col, 240))
+        d.text((tx0 + 12, ty0 + 5 - tbb[1]), sp, font=tag_font, fill=(10, 14, 24, 255))
+
+    y = pill_y0 + pad_y
+    for ln, tw, bb in zip(lines, widths, bboxes):
+        x = (overlay.width - tw) // 2
+        d.text((x + 2, y + 3 - bb[1]), ln, font=font, fill=(0, 0, 0, 190), stroke_width=3, stroke_fill=(0, 0, 0, 170))
+        d.text((x, y - bb[1]), ln, font=font, fill=(*sp_col, 255), stroke_width=3, stroke_fill=(8, 10, 16, 240))
         y += lh
 
 
-def composite_frame(raw_frame: Image.Image, shot: dict, gf: int, lf: int) -> Image.Image:
+def composite_frame(raw_frame: Image.Image, shot: dict, gf: int, lf: int, scale: int = 100) -> Image.Image:
     local_t = lf / float(OUT_FPS)
-    img = raw_frame if raw_frame.size == (W, H) else raw_frame.resize((W, H), RESAMPLE_LANCZOS)
-    img = apply_mood_grade(img, shot["mood"])
+    mood = shot["mood"]
+    img = raw_frame if raw_frame.size == (W, H) else _apply_upscale_sharpen(raw_frame.resize((W, H), RESAMPLE_LANCZOS), scale)
+    img = apply_mood_grade(img, mood)
     if shot.get("shake"):
         img = apply_shake(img, lf, local_t)
     if shot.get("flash"):
-        img = apply_flash(img, local_t)
+        img = apply_flash(img, local_t, mood=mood)
     rgba = img.convert("RGBA")
     overlay = Image.new("RGBA", rgba.size, (0, 0, 0, 0))
-    if shot["mood"] == "storm":
+    if mood == "storm":
         _draw_rain(overlay, gf)
     if shot.get("badge"):
         _draw_badge(overlay, shot["badge"])
@@ -1142,22 +1381,26 @@ def composite_frame(raw_frame: Image.Image, shot: dict, gf: int, lf: int) -> Ima
     return Image.alpha_composite(rgba, sub).convert("RGB")
 
 
-def _build_title_layers(size: tuple[int, int], title_card: str, scale: float) -> tuple[Image.Image, Image.Image] | None:
+def _build_title_layers(size: tuple[int, int], title_card: str, scale: float) -> tuple[Image.Image, Image.Image, Image.Image] | None:
     lines = [ln.strip().upper() for ln in title_card.split("|") if ln.strip()]
     if not lines:
         return None
     layer = Image.new("RGBA", size, (0, 0, 0, 0))
+    shadow = Image.new("RGBA", size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
+    ds = ImageDraw.Draw(shadow)
     font = load_font(max(32, int(round(68 * scale))), heavy=True)
-    y_cursor = H // 2 - int(len(lines) * 44 * scale)
+    y_cursor = size[1] // 2 - int(len(lines) * 44 * scale)
     palette = [(255, 255, 255, 255), (255, 214, 64, 255), (72, 225, 255, 255)]
     for i, ln in enumerate(lines):
         bb = d.textbbox((0, 0), ln, font=font, stroke_width=6)
-        x = (W - (bb[2] - bb[0])) // 2
-        d.text((x, y_cursor), ln, font=font, fill=palette[i % len(palette)], stroke_width=6, stroke_fill=(8, 12, 24, 245))
+        x = (size[0] - (bb[2] - bb[0])) // 2
+        ds.text((x + 4, y_cursor + 8), ln, font=font, fill=(0, 0, 0, 185), stroke_width=8, stroke_fill=(0, 0, 0, 150))
+        d.text((x, y_cursor), ln, font=font, fill=palette[i % len(palette)], stroke_width=6, stroke_fill=(8, 12, 24, 248))
         y_cursor += int(80 * scale)
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=5))
     glow = layer.filter(ImageFilter.GaussianBlur(radius=6))
-    return glow, layer
+    return shadow, glow, layer
 
 
 def composite_and_encode(
@@ -1167,17 +1410,26 @@ def composite_and_encode(
     rendered_frames: list[Path],
     mixed_wav: Path,
     out_mp4: Path,
+    ffmpeg_preset: str = "medium",
+    ffmpeg_crf: int = 17,
+    render_scale: int = 100,
 ) -> None:
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    preset = os.getenv("FFMPEG_PRESET", "veryfast").strip() or "veryfast"
+    preset = os.getenv("FFMPEG_PRESET", "").strip() or ffmpeg_preset
+    crf_env = os.getenv("FFMPEG_CRF", "").strip()
+    crf = crf_env if crf_env.isdigit() else str(int(clamp(ffmpeg_crf, 12, 28)))
     cmd = [
         "ffmpeg", "-y", "-v", "error",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(OUT_FPS), "-i", "-",
         "-i", str(mixed_wav),
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", preset, "-crf", "20",
+        "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+        "-c:v", "libx264", "-tune", "animation", "-profile:v", "high", "-level", "4.1",
+        "-pix_fmt", "yuv420p", "-preset", preset, "-crf", crf,
+        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest",
         str(out_mp4),
     ]
+    log(f"Encoding video via FFmpeg (libx264 preset={preset}, crf={crf}, tune=animation, bt709)...")
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdin is not None
     total_out_frames = shot_spans[-1]["end_frame"]
@@ -1187,6 +1439,10 @@ def composite_and_encode(
     cached_img: Image.Image | None = None
     last_static_key: tuple[int, int] | None = None
     last_static_bytes: bytes | None = None
+    frames_written = 0
+    enc_t0 = time.time()
+    last_log_t = enc_t0
+    log_step = max(240, total_out_frames // 10)
     try:
         for s_idx, (shot, sp, (rf_start, rf_count)) in enumerate(zip(story["shots"], shot_spans, render_ranges)):
             out_n = sp["frames"]
@@ -1218,7 +1474,7 @@ def composite_and_encode(
                     with Image.open(rendered_frames[src_idx]) as im:
                         base = im.convert("RGB")
                         if base.size != (W, H):
-                            base = base.resize((W, H), RESAMPLE_LANCZOS)
+                            base = _apply_upscale_sharpen(base.resize((W, H), RESAMPLE_LANCZOS), render_scale)
                     cached_img = apply_mood_grade(base, mood)
                     cached_key = key
 
@@ -1229,32 +1485,40 @@ def composite_and_encode(
 
                 if is_static and last_static_key == (s_idx, src_idx) and last_static_bytes is not None:
                     proc.stdin.write(last_static_bytes)
-                    continue
+                else:
+                    img = cached_img
+                    if shake_active:
+                        img = apply_shake(img, lf, local_t)
+                    if flash_active:
+                        img = apply_flash(img, local_t, mood=mood)
+                    rgba = img.convert("RGBA")
+                    if has_rain:
+                        overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                        _draw_rain(overlay, gf)
+                        if badge_text:
+                            _draw_badge(overlay, badge_text)
+                        rgba = Image.alpha_composite(rgba, overlay)
+                    elif badge_layer is not None:
+                        rgba = Image.alpha_composite(rgba, badge_layer)
+                    if title_card:
+                        tl = _build_title_layers((W, H), title_card, ease_out_back(local_t / 0.28, overshoot=1.18)) if title_animating else title_settled
+                        if tl is not None:
+                            shadow, glow, layer = tl
+                            rgba = Image.alpha_composite(Image.alpha_composite(Image.alpha_composite(rgba, shadow), glow), layer)
+                    frame_bytes = Image.alpha_composite(rgba, sub_layer).convert("RGB").tobytes()
+                    if is_static:
+                        last_static_key = (s_idx, src_idx)
+                        last_static_bytes = frame_bytes
+                    proc.stdin.write(frame_bytes)
 
-                img = cached_img
-                if shake_active:
-                    img = apply_shake(img, lf, local_t)
-                if flash_active:
-                    img = apply_flash(img, local_t)
-                rgba = img.convert("RGBA")
-                if has_rain:
-                    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-                    _draw_rain(overlay, gf)
-                    if badge_text:
-                        _draw_badge(overlay, badge_text)
-                    rgba = Image.alpha_composite(rgba, overlay)
-                elif badge_layer is not None:
-                    rgba = Image.alpha_composite(rgba, badge_layer)
-                if title_card:
-                    tl = _build_title_layers((W, H), title_card, ease_out_back(local_t / 0.28, overshoot=1.18)) if title_animating else title_settled
-                    if tl is not None:
-                        glow, layer = tl
-                        rgba = Image.alpha_composite(Image.alpha_composite(rgba, glow), layer)
-                frame_bytes = Image.alpha_composite(rgba, sub_layer).convert("RGB").tobytes()
-                if is_static:
-                    last_static_key = (s_idx, src_idx)
-                    last_static_bytes = frame_bytes
-                proc.stdin.write(frame_bytes)
+                frames_written += 1
+                now = time.time()
+                if frames_written == total_out_frames or frames_written % log_step == 0 or (now - last_log_t) >= 20.0:
+                    elapsed = max(0.01, now - enc_t0)
+                    fps_rate = frames_written / elapsed
+                    eta = (total_out_frames - frames_written) / max(0.1, fps_rate)
+                    log(f"  Composite/encode: {frames_written}/{total_out_frames} ({100.0 * frames_written / max(1, total_out_frames):.0f}%) | {fps_rate:.1f} fps | ETA {eta:.0f}s")
+                    last_log_t = now
         proc.stdin.close()
     except BrokenPipeError:
         pass
@@ -1265,8 +1529,46 @@ def composite_and_encode(
 
 
 # ---------- CLI & MAIN ----------
+def resolve_render_config(args: argparse.Namespace) -> dict:
+    preset_name = str(args.preset or DEFAULT_PRESET).lower().strip()
+    if preset_name not in QUALITY_PRESETS:
+        preset_name = DEFAULT_PRESET
+    p = QUALITY_PRESETS[preset_name]
+    engine = args.engine if args.engine is not None else p["engine"]
+    render_fps = int(clamp(args.render_fps if args.render_fps is not None else p["render_fps"], 1, 60))
+    scale = int(clamp(args.scale if args.scale is not None else p["scale"], 25, 100))
+    img_format = (args.img_format if args.img_format is not None else p["img_format"]).upper()
+    aa = args.aa if args.aa is not None else p["aa"]
+    jpeg_quality = int(clamp(args.jpeg_quality if args.jpeg_quality is not None else p["jpeg_quality"], 50, 100))
+    if args.fast and args.aa is None:
+        aa = "OFF"
+    if args.no_textures:
+        use_textures: bool | None = False
+    elif args.use_textures:
+        use_textures = True
+    elif args.fast:
+        use_textures = False
+    else:
+        use_textures = True
+    return {
+        "preset": preset_name,
+        "engine": engine,
+        "render_fps": render_fps,
+        "scale": scale,
+        "img_format": img_format,
+        "aa": aa,
+        "jpeg_quality": jpeg_quality,
+        "fast": bool(args.fast),
+        "use_textures": use_textures,
+        "ffmpeg_preset": p["ffmpeg_preset"],
+        "ffmpeg_crf": p["ffmpeg_crf"],
+    }
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Automated Headless Blender 3D 'What If...' Episode Builder")
+    p.add_argument("--preset", choices=("fast", "balanced", "sharp"), default=DEFAULT_PRESET, help="Quality/speed preset (explicit flags override preset)")
+    p.add_argument("--list-presets", action="store_true", help="Show the 3 built-in render presets and exit")
     p.add_argument("--mode", choices=("demo", "file", "generate", "voice_test"), default="demo")
     p.add_argument("--test", action="store_true", help="Short 4-shot demo clip")
     p.add_argument("--story", default="", help="Story JSON path when --mode file")
@@ -1276,12 +1578,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--tts", choices=("kokoro", "edge", "gtts", "espeak", "silence"), default="edge")
     p.add_argument("--narrator-voice", default="")
     p.add_argument("--no-music", action="store_true")
-    p.add_argument("--engine", choices=("workbench", "eevee"), default="workbench")
-    p.add_argument("--render-fps", type=int, default=12)
-    p.add_argument("--scale", type=int, default=100)
-    p.add_argument("--format", dest="img_format", type=lambda s: str(s).strip().upper(), choices=("PNG", "JPEG"), default="PNG")
-    p.add_argument("--fast", action="store_true", help="Disable Workbench shadows/cavity/AA for faster draft renders")
-    p.add_argument("--aa", type=lambda s: str(s).strip().upper(), choices=("", "OFF", "FXAA", "5", "8", "11", "16"), default="", help="Override Workbench anti-aliasing")
+    p.add_argument("--engine", choices=("workbench", "eevee"), default=None)
+    p.add_argument("--render-fps", type=int, default=None)
+    p.add_argument("--scale", type=int, default=None)
+    p.add_argument("--format", dest="img_format", type=lambda s: str(s).strip().upper(), choices=("PNG", "JPEG"), default=None)
+    p.add_argument("--jpeg-quality", type=int, default=None, help="JPEG quality 50-100 (overrides preset)")
+    p.add_argument("--fast", action="store_true", help="Legacy draft override: disable Workbench shadows/cavity/AA/textures")
+    p.add_argument("--aa", type=lambda s: str(s).strip().upper(), choices=("OFF", "FXAA", "5", "8", "11", "16"), default=None, help="Override Workbench anti-aliasing")
+    p.add_argument("--use-textures", action="store_true", help="Force procedural/external textures ON")
+    p.add_argument("--no-textures", action="store_true", help="Disable procedural/external textures")
     p.add_argument("--out", default=str(OUT_DIR / "episode.mp4"))
     return p.parse_args(argv)
 
@@ -1289,6 +1594,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> None:
     t0 = time.time()
     args = parse_args(argv)
+    if args.list_presets:
+        for name, cfg in QUALITY_PRESETS.items():
+            rw = (int(round(W * cfg["scale"] / 100.0)) // 2) * 2
+            rh = (int(round(H * cfg["scale"] / 100.0)) // 2) * 2
+            print(
+                f"{name:8s} | {rw}x{rh} ({cfg['scale']}%) @ {cfg['render_fps']:2d} fps | "
+                f"AA={cfg['aa']:4s} | {cfg['img_format']} q={cfg['jpeg_quality']} | "
+                f"x264 {cfg['ffmpeg_preset']} crf={cfg['ffmpeg_crf']} | {cfg['desc']}"
+            )
+        return
     if args.mode == "voice_test":
         run_voice_test(narrator_voice=args.narrator_voice)
         log(f"Voice test finished in {time.time() - t0:.1f}s.")
@@ -1298,8 +1613,13 @@ def main(argv: list[str] | None = None) -> None:
     if args.tts == "kokoro":
         check_kokoro_installed()
 
-    scale = int(clamp(args.scale, 25, 100))
-    render_fps = int(clamp(args.render_fps, 1, 60))
+    cfg = resolve_render_config(args)
+    log(
+        f"Preset={cfg['preset']} | engine={cfg['engine']} | fps={cfg['render_fps']} | "
+        f"scale={cfg['scale']}% | fmt={cfg['img_format']}(q={cfg['jpeg_quality']}) | "
+        f"aa={cfg['aa']} | tex={cfg['use_textures']} | fast={cfg['fast']} | "
+        f"x264={os.getenv('FFMPEG_PRESET', cfg['ffmpeg_preset'])}/crf={os.getenv('FFMPEG_CRF', str(cfg['ffmpeg_crf']))}"
+    )
 
     if args.mode == "demo":
         raw_story = build_demo_story(quick_test=args.test)
@@ -1332,10 +1652,19 @@ def main(argv: list[str] | None = None) -> None:
         log(f"  [{idx}/{len(story['shots'])}] {shot['speaker']} ({used}) -> {arr.size / SR:.2f}s")
 
     shot_spans = mix_episode_audio(story, shot_samples, not args.no_music, mixed_wav, SR)
-    render_ranges = write_blender_manifest(story, shot_spans, shot_samples, args.engine, render_fps, scale, args.img_format, frames_dir, manifest_path, fast=args.fast, aa=args.aa)
+    render_ranges = write_blender_manifest(
+        story, shot_spans, shot_samples,
+        cfg["engine"], cfg["render_fps"], cfg["scale"], cfg["img_format"],
+        frames_dir, manifest_path,
+        fast=cfg["fast"], aa=cfg["aa"],
+        preset=cfg["preset"], jpeg_quality=cfg["jpeg_quality"], use_textures=cfg["use_textures"],
+    )
     tail = run_blender_render(manifest_path, frames_dir)
     rendered_frames = collect_rendered_frames(frames_dir, manifest_path, tail)
-    composite_and_encode(story, shot_spans, render_ranges, rendered_frames, mixed_wav, Path(args.out))
+    composite_and_encode(
+        story, shot_spans, render_ranges, rendered_frames, mixed_wav, Path(args.out),
+        ffmpeg_preset=cfg["ffmpeg_preset"], ffmpeg_crf=cfg["ffmpeg_crf"], render_scale=cfg["scale"],
+    )
     log(f"ALL DONE in {time.time() - t0:.1f}s.")
 
 
