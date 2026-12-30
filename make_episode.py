@@ -992,6 +992,24 @@ def _build_music_bed(total_samples: int, shot_spans: list[dict], sr: int = SR) -
     return _apply_music_cuts(bed, shot_spans, sr)
 
 
+def _aligned_shot_clip(shot: dict, samples: np.ndarray, duration_sec: float, sr: int = SR) -> np.ndarray:
+    """The exact audio the mix places for a shot: 50 ms lead, the line, then the pause.
+
+    The mouth track is computed from this, not from the raw line, so the jaw
+    cannot drift out of sync with what is actually heard.
+    """
+    lead_n = int(round(0.05 * sr))
+    pause_n = int(round(auto_pause_sec(shot) * sr))
+    arr = np.asarray(samples, dtype=np.float32) if samples is not None else np.zeros(0, dtype=np.float32)
+    clip = np.concatenate([np.zeros(lead_n, dtype=np.float32), arr, np.zeros(pause_n, dtype=np.float32)])
+    target_n = max(1, int(round(float(duration_sec) * sr)))
+    if clip.size < target_n:
+        clip = np.pad(clip, (0, target_n - clip.size))
+    else:
+        clip = clip[:target_n]
+    return clip
+
+
 def mix_episode_audio(story: dict, shot_samples: list[np.ndarray], enable_music: bool, out_wav: Path, sr: int = SR) -> list[dict]:
     shot_spans: list[dict] = []
     speech_parts: list[np.ndarray] = []
@@ -1001,14 +1019,11 @@ def mix_episode_audio(story: dict, shot_samples: list[np.ndarray], enable_music:
     for idx, (shot, arr) in enumerate(zip(story["shots"], shot_samples), start=1):
         pause_n = int(round(auto_pause_sec(shot) * sr))
         lead_n = int(round(0.05 * sr))
-        clip = np.concatenate([np.zeros(lead_n, dtype=np.float32), arr, np.zeros(pause_n, dtype=np.float32)])
-        dur = max(0.35, clip.size / float(sr))
+        raw_len = int(np.asarray(arr).size if arr is not None else 0)
+        dur = max(0.35, (lead_n + raw_len + pause_n) / float(sr))
         out_frames = max(1, int(round(dur * OUT_FPS)))
         target_n = int(round((out_frames / float(OUT_FPS)) * sr))
-        if clip.size < target_n:
-            clip = np.pad(clip, (0, target_n - clip.size))
-        else:
-            clip = clip[:target_n]
+        clip = _aligned_shot_clip(shot, arr, target_n / float(sr), sr)
         speech_parts.append(clip)
         shot_spans.append({
             "index": idx,
@@ -1096,7 +1111,8 @@ def write_blender_manifest(
     rf_cursor = 1
     for shot, sp, samples in zip(story["shots"], shot_spans, shot_samples):
         rf_count = max(1, int(round(sp["duration"] * render_fps)))
-        openness, wideness, energies = _compute_speech_track(samples, rf_count)
+        aligned = _aligned_shot_clip(shot, samples, sp["duration"])
+        openness, wideness, energies = _compute_speech_track(aligned, rf_count)
         mouth_target = _mouth_target_for_shot(shot)
         if not mouth_target:
             openness = [0.0] * rf_count

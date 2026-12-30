@@ -54,6 +54,12 @@ per-frame track into the manifest:
 - **wideness** follows the spectral centroid, so bright `ee`/`ih` sounds stretch the
   mouth sideways while `oh`/`oo` keep it round.
 
+The track is computed on `_aligned_shot_clip`, the exact buffer the mixer places
+(50 ms lead-in, the line, then the shot's pause). Computing it on the raw line
+instead stretched a 1.4 s line across a 3 s shot, so the jaw ran slow and then
+closed early. Verified: a 0.5 s line in a 2 s shot keeps the mouth open across
+frames 1 to 14 and shut afterwards.
+
 `pose_character` scales the jaw and mouth width from those values continuously, and
 head nod, hand gesture amplitude and body bob follow the same envelope instead of a
 fixed sine. A narrator line with exactly one character on screen drives that
