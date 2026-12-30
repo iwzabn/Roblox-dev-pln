@@ -44,16 +44,18 @@ on:
           - eevee
         default: workbench
       scale:
-        description: "75 (faster test) or 100 (full 720p)"
+        description: "50 (fastest test), 75 (faster test), or 100 (full 720p)"
         type: choice
         options:
+          - "50"
           - "75"
           - "100"
         default: "75"
       render_fps:
-        description: "12 (fast, doubled to 24fps) or 24"
+        description: "8 (fastest stylized), 12 (fast, doubled to 24fps), or 24"
         type: choice
         options:
+          - "8"
           - "12"
           - "24"
         default: "12"
@@ -72,7 +74,7 @@ jobs:
 
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Validate inputs
         env:
@@ -100,7 +102,8 @@ jobs:
           fi
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        id: setup-python
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
@@ -149,18 +152,18 @@ jobs:
           print(f"Validated {len(shots)} shots in {raw_path}")
           PY
 
-      - name: Cache pip packages
-        uses: actions/cache@v4
+      - name: Cache Python virtualenv (.venv)
+        id: venv-cache
+        uses: actions/cache@v6
         with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-py311-pip-v2-${{ (inputs.mode == 'voice_test' || inputs.tts == 'kokoro') && 'kokoro' || 'base' }}-${{ hashFiles('.github/workflows/render_episode.yml', 'requirements*.txt') }}
+          path: .venv
+          key: ${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-venv-v1-${{ (inputs.mode == 'voice_test' || inputs.tts == 'kokoro') && 'kokoro' || 'base' }}-${{ hashFiles('requirements*.txt') }}
           restore-keys: |
-            ${{ runner.os }}-py311-pip-v2-${{ (inputs.mode == 'voice_test' || inputs.tts == 'kokoro') && 'kokoro' || 'base' }}-
-            ${{ runner.os }}-py311-pip-v2-
+            ${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-venv-v1-${{ (inputs.mode == 'voice_test' || inputs.tts == 'kokoro') && 'kokoro' || 'base' }}-
 
       - name: Cache Hugging Face models
         if: inputs.mode == 'voice_test' || inputs.tts == 'kokoro'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/huggingface
           key: ${{ runner.os }}-kokoro-hf-v1
@@ -172,27 +175,40 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           sudo apt-get update
           if [ "$MODE" = "voice_test" ]; then
-            sudo apt-get install -y ffmpeg espeak-ng
+            sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng
           else
-            sudo apt-get install -y blender ffmpeg fonts-dejavu-core espeak-ng xvfb libegl1 libgl1 libgl1-mesa-dri
+            sudo apt-get install -y --no-install-recommends blender ffmpeg fonts-dejavu-core espeak-ng xvfb libegl1 libgl1 libgl1-mesa-dri
             blender --version | sed -n '1,2p'
           fi
           ffmpeg -version | sed -n '1p'
 
-      - name: Install Python packages
+      - name: Install Python packages into .venv
+        if: steps.venv-cache.outputs.cache-hit != 'true'
         env:
           MODE: ${{ inputs.mode }}
           TTS: ${{ inputs.tts }}
         run: |
-          python3 -m pip install --upgrade pip
-          python3 -m pip install numpy pillow edge-tts gtts
+          set -euo pipefail
+          if [ ! -x ".venv/bin/python" ]; then
+            python3 -m venv .venv
+          fi
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install numpy pillow edge-tts gtts
           if [ "$MODE" = "voice_test" ] || [ "$TTS" = "kokoro" ]; then
             # Pin CPU-only PyTorch (<2.7) so curated_transformers finds torch.jit.script and avoids CUDA wheels.
-            python3 -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.5,<2.7"
+            .venv/bin/python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.5,<2.7"
             echo "torch<2.7" > /tmp/pip-constraints.txt
-            python3 -m pip install -c /tmp/pip-constraints.txt "kokoro>=0.9.4" soundfile
-            python3 -c "import torch; print('torch:', torch.__version__, 'has jit.script:', hasattr(torch.jit, 'script')); from kokoro import KPipeline; print('kokoro import OK')"
+            .venv/bin/python -m pip install -c /tmp/pip-constraints.txt \
+              "kokoro>=0.9.4" \
+              soundfile \
+              "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
+            .venv/bin/python -c "import torch, spacy; print('torch:', torch.__version__, 'has jit.script:', hasattr(torch.jit, 'script')); from kokoro import KPipeline; spacy.load('en_core_web_sm'); print('kokoro + en_core_web_sm OK')"
           fi
+
+      - name: Activate Python virtualenv
+        run: |
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"
 
       - name: Run Kokoro voice audition or render episode
         env:
@@ -207,6 +223,7 @@ jobs:
           RENDER_FPS: ${{ inputs.render_fps }}
         run: |
           set -euo pipefail
+          echo "Using Python: $(command -v python3) ($(python3 --version))"
           mkdir -p output
 
           NARR_VOICE="${NARR_VOICE#"${NARR_VOICE%%[![:space:]]*}"}"
@@ -278,7 +295,7 @@ jobs:
 
       - name: Upload Kokoro voice audition
         if: inputs.mode == 'voice_test'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kokoro-voice-audition
           path: output/voice_tests/
@@ -287,16 +304,18 @@ jobs:
 
       - name: Upload MP4 artifact
         if: inputs.mode != 'voice_test'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: episode-mp4
           path: output/episode.mp4
           if-no-files-found: error
+          compression-level: 0
+          archive: false
           retention-days: 14
 
       - name: Upload build diagnostics on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-diagnostics
           path: |
