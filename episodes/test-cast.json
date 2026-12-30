@@ -1,0 +1,137 @@
+{
+ "title": "Cast and Sets Test",
+ "shots": [
+  {
+   "room": "hallway",
+   "mood": "day",
+   "camera": "wide_push",
+   "speaker": "NARRATOR",
+   "beat": "normal",
+   "text": "Zane walked into school with his best friend Jake and his crush Maya.",
+   "cast": [
+    {
+     "id": "JAKE",
+     "slot": "left",
+     "action": "walk",
+     "eyes": "happy"
+    },
+    {
+     "id": "ZANE",
+     "slot": "center",
+     "action": "walk",
+     "eyes": "open"
+    },
+    {
+     "id": "MAYA",
+     "slot": "right",
+     "action": "walk",
+     "eyes": "happy"
+    }
+   ]
+  },
+  {
+   "room": "hallway",
+   "mood": "day",
+   "camera": "closeup_face",
+   "speaker": "JAKE",
+   "beat": "hype",
+   "text": "Bro, did you see the new note on your locker?",
+   "cast": [
+    {
+     "id": "JAKE",
+     "slot": "left",
+     "action": "talk",
+     "eyes": "happy"
+    },
+    {
+     "id": "ZANE",
+     "slot": "right",
+     "action": "idle",
+     "eyes": "worried"
+    }
+   ]
+  },
+  {
+   "room": "hallway",
+   "mood": "day",
+   "camera": "closeup_face",
+   "speaker": "MAYA",
+   "beat": "normal",
+   "text": "Zane, it has your name on it. Open it!",
+   "cast": [
+    {
+     "id": "MAYA",
+     "slot": "center",
+     "action": "talk",
+     "eyes": "happy"
+    }
+   ]
+  },
+  {
+   "room": "classroom",
+   "mood": "morning",
+   "camera": "over_shoulder",
+   "speaker": "ZANE",
+   "beat": "shock",
+   "text": "Wait. This is my handwriting, but I never wrote it.",
+   "cast": [
+    {
+     "id": "ZANE",
+     "slot": "left",
+     "action": "shock",
+     "eyes": "shock"
+    },
+    {
+     "id": "MAYA",
+     "slot": "right",
+     "action": "idle",
+     "eyes": "worried"
+    }
+   ]
+  },
+  {
+   "room": "classroom",
+   "mood": "morning",
+   "camera": "wide_push",
+   "speaker": "NARRATOR",
+   "beat": "dramatic",
+   "text": "And that was when all three of them heard the bell ring.",
+   "cast": [
+    {
+     "id": "JAKE",
+     "slot": "left",
+     "action": "talk",
+     "eyes": "open"
+    },
+    {
+     "id": "ZANE",
+     "slot": "center",
+     "action": "point",
+     "eyes": "open"
+    },
+    {
+     "id": "MAYA",
+     "slot": "right",
+     "action": "idle",
+     "eyes": "worried"
+    }
+   ]
+  },
+  {
+   "room": "bedroom_window",
+   "mood": "sunset",
+   "camera": "closeup_face",
+   "speaker": "ZANE",
+   "beat": "punchline",
+   "text": "Next time, I am taking the note home.",
+   "cast": [
+    {
+     "id": "ZANE",
+     "slot": "center",
+     "action": "talk",
+     "eyes": "smug"
+    }
+   ]
+  }
+ ]
+}
