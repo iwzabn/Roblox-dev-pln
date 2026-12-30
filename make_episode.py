@@ -11,6 +11,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -914,6 +915,8 @@ def write_blender_manifest(
     img_format: str,
     frames_dir: Path,
     manifest_path: Path,
+    fast: bool = False,
+    aa: str = "",
 ) -> list[tuple[int, int]]:
     rw = max(160, (int(round(W * (scale / 100.0))) // 2) * 2)
     rh = max(90, (int(round(H * (scale / 100.0))) // 2) * 2)
@@ -943,6 +946,8 @@ def write_blender_manifest(
         "title": story.get("title", "Untitled"),
         "engine": engine,
         "format": img_format.upper(),
+        "fast": bool(fast),
+        "aa": str(aa or "").strip().upper(),
         "render_fps": int(render_fps),
         "out_fps": OUT_FPS,
         "scale": int(scale),
@@ -1009,10 +1014,14 @@ def run_blender_render(manifest_path: Path, frames_dir: Path) -> list[str]:
     return tail_lines
 
 
+def _natural_sort_key(val: Path | str) -> list[tuple[int, int | str]]:
+    return [(0, int(tok)) if tok.isdigit() else (1, tok.lower()) for tok in re.split(r"(\d+)", str(val))]
+
+
 def collect_rendered_frames(frames_dir: Path, manifest_path: Path, tail_lines: list[str]) -> list[Path]:
-    files = sorted((p for p in frames_dir.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS), key=lambda p: p.name) if frames_dir.is_dir() else []
+    files = sorted((p for p in frames_dir.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS), key=lambda p: _natural_sort_key(p.name)) if frames_dir.is_dir() else []
     if not files and frames_dir.is_dir():
-        files = sorted((p for p in frames_dir.rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_EXTS), key=str)
+        files = sorted((p for p in frames_dir.rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_EXTS), key=_natural_sort_key)
     if not files:
         log(_dump_blender_diagnostics(frames_dir, manifest_path, tail_lines))
         sys.exit(f"ERROR: Blender produced zero frame images in {frames_dir}.")
@@ -1133,6 +1142,24 @@ def composite_frame(raw_frame: Image.Image, shot: dict, gf: int, lf: int) -> Ima
     return Image.alpha_composite(rgba, sub).convert("RGB")
 
 
+def _build_title_layers(size: tuple[int, int], title_card: str, scale: float) -> tuple[Image.Image, Image.Image] | None:
+    lines = [ln.strip().upper() for ln in title_card.split("|") if ln.strip()]
+    if not lines:
+        return None
+    layer = Image.new("RGBA", size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    font = load_font(max(32, int(round(68 * scale))), heavy=True)
+    y_cursor = H // 2 - int(len(lines) * 44 * scale)
+    palette = [(255, 255, 255, 255), (255, 214, 64, 255), (72, 225, 255, 255)]
+    for i, ln in enumerate(lines):
+        bb = d.textbbox((0, 0), ln, font=font, stroke_width=6)
+        x = (W - (bb[2] - bb[0])) // 2
+        d.text((x, y_cursor), ln, font=font, fill=palette[i % len(palette)], stroke_width=6, stroke_fill=(8, 12, 24, 245))
+        y_cursor += int(80 * scale)
+    glow = layer.filter(ImageFilter.GaussianBlur(radius=6))
+    return glow, layer
+
+
 def composite_and_encode(
     story: dict,
     shot_spans: list[dict],
@@ -1142,11 +1169,12 @@ def composite_and_encode(
     out_mp4: Path,
 ) -> None:
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    preset = os.getenv("FFMPEG_PRESET", "veryfast").strip() or "veryfast"
     cmd = [
         "ffmpeg", "-y", "-v", "error",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(OUT_FPS), "-i", "-",
         "-i", str(mixed_wav),
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "medium", "-crf", "20",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", preset, "-crf", "20",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest",
         str(out_mp4),
     ]
@@ -1155,23 +1183,78 @@ def composite_and_encode(
     total_out_frames = shot_spans[-1]["end_frame"]
     rf_total = len(rendered_frames)
     use_per_shot = rf_total == sum(cnt for _s, cnt in render_ranges) and len(render_ranges) == len(shot_spans)
-    cached_idx, cached_img = -1, None
+    cached_key: tuple[int, str] | None = None
+    cached_img: Image.Image | None = None
+    last_static_key: tuple[int, int] | None = None
+    last_static_bytes: bytes | None = None
     try:
-        for shot, sp, (rf_start, rf_count) in zip(story["shots"], shot_spans, render_ranges):
+        for s_idx, (shot, sp, (rf_start, rf_count)) in enumerate(zip(story["shots"], shot_spans, render_ranges)):
             out_n = sp["frames"]
+            mood = shot["mood"]
+            has_rain = (mood == "storm")
+            badge_text = shot.get("badge", "")
+            has_shake = bool(shot.get("shake"))
+            has_flash = bool(shot.get("flash"))
+            title_card = shot.get("title_card", "")
+
+            badge_layer = None
+            if badge_text and not has_rain:
+                badge_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                _draw_badge(badge_layer, badge_text)
+            sub_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            _draw_subtitle(sub_layer, shot["text"], shot["speaker"])
+            title_settled = _build_title_layers((W, H), title_card, ease_out_back(1.0, overshoot=1.18)) if title_card else None
+
             for lf in range(out_n):
                 gf = sp["start_frame"] + lf
+                local_t = lf / float(OUT_FPS)
                 if use_per_shot:
                     src_idx = rf_start + min(rf_count - 1, int(round((lf / max(1, out_n - 1)) * max(0, rf_count - 1))))
                 else:
                     src_idx = min(rf_total - 1, int(round((gf / max(1, total_out_frames - 1)) * max(0, rf_total - 1))))
-                if src_idx != cached_idx or cached_img is None:
+
+                key = (src_idx, mood)
+                if key != cached_key or cached_img is None:
                     with Image.open(rendered_frames[src_idx]) as im:
-                        cached_img = im.convert("RGB")
-                        if cached_img.size != (W, H):
-                            cached_img = cached_img.resize((W, H), RESAMPLE_LANCZOS)
-                    cached_idx = src_idx
-                proc.stdin.write(composite_frame(cached_img, shot, gf, lf).tobytes())
+                        base = im.convert("RGB")
+                        if base.size != (W, H):
+                            base = base.resize((W, H), RESAMPLE_LANCZOS)
+                    cached_img = apply_mood_grade(base, mood)
+                    cached_key = key
+
+                shake_active = has_shake and int(round(12.0 * math.exp(-3.5 * local_t))) > 0
+                flash_active = has_flash and local_t < 0.22
+                title_animating = bool(title_card) and local_t < 0.28
+                is_static = not (has_rain or shake_active or flash_active or title_animating)
+
+                if is_static and last_static_key == (s_idx, src_idx) and last_static_bytes is not None:
+                    proc.stdin.write(last_static_bytes)
+                    continue
+
+                img = cached_img
+                if shake_active:
+                    img = apply_shake(img, lf, local_t)
+                if flash_active:
+                    img = apply_flash(img, local_t)
+                rgba = img.convert("RGBA")
+                if has_rain:
+                    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                    _draw_rain(overlay, gf)
+                    if badge_text:
+                        _draw_badge(overlay, badge_text)
+                    rgba = Image.alpha_composite(rgba, overlay)
+                elif badge_layer is not None:
+                    rgba = Image.alpha_composite(rgba, badge_layer)
+                if title_card:
+                    tl = _build_title_layers((W, H), title_card, ease_out_back(local_t / 0.28, overshoot=1.18)) if title_animating else title_settled
+                    if tl is not None:
+                        glow, layer = tl
+                        rgba = Image.alpha_composite(Image.alpha_composite(rgba, glow), layer)
+                frame_bytes = Image.alpha_composite(rgba, sub_layer).convert("RGB").tobytes()
+                if is_static:
+                    last_static_key = (s_idx, src_idx)
+                    last_static_bytes = frame_bytes
+                proc.stdin.write(frame_bytes)
         proc.stdin.close()
     except BrokenPipeError:
         pass
@@ -1196,7 +1279,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--engine", choices=("workbench", "eevee"), default="workbench")
     p.add_argument("--render-fps", type=int, default=12)
     p.add_argument("--scale", type=int, default=100)
-    p.add_argument("--format", dest="img_format", choices=("PNG", "JPEG"), default="PNG")
+    p.add_argument("--format", dest="img_format", type=lambda s: str(s).strip().upper(), choices=("PNG", "JPEG"), default="PNG")
+    p.add_argument("--fast", action="store_true", help="Disable Workbench shadows/cavity/AA for faster draft renders")
+    p.add_argument("--aa", type=lambda s: str(s).strip().upper(), choices=("", "OFF", "FXAA", "5", "8", "11", "16"), default="", help="Override Workbench anti-aliasing")
     p.add_argument("--out", default=str(OUT_DIR / "episode.mp4"))
     return p.parse_args(argv)
 
@@ -1247,7 +1332,7 @@ def main(argv: list[str] | None = None) -> None:
         log(f"  [{idx}/{len(story['shots'])}] {shot['speaker']} ({used}) -> {arr.size / SR:.2f}s")
 
     shot_spans = mix_episode_audio(story, shot_samples, not args.no_music, mixed_wav, SR)
-    render_ranges = write_blender_manifest(story, shot_spans, shot_samples, args.engine, render_fps, scale, args.img_format, frames_dir, manifest_path)
+    render_ranges = write_blender_manifest(story, shot_spans, shot_samples, args.engine, render_fps, scale, args.img_format, frames_dir, manifest_path, fast=args.fast, aa=args.aa)
     tail = run_blender_render(manifest_path, frames_dir)
     rendered_frames = collect_rendered_frames(frames_dir, manifest_path, tail)
     composite_and_encode(story, shot_spans, render_ranges, rendered_frames, mixed_wav, Path(args.out))
