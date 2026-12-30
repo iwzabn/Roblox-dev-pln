@@ -2508,10 +2508,10 @@ def _apply_workbench_shading(scene, scale_pct: int, fast_mode: bool = False, aa_
         ("show_shadows", not fast_mode),
         ("show_cavity", not fast_mode),
         ("cavity_type", "BOTH"),
-        ("cavity_ridge_factor", 1.15),
-        ("cavity_valley_factor", 1.05),
-        ("curvature_ridge_factor", 0.90),
-        ("curvature_valley_factor", 0.80),
+        ("cavity_ridge_factor", 1.55),
+        ("cavity_valley_factor", 1.45),
+        ("curvature_ridge_factor", 1.15),
+        ("curvature_valley_factor", 1.05),
         ("show_specular_highlight", not fast_mode),
     )
     for attr, val in settings:
