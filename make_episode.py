@@ -114,7 +114,7 @@ CameraId = Literal[
     "dutch_twist", "orbit_left", "orbit_right", "whip_pan",
     "title_wide", "montage_snap", "street_reveal",
 ]
-CastId = Literal["KAI", "NOVA", "JAX", "DOC", "TITAN", "ENTITY"]
+CastId = Literal["ZANE", "JAKE", "MAYA", "DOC", "TITAN", "ENTITY"]
 SlotId = Literal[
     "center", "left", "right", "window_outside", "titan_far",
     "back_center", "pod", "left_seat", "right_seat",
@@ -125,7 +125,7 @@ ActionId = Literal[
 ]
 EyeId = Literal["open", "worried", "happy", "shock", "angry", "smug"]
 EntityVariant = Literal["", "storm", "solar", "ocean", "crimson", "shadow"]
-SpeakerId = Literal["NARRATOR", "KAI", "NOVA", "JAX", "DOC"]
+SpeakerId = Literal["NARRATOR", "ZANE", "JAKE", "MAYA", "DOC"]
 BeatId = Literal["normal", "dramatic", "hype", "title", "list", "fast", "twist", "punchline", "shock"]
 SfxId = Literal[
     "", "whoosh", "boom", "thunder", "stone", "chime",
@@ -163,7 +163,7 @@ VOICE_PROFILES = {
             "punchline": ("-3%", "-2Hz"), "fast": ("+11%", "+0Hz"), "shock": ("+10%", "+4Hz"),
         },
     },
-    "KAI": {
+    "ZANE": {
         "edge_voices": ["en-US-BrianNeural", "en-US-AndrewNeural", "en-US-GuyNeural"],
         "kokoro_voice": "am_fenrir",
         "kokoro_speed": {"normal": 1.08, "shock": 1.15, "dramatic": 1.02, "punchline": 1.05},
@@ -172,7 +172,7 @@ VOICE_PROFILES = {
             "dramatic": ("+2%", "+2Hz"), "punchline": ("+4%", "+3Hz"),
         },
     },
-    "NOVA": {
+    "MAYA": {
         "edge_voices": ["en-US-AriaNeural", "en-US-AvaNeural", "en-US-JennyNeural", "en-US-EmmaNeural"],
         "kokoro_voice": "af_heart",
         "kokoro_speed": {"normal": 1.10, "shock": 1.15, "punchline": 1.12, "dramatic": 1.02},
@@ -181,7 +181,7 @@ VOICE_PROFILES = {
             "punchline": ("+10%", "+5Hz"), "dramatic": ("+2%", "+0Hz"),
         },
     },
-    "JAX": {
+    "JAKE": {
         "edge_voices": ["en-US-GuyNeural", "en-US-EricNeural", "en-US-RogerNeural"],
         "kokoro_voice": "am_puck",
         "kokoro_speed": {"normal": 1.10, "shock": 1.16, "punchline": 1.08},
@@ -194,11 +194,16 @@ VOICE_PROFILES = {
         "prosody": {"normal": ("-2%", "-4Hz"), "dramatic": ("-6%", "-6Hz"), "shock": ("+6%", "+0Hz")},
     },
 }
-SPEAKER_ALIASES = {"MIA": "NOVA", "LEO": "JAX", "SCIENTIST": "DOC", "TEACHER": "DOC"}
+SPEAKER_ALIASES = {
+    "KAI": "ZANE", "MAIN": "ZANE", "HERO": "ZANE",
+    "JAX": "JAKE", "LEO": "JAKE", "BESTFRIEND": "JAKE", "BEST_FRIEND": "JAKE", "FRIEND": "JAKE",
+    "NOVA": "MAYA", "MIA": "MAYA", "CRUSH": "MAYA", "GIRL": "MAYA",
+    "SCIENTIST": "DOC", "TEACHER": "DOC",
+}
 SPEAKER_COLORS = {
-    "KAI": (56, 214, 255),
-    "NOVA": (255, 110, 128),
-    "JAX": (255, 210, 51),
+    "ZANE": (150, 120, 255),
+    "MAYA": (255, 150, 190),
+    "JAKE": (255, 90, 90),
     "DOC": (122, 232, 180),
 }
 _KOKORO_PIPELINES: dict[str, object] = {}
@@ -398,10 +403,10 @@ def validate_and_normalize_story(story: dict) -> dict:
         for m in raw_cast:
             if not isinstance(m, dict):
                 continue
-            cid = str(m.get("id", "KAI")).strip().upper()
+            cid = str(m.get("id", "ZANE")).strip().upper()
             cid = SPEAKER_ALIASES.get(cid, cid)
             if cid not in VALID_CAST_IDS:
-                cid = "KAI"
+                cid = "ZANE"
             slot = str(m.get("slot", "center")).strip().lower()
             if slot not in VALID_SLOTS:
                 slot = "center"
@@ -454,15 +459,15 @@ def validate_and_normalize_story(story: dict) -> dict:
 # ---------- BUILT-IN TEST DEMO ----------
 def build_demo_story(quick_test: bool = False) -> dict:
     shots = [
-        {"room": "bedroom_window", "mood": "storm", "camera": "low_hero", "speaker": "NARRATOR", "beat": "dramatic", "sfx": "whoosh", "badge": "3:00 AM", "text": "The worst blackout in the city just hit your street.", "cast": [{"id": "KAI", "slot": "center", "action": "shock", "eyes": "shock"}]},
-        {"room": "bedroom_window", "mood": "storm", "camera": "closeup_face", "speaker": "NARRATOR", "beat": "fast", "text": "Your lamp blinks out. And your shadow stays standing.", "cast": [{"id": "KAI", "slot": "center", "action": "idle", "eyes": "worried"}]},
-        {"room": "bedroom_window", "mood": "storm", "camera": "over_shoulder", "speaker": "NARRATOR", "beat": "twist", "sfx": "thunder", "flash": True, "shake": True, "text": "Then something forty feet tall leans down past your window.", "cast": [{"id": "KAI", "slot": "left", "action": "shock", "eyes": "shock", "rot_z": 160}, {"id": "TITAN", "slot": "window_outside", "action": "loom", "eyes": "angry"}]},
-        {"room": "city_street", "mood": "gold_epic", "camera": "title_wide", "speaker": "NARRATOR", "beat": "title", "sfx": "boom", "title_card": "WHAT IF EVERY|SHADOW|OBEYED YOU?", "text": "What if every shadow in the world obeyed your voice?", "cast": [{"id": "KAI", "slot": "center", "action": "reach", "eyes": "open"}, {"id": "TITAN", "slot": "titan_far", "action": "loom", "eyes": "open"}]},
+        {"room": "bedroom_window", "mood": "storm", "camera": "low_hero", "speaker": "NARRATOR", "beat": "dramatic", "sfx": "whoosh", "badge": "3:00 AM", "text": "The worst blackout in the city just hit your street.", "cast": [{"id": "ZANE", "slot": "center", "action": "shock", "eyes": "shock"}]},
+        {"room": "bedroom_window", "mood": "storm", "camera": "closeup_face", "speaker": "NARRATOR", "beat": "fast", "text": "Your lamp blinks out. And your shadow stays standing.", "cast": [{"id": "ZANE", "slot": "center", "action": "idle", "eyes": "worried"}]},
+        {"room": "bedroom_window", "mood": "storm", "camera": "over_shoulder", "speaker": "NARRATOR", "beat": "twist", "sfx": "thunder", "flash": True, "shake": True, "text": "Then something forty feet tall leans down past your window.", "cast": [{"id": "ZANE", "slot": "left", "action": "shock", "eyes": "shock", "rot_z": 160}, {"id": "TITAN", "slot": "window_outside", "action": "loom", "eyes": "angry"}]},
+        {"room": "city_street", "mood": "gold_epic", "camera": "title_wide", "speaker": "NARRATOR", "beat": "title", "sfx": "boom", "title_card": "WHAT IF EVERY|SHADOW|OBEYED YOU?", "text": "What if every shadow in the world obeyed your voice?", "cast": [{"id": "ZANE", "slot": "center", "action": "reach", "eyes": "open"}, {"id": "TITAN", "slot": "titan_far", "action": "loom", "eyes": "open"}]},
         {"room": "alleyway", "mood": "night_neon", "camera": "montage_snap", "speaker": "NARRATOR", "beat": "list", "sfx": "whoosh", "text": "Storm clouds.", "cast": [{"id": "ENTITY", "variant": "storm", "slot": "center", "action": "float", "eyes": "angry"}]},
         {"room": "rooftop", "mood": "gold_epic", "camera": "montage_snap", "speaker": "NARRATOR", "beat": "list", "sfx": "whoosh", "text": "Solar flares.", "cast": [{"id": "ENTITY", "variant": "solar", "slot": "center", "action": "float", "eyes": "open"}]},
         {"room": "subway_platform", "mood": "lab_alert", "camera": "dutch_twist", "speaker": "NARRATOR", "beat": "twist", "sfx": "boom", "shake": True, "text": "Every towering silhouette kneeling in silence before sunrise.", "cast": [{"id": "ENTITY", "variant": "crimson", "slot": "left", "action": "float", "eyes": "open"}, {"id": "ENTITY", "variant": "shadow", "slot": "right", "action": "float", "eyes": "open"}]},
-        {"room": "city_street", "mood": "morning", "camera": "street_reveal", "speaker": "NARRATOR", "beat": "punchline", "sfx": "ding", "music_cut": True, "text": "Until morning hits... and they forget to park.", "cast": [{"id": "KAI", "slot": "center", "action": "wave", "eyes": "happy"}]},
-        {"room": "city_street", "mood": "morning", "camera": "closeup_face", "speaker": "NOVA", "beat": "punchline", "sfx": "pop", "text": "Kai! Why is a skyscraper standing in my driveway?", "cast": [{"id": "NOVA", "slot": "left", "action": "shock", "eyes": "shock"}, {"id": "KAI", "slot": "right", "action": "idle", "eyes": "smug"}]},
+        {"room": "city_street", "mood": "morning", "camera": "street_reveal", "speaker": "NARRATOR", "beat": "punchline", "sfx": "ding", "music_cut": True, "text": "Until morning hits... and they forget to park.", "cast": [{"id": "ZANE", "slot": "center", "action": "wave", "eyes": "happy"}]},
+        {"room": "city_street", "mood": "morning", "camera": "closeup_face", "speaker": "MAYA", "beat": "punchline", "sfx": "pop", "text": "Zane! Why is a skyscraper standing in my driveway?", "cast": [{"id": "MAYA", "slot": "left", "action": "shock", "eyes": "shock"}, {"id": "ZANE", "slot": "right", "action": "idle", "eyes": "smug"}]},
     ]
     if quick_test:
         shots = shots[:4]
@@ -513,9 +518,9 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
 
     acts = [
         ("Act 1: Cold Open Hook & Title Drop", "Drop into second-person present tense, escalate in storm/night_neon, reveal TITAN/ENTITY, hit title_card with camera='title_wide' and sfx='boom', do a list montage, snap to morning with music_cut=true."),
-        ("Act 2: Testing the Rules & Escalation", "KAI tests rules in classroom, lab_interior, alleyway, subway_platform, and city_street with NOVA and JAX. No title_card."),
+        ("Act 2: Testing the Rules & Escalation", "ZANE (the main character) tests rules in classroom, hallway, lab_interior, alleyway, subway_platform, and city_street with his best friend JAKE and his crush MAYA. No title_card."),
         ("Act 3: Midpoint Twist & Stakes Spike", "DOC warns of real danger, TITAN or ENTITY returns under lab_alert/storm/sunset lighting. No title_card."),
-        ("Act 4: Climax, Payoff & Final Joke", "KAI, NOVA, and JAX solve the crisis on rooftop/city_street in gold_epic, ending with a morning joke. No title_card."),
+        ("Act 4: Climax, Payoff & Final Joke", "ZANE, JAKE, and MAYA solve the crisis on rooftop/city_street in gold_epic, ending with a morning joke. No title_card."),
     ]
     all_shots: list[dict] = []
     recap, last_context = "", ""
@@ -524,7 +529,10 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
             f"Write {act_name} ({act_idx}/4) for an original 'What If...' 3D animated YouTube story about: '{topic}'.\n"
             f"Goal: {act_goal}\nTarget: ~{words_per_act} words, {shots_lo}-{shots_hi} shots.\n"
             f"Last scene: {last_context or 'Opening scene'}\nRecap: {recap or 'None'}\n"
-            "Keep sentences short, visual, kid/teen-friendly. Vary room/camera every 1-2 shots."
+            "Keep sentences short, visual, kid/teen-friendly. Vary room/camera every 1-2 shots.\n"
+            "LOCKED RECURRING CAST (use these exact ids in every story, never invent new main characters): "
+            "ZANE is the main character, JAKE is his best friend, MAYA is his crush. "
+            "DOC, TITAN and ENTITY are optional supporting roles. Give each of the three a distinct voice and reaction."
         )
         dicts: list[dict] = []
         last_err: Exception | None = None
@@ -698,8 +706,8 @@ def _synth_espeak(text: str, speaker: str, out_wav: Path) -> np.ndarray:
     exe = shutil.which("espeak-ng") or shutil.which("espeak")
     if not exe:
         raise RuntimeError("Neither espeak-ng nor espeak is installed.")
-    pitch_map = {"NARRATOR": "45", "KAI": "58", "NOVA": "72", "JAX": "54", "DOC": "38"}
-    rate_map = {"NARRATOR": "175", "KAI": "182", "NOVA": "185", "JAX": "185", "DOC": "162"}
+    pitch_map = {"NARRATOR": "45", "ZANE": "58", "MAYA": "72", "JAKE": "54", "DOC": "38"}
+    rate_map = {"NARRATOR": "175", "ZANE": "182", "MAYA": "185", "JAKE": "185", "DOC": "162"}
     sp = resolve_speaker(speaker)
     tmp_wav = out_wav.with_suffix(".espeak.wav")
     try:
@@ -859,9 +867,9 @@ def run_voice_test(narrator_voice: str = "") -> Path:
     auditions = [
         ("NARRATOR", "am_michael", 1.08, "The worst blackout in the city just hit your street. Then your shadow stayed standing."),
         ("NARRATOR", "am_adam", 1.08, "The worst blackout in the city just hit your street. Then your shadow stayed standing."),
-        ("KAI", "am_fenrir", 1.08, "Wait a second... did the shadows on the sidewalk just move when I blinked?"),
-        ("NOVA", "af_heart", 1.10, "Kai! Why is a forty-foot skyscraper standing right inside my driveway?"),
-        ("JAX", "am_puck", 1.10, "Bro, no way! Tell them to do a backflip right now!"),
+        ("ZANE", "am_fenrir", 1.08, "Wait a second... did the shadows on the sidewalk just move when I blinked?"),
+        ("MAYA", "af_heart", 1.10, "Zane! Why is a forty-foot skyscraper standing right inside my driveway?"),
+        ("JAKE", "am_puck", 1.10, "Bro, no way! Tell them to do a backflip right now!"),
         ("DOC", "am_onyx", 0.98, "Whatever you do before sunrise, do not speak another word out loud."),
     ]
     override = str(narrator_voice or "").strip()

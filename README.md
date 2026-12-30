@@ -40,6 +40,30 @@ rather than flat panels.
 Tune it in `_MOOD_GRADE_PARAMS` in `make_episode.py` (`gamma`, `sat`, `contrast`,
 `vig_strength`) and `MOOD_PRESETS` in `blender_scene.py` (`exposure`, `sky`).
 
+## Locked main cast
+
+Every video uses the same three recurring characters. Their looks never change, and
+old names still work as aliases so existing episodes pick up the new cast.
+
+| Name | Role | Look | Old names |
+|------|------|------|-----------|
+| **ZANE** | Main character | Black "PRO" tee, bare forearms, rainbow glitch streaks, antlers | KAI, MAIN, HERO |
+| **JAKE** | Best friend | Blond quiff, sunglasses, red hoodie with white drawstrings and black chest print | JAX, LEO, FRIEND |
+| **MAYA** | Crush | Long brown hair, pink clips, pink cami, gold heart necklace, white cargo pants | NOVA, MIA, CRUSH |
+
+`DOC`, `TITAN` and `ENTITY` remain as optional supporting roles. The story generator
+prompt tells Gemini to use exactly these ids in every story, so new videos keep the
+same cast and the same voices.
+
+## Realistic sets
+
+Hallway and classroom were rebuilt to match a real school: teal lockers with louvre
+vents, handles and number plates, a blue wall band with white trim, glossy tile with
+yellow floor markers, framed ceiling light panels, posters and a bulletin board;
+classroom has a warm plank floor, wainscot, whiteboard with marker tray, daylight
+windows with sills, cubbies and ceiling panels. The bedroom is now a warm wood room
+instead of dark navy.
+
 ## Characters that actually speak
 
 The mouth used to be a four-state switch (closed / open / shock / smile) driven by

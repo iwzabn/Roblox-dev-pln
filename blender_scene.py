@@ -721,8 +721,11 @@ def create_empty(name: str, location=(0.0, 0.0, 0.0), col=None, parent=None):
 # LOCKED RECURRING CHARACTER DEFINITIONS (100% consistent across all episodes)
 # ---------------------------------------------------------------------------
 CHAR_ALIASES = {
-    "MIA": "NOVA",
-    "LEO": "JAX",
+    # Locked main cast. Old names map onto the new three so every existing
+    # episode keeps rendering with the same consistent characters.
+    "KAI": "ZANE", "MAIN": "ZANE", "HERO": "ZANE",
+    "JAX": "JAKE", "LEO": "JAKE", "BESTFRIEND": "JAKE", "BEST_FRIEND": "JAKE", "FRIEND": "JAKE",
+    "NOVA": "MAYA", "MIA": "MAYA", "CRUSH": "MAYA", "GIRL": "MAYA",
     "SCIENTIST": "DOC",
     "TEACHER": "DOC",
     "GIANT": "TITAN",
@@ -731,56 +734,61 @@ CHAR_ALIASES = {
 }
 
 CHARACTER_DEFS = {
-    "KAI": {
+    # ---- MAIN CHARACTER: Zane (black PRO tee, rainbow glitch streaks, antlers) ----
+    "ZANE": {
         "scale": 1.0,
-        "skin": "#F2C3A0",
-        "hair": "#3B2820",
-        "hair_style": "spiky_goggles",
-        "goggle_lens": "#FFC928",
-        "goggle_frame": "#1B2A3B",
-        "torso": "#0F8EA8",         # Signature electric-teal zip hoodie
-        "torso_accent": "#16263B",  # Deep navy collar/pocket
-        "sleeve": "#16263B",
-        "emblem": "#FFD233",        # Bright gold diamond badge
-        "pants": "#252B36",
-        "shoe": "#EEF3F8",
-        "shoe_trim": "#0FB5CE",
-        "eye_color": "#2E86FF",
-        "brow_color": "#2E1D16",
-        "accessory": "hoodie",
+        "skin": "#F4D3B2",
+        "hair": "#1A1620",
+        "hair_style": "glitch_antlers",
+        "streaks": ["#FF2D55", "#2DE86B", "#2D8CFF", "#FFD60A"],
+        "antler": "#2A2A22",
+        "torso": "#25262B",
+        "torso_accent": "#F6F6F6",   # white "PRO" tag
+        "sleeve": "#25262B",
+        "emblem": "#F6F6F6",
+        "pants": "#1D1E23",
+        "shoe": "#15161A",
+        "shoe_trim": "#F6F6F6",
+        "eye_color": "#3A2A22",
+        "brow_color": "#1A1620",
+        "accessory": "pro_tee",
+        "cuff": "#F4D3B2",
     },
-    "NOVA": {
-        "scale": 0.96,
-        "skin": "#F5CBB0",
-        "hair": "#7B3A24",
-        "hair_style": "bob_clip",
-        "clip_color": "#FFD83D",
-        "torso": "#E04F5F",         # Coral-red varsity jacket
-        "torso_accent": "#F4EFE6",  # Cream collar/stripe
-        "sleeve": "#F4EFE6",
-        "emblem": "#FFD83D",
-        "pants": "#2B3F5E",
-        "shoe": "#F4EFE6",
-        "shoe_trim": "#E04F5F",
-        "eye_color": "#1FA89A",
-        "brow_color": "#5A2918",
-        "accessory": "varsity",
+    # ---- BEST FRIEND: Jake (blond swoop, sunglasses, red hoodie) ----
+    "JAKE": {
+        "scale": 1.03,
+        "skin": "#F0C8A4",
+        "hair": "#EBD28E",
+        "hair_style": "blond_shades",
+        "shades": "#0E0E12",
+        "torso": "#E23B3F",
+        "torso_accent": "#F4F4F4",   # white drawstrings
+        "sleeve": "#E23B3F",
+        "emblem": "#15161A",         # black chest print
+        "pants": "#23262E",
+        "shoe": "#F4F4F4",
+        "shoe_trim": "#E23B3F",
+        "eye_color": "#3A2A22",
+        "brow_color": "#B89A52",
+        "accessory": "hoodie_print",
     },
-    "JAX": {
-        "scale": 1.02,
-        "skin": "#D69E76",
-        "hair": "#1E1A1E",
-        "hair_style": "curly",
-        "torso": "#E5A92A",         # Mustard-gold bomber jacket
-        "torso_accent": "#282C34",
-        "sleeve": "#282C34",
-        "emblem": "#FFFFFF",
-        "pants": "#2E323A",
-        "shoe": "#2B2F38",
-        "shoe_trim": "#E84848",
-        "eye_color": "#6E472B",
-        "brow_color": "#1A161A",
-        "accessory": "bomber",
+    # ---- CRUSH: Maya (long brown hair, pink clips, pink top, white cargo pants) ----
+    "MAYA": {
+        "scale": 0.97,
+        "skin": "#C98E68",
+        "hair": "#6B4130",
+        "hair_style": "long_clips",
+        "clip_color": "#F7A8C0",
+        "torso": "#F6D4DC",
+        "torso_accent": "#F2B5C4",
+        "sleeve": "#C98E68",         # bare arms (top has thin straps)
+        "emblem": "#F2C14E",         # gold heart necklace
+        "pants": "#F3F0E8",
+        "shoe": "#C98E68",           # barefoot like the reference render
+        "shoe_trim": "#C98E68",
+        "eye_color": "#3A2418",
+        "brow_color": "#4A2C1E",
+        "accessory": "cami_cargo",
     },
     "DOC": {
         "scale": 1.06,
@@ -844,9 +852,9 @@ ENTITY_VARIANTS = {
 
 
 def resolve_char_id(raw_id) -> str:
-    cid = str(raw_id or "KAI").upper().strip()
+    cid = str(raw_id or "ZANE").upper().strip()
     cid = CHAR_ALIASES.get(cid, cid)
-    return cid if cid in CHARACTER_DEFS else "KAI"
+    return cid if cid in CHARACTER_DEFS else "ZANE"
 
 
 def build_character_rig(name: str, char_id: str, variant: str = ""):
@@ -926,6 +934,31 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
         create_box(f"{name}_shirt_in", (0.24, 0.04, 0.68), (0.0, -0.19, 0.41), m_accent, col, bevel=0.01, parent=body)
         create_box(f"{name}_coat_tail", (0.71, 0.40, 0.34), (0.0, 0.0, -0.08), m_torso, col, bevel=0.03, parent=body)
         create_box(f"{name}_tie", (0.07, 0.03, 0.36), (0.0, -0.205, 0.44), m_black, col, bevel=0.01, parent=body)
+    elif acc == "pro_tee":
+        # Zane: black tee with a white "PRO" name tag, faint seam line like the reference
+        create_box(f"{name}_tag", (0.30, 0.035, 0.10), (0.0, -0.200, 0.55), m_accent, col, bevel=0.012, parent=body)
+        create_box(f"{name}_tag_t1", (0.05, 0.03, 0.055), (-0.08, -0.220, 0.55), m_black, col, bevel=0.004, parent=body)
+        create_box(f"{name}_tag_t2", (0.05, 0.03, 0.055), (0.0, -0.220, 0.55), m_black, col, bevel=0.004, parent=body)
+        create_box(f"{name}_tag_t3", (0.05, 0.03, 0.055), (0.08, -0.220, 0.55), m_black, col, bevel=0.004, parent=body)
+        create_box(f"{name}_seam", (0.68, 0.39, 0.014), (0.0, 0.0, 0.27), m_pants, col, bevel=0.003, parent=body)
+    elif acc == "hoodie_print":
+        # Jake: red hoodie, white drawstrings, black chest print
+        create_box(f"{name}_pocket", (0.46, 0.05, 0.20), (0.0, -0.195, 0.16), m_torso, col, bevel=0.02, parent=body)
+        create_box(f"{name}_hood", (0.54, 0.36, 0.14), (0.0, 0.05, 0.80), m_torso, col, bevel=0.05, parent=body)
+        create_box(f"{name}_draw_l", (0.03, 0.03, 0.26), (-0.09, -0.20, 0.64), m_accent, col, bevel=0.008, parent=body)
+        create_box(f"{name}_draw_r", (0.03, 0.03, 0.26), (0.09, -0.20, 0.64), m_accent, col, bevel=0.008, parent=body)
+        for i, (px, pw) in enumerate([(-0.20, 0.07), (-0.10, 0.05), (0.0, 0.08), (0.11, 0.05), (0.21, 0.07)]):
+            create_box(f"{name}_print_{i}", (pw, 0.03, 0.045), (px, -0.205, 0.44), m_emblem, col, bevel=0.006, parent=body)
+        create_box(f"{name}_print_u", (0.44, 0.03, 0.022), (0.0, -0.205, 0.385), m_emblem, col, bevel=0.005, parent=body)
+    elif acc == "cami_cargo":
+        # Maya: pink cami with straps + gold heart necklace; cargo pockets on the pants
+        create_box(f"{name}_cami_trim", (0.69, 0.39, 0.07), (0.0, 0.0, 0.73), m_accent, col, bevel=0.015, parent=body)
+        create_box(f"{name}_neck_skin", (0.50, 0.04, 0.16), (0.0, -0.196, 0.70), m_skin, col, bevel=0.02, parent=body)
+        for sx in (-0.17, 0.17):
+            create_box(f"{name}_strap_{sx}", (0.045, 0.40, 0.20), (sx, 0.0, 0.76), m_accent, col, bevel=0.01, parent=body)
+        create_box(f"{name}_heart", (0.06, 0.03, 0.06), (0.0, -0.215, 0.56), m_emblem, col, bevel=0.012, parent=body, rotation=(0.0, math.pi / 4.0, 0.0))
+        create_box(f"{name}_chain", (0.16, 0.025, 0.012), (0.0, -0.205, 0.63), m_emblem, col, bevel=0.004, parent=body)
+        create_box(f"{name}_waist", (0.70, 0.40, 0.06), (0.0, 0.0, 0.07), m_pants, col, bevel=0.015, parent=body)
     elif acc in ("titan", "entity"):
         create_box(f"{name}_core", (0.14, 0.05, 0.56), (0.0, -0.20, 0.42), m_emblem, col, bevel=0.02, parent=body)
         create_box(f"{name}_pauldron_l", (0.34, 0.44, 0.20), (-0.48, 0.0, 0.72), m_accent, col, bevel=0.04, parent=body, rotation=(0.0, -0.22, 0.0))
@@ -941,6 +974,9 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
         arm_p = create_empty(f"{name}_arm_{side}", (sx, 0.0, 0.68), col=col, parent=body)
         create_box(f"{name}_armbox_{side}", (0.25, 0.26, 0.62), (0.0, 0.0, 0.0), m_sleeve, col, bevel=0.04, pivot_offset=(0.0, 0.0, -0.25), parent=arm_p)
         create_box(f"{name}_hand_{side}", (0.21, 0.21, 0.18), (0.0, 0.0, -0.63), m_skin, col, bevel=0.04, parent=arm_p)
+        if base_def.get("cuff"):
+            # Zane's forearms are bare skin below a short black sleeve, like the reference
+            create_box(f"{name}_forearm_{side}", (0.25, 0.26, 0.30), (0.0, 0.0, -0.40), m_skin, col, bevel=0.04, parent=arm_p)
         arms[side] = arm_p
 
     # Legs (hip pivot on root at z=0.88, with true knee pivots!)
@@ -974,6 +1010,42 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
         for gx in (-0.14, 0.14):
             create_cylinder(f"{name}_gring_{gx}", 0.105, 0.08, (gx, -0.30, 0.51), m_gframe, col, segs=16, parent=head_p, rotation=(math.pi / 2.0, 0.0, 0.0))
             create_cylinder(f"{name}_glens_{gx}", 0.080, 0.09, (gx, -0.31, 0.51), m_glens, col, segs=16, parent=head_p, rotation=(math.pi / 2.0, 0.0, 0.0))
+    elif hs == "glitch_antlers":
+        # Zane: dark base, rainbow glitch streaks swept forward, two branching antlers
+        create_box(f"{name}_hcap", (0.68, 0.62, 0.22), (0.0, 0.03, 0.54), m_hair, col, bevel=0.07, parent=head_p)
+        create_box(f"{name}_hback", (0.66, 0.20, 0.40), (0.0, 0.22, 0.36), m_hair, col, bevel=0.06, parent=head_p)
+        for i, (tx, tz, ry, ci) in enumerate([(-0.22, 0.66, -0.45, 0), (-0.08, 0.71, -0.15, 1), (0.08, 0.72, 0.15, 2), (0.22, 0.67, 0.45, 3)]):
+            m_st = make_mat(f"{name}_streak_{i}", base_def["streaks"][ci], roughness=0.3, emission=0.35)
+            create_box(f"{name}_streak_{i}", (0.15, 0.30, 0.17), (tx, -0.08, tz), m_st, col, bevel=0.035, parent=head_p, rotation=(-0.35, ry, 0.0))
+        m_ant = make_mat(f"{name}_antler", base_def["antler"], roughness=0.5)
+        for sd in (-1.0, 1.0):
+            create_box(f"{name}_ant_main_{sd}", (0.07, 0.07, 0.52), (sd * 0.28, 0.06, 0.92), m_ant, col, bevel=0.02, parent=head_p, rotation=(0.0, sd * 0.30, 0.0))
+            create_box(f"{name}_ant_b1_{sd}", (0.06, 0.06, 0.28), (sd * 0.40, 0.06, 1.00), m_ant, col, bevel=0.02, parent=head_p, rotation=(0.0, sd * 0.85, 0.0))
+            create_box(f"{name}_ant_b2_{sd}", (0.06, 0.06, 0.24), (sd * 0.33, 0.06, 1.12), m_ant, col, bevel=0.02, parent=head_p, rotation=(0.0, sd * 0.25, 0.0))
+            create_box(f"{name}_ant_tip_{sd}", (0.05, 0.05, 0.20), (sd * 0.47, 0.06, 1.16), m_ant, col, bevel=0.015, parent=head_p, rotation=(0.0, sd * 0.55, 0.0))
+    elif hs == "blond_shades":
+        # Jake: swept-up blond quiff and dark sunglasses
+        create_box(f"{name}_hcap", (0.68, 0.62, 0.22), (0.0, 0.03, 0.54), m_hair, col, bevel=0.07, parent=head_p)
+        create_box(f"{name}_hback", (0.66, 0.20, 0.42), (0.0, 0.22, 0.35), m_hair, col, bevel=0.06, parent=head_p)
+        create_box(f"{name}_quiff", (0.40, 0.34, 0.24), (0.06, -0.06, 0.70), m_hair, col, bevel=0.07, parent=head_p, rotation=(-0.25, 0.18, 0.12))
+        create_box(f"{name}_quiff2", (0.22, 0.24, 0.20), (-0.16, -0.10, 0.66), m_hair, col, bevel=0.05, parent=head_p, rotation=(-0.30, -0.25, -0.1))
+        create_box(f"{name}_fringe", (0.26, 0.10, 0.12), (-0.18, -0.29, 0.52), m_hair, col, bevel=0.03, parent=head_p, rotation=(0.0, 0.0, 0.25))
+        m_sh = make_mat(f"{name}_shades", base_def["shades"], roughness=0.08)
+        for gx in (-0.15, 0.15):
+            create_box(f"{name}_lens_{gx}", (0.22, 0.05, 0.15), (gx, -0.312, 0.34), m_sh, col, bevel=0.035, parent=head_p)
+        create_box(f"{name}_sh_bridge", (0.09, 0.05, 0.03), (0.0, -0.312, 0.37), m_sh, col, bevel=0.01, parent=head_p)
+        create_box(f"{name}_sh_arm", (0.66, 0.06, 0.03), (0.0, -0.05, 0.37), m_sh, col, bevel=0.01, parent=head_p)
+    elif hs == "long_clips":
+        # Maya: long brown hair falling past the shoulders with a centre part and two pink clips
+        m_clip = make_mat(f"{name}_clip", base_def["clip_color"], roughness=0.22, emission=0.25)
+        create_box(f"{name}_hcap", (0.70, 0.64, 0.26), (0.0, 0.02, 0.54), m_hair, col, bevel=0.08, parent=head_p)
+        create_box(f"{name}_hlong_l", (0.15, 0.40, 0.86), (-0.325, 0.05, 0.05), m_hair, col, bevel=0.05, parent=head_p)
+        create_box(f"{name}_hlong_r", (0.15, 0.40, 0.86), (0.325, 0.05, 0.05), m_hair, col, bevel=0.05, parent=head_p)
+        create_box(f"{name}_hback", (0.72, 0.22, 1.00), (0.0, 0.24, -0.02), m_hair, col, bevel=0.06, parent=head_p)
+        create_box(f"{name}_part_l", (0.30, 0.12, 0.20), (-0.20, -0.27, 0.52), m_hair, col, bevel=0.04, parent=head_p, rotation=(0.0, 0.0, -0.25))
+        create_box(f"{name}_part_r", (0.30, 0.12, 0.20), (0.20, -0.27, 0.52), m_hair, col, bevel=0.04, parent=head_p, rotation=(0.0, 0.0, 0.25))
+        for sd in (-1.0, 1.0):
+            create_box(f"{name}_clip_{sd}", (0.15, 0.05, 0.07), (sd * 0.20, -0.30, 0.50), m_clip, col, bevel=0.015, parent=head_p, rotation=(0.0, 0.0, sd * 0.45))
     elif hs == "bob_clip":
         m_clip = make_mat(f"{name}_clip", base_def["clip_color"], roughness=0.22, emission=0.25)
         create_box(f"{name}_hcap", (0.70, 0.64, 0.26), (0.0, 0.02, 0.54), m_hair, col, bevel=0.08, parent=head_p)
@@ -1276,17 +1348,20 @@ def _add_skyline(col, prefix: str, y_min: float, y_max: float, x_span: float, co
 
 def build_bedroom_window():
     col = make_collection("room_bedroom_window")
-    m_floor = make_mat("br_floor", "#5A4435", roughness=0.45)
-    m_wall = make_mat("br_wall", "#3C4E6D", roughness=0.58)
+    m_floor = make_mat("br_floor", "#B98A57", roughness=0.30)
+    m_wall = make_mat("br_wall", "#BFD6EE", roughness=0.60)
     m_trim = make_mat("br_trim", "#E6ECF5", roughness=0.35)
-    m_bed = make_mat("br_bed", "#3B82C4", roughness=0.55)
-    m_wood = make_mat("br_wood", "#6D4C35", roughness=0.45)
+    m_bed = make_mat("br_bed", "#4C8FD6", roughness=0.55)
+    m_wood = make_mat("br_wood", "#A8744A", roughness=0.40)
     m_glow = make_mat("br_mon", "#4AE8FF", roughness=0.15, emission=3.5)
     m_lamp = make_mat("br_lamp", "#FFD966", roughness=0.2, emission=4.0)
     m_moon = make_mat("br_moon", "#DCEEFF", roughness=0.15, emission=4.5)
     m_glass = make_mat("br_glass", "#7EC8FF", roughness=0.1, alpha=0.12)
 
     create_box("br_floor", (14.0, 14.0, 0.2), (0.0, 0.0, -0.1), m_floor, col, bevel=0.01)
+    m_plank = make_mat("br_plank", "#A27547", roughness=0.35)
+    for fx in range(-6, 7, 2):
+        create_box(f"br_plank_{fx}", (0.03, 13.5, 0.012), (fx, 0.0, 0.006), m_plank, col, bevel=0.0)
     create_box("br_wall_l", (0.3, 12.0, 6.2), (-5.5, 0.5, 3.1), m_wall, col, bevel=0.02)
     create_box("br_wall_r", (0.3, 12.0, 6.2), (5.5, 0.5, 3.1), m_wall, col, bevel=0.02)
     create_box("br_ceil", (14.0, 12.0, 0.3), (0.0, 0.5, 6.1), m_wall, col, bevel=0.02)
@@ -1312,8 +1387,8 @@ def build_bedroom_window():
     create_cylinder("br_lpole", 0.04, 0.42, (4.35, 2.5, 1.38), m_trim, col, segs=10)
     create_sphere("br_lbulb", 0.20, (4.35, 2.5, 1.62), m_lamp, col, segs=12, rings=8)
     # Lightweight dressing: curtains, rug, framed poster, baseboard, bedside alarm clock
-    m_curt = make_mat("br_curt", "#283856", roughness=0.72, pattern="fabric")
-    m_rug = make_mat("br_rug", "#2D6A8A", roughness=0.75, pattern="fabric")
+    m_curt = make_mat("br_curt", "#E9B8C8", roughness=0.72, pattern="fabric")
+    m_rug = make_mat("br_rug", "#F2D9A6", roughness=0.75, pattern="fabric")
     m_poster = make_mat("br_poster", "#FF7B54", roughness=0.4, pattern="scanlines")
     m_clock = make_mat("br_mon_clk", "#4AE8FF", roughness=0.15, emission=3.2, pattern="scanlines")
     for sx in (-3.05, 3.05):
@@ -1437,82 +1512,174 @@ def build_lab_interior():
 
 
 def build_classroom():
+    """Realistic classroom: warm wood floor, painted wall with wainscot, whiteboard,
+    big daylight windows, student desks, posters, cubbies and ceiling panels."""
     col = make_collection("room_classroom")
-    m_floor = make_mat("cl_floor", "#9C764D", roughness=0.45)
-    m_wall = make_mat("cl_wall", "#D5CCB8", roughness=0.6)
-    m_board = make_mat("cl_board", "#245C46", roughness=0.5)
-    m_frame = make_mat("cl_frame", "#6E4B2E", roughness=0.45)
-    m_desk = make_mat("cl_desk", "#B5824C", roughness=0.42)
-    m_leg = make_mat("cl_leg", "#3A4250", roughness=0.35, metallic=0.4)
-    m_sky = make_mat("cl_sky", "#8DD0FF", roughness=0.15, emission=2.6)
+    m_floor = make_mat("cl_floor", "#C99660", roughness=0.30)
+    m_plank = make_mat("cl_plank", "#A7794A", roughness=0.35)
+    m_wall = make_mat("cl_wall", "#FFE9B8", roughness=0.62)
+    m_wain = make_mat("cl_wain", "#3A8EE0", roughness=0.42)
+    m_trim = make_mat("cl_trim", "#FAF7EF", roughness=0.45)
+    m_board = make_mat("cl_board", "#F8FAFC", roughness=0.18, emission=0.25)
+    m_frame = make_mat("cl_frame", "#8A8F98", roughness=0.35, metallic=0.4)
+    m_desk = make_mat("cl_desk", "#D9A566", roughness=0.40)
+    m_leg = make_mat("cl_leg", "#4A5668", roughness=0.30, metallic=0.4)
+    m_chair = make_mat("cl_chair", "#2FB5A8", roughness=0.35)
+    m_sky = make_mat("cl_sky", "#BFE6FF", roughness=0.12, emission=3.0)
+    m_sill = make_mat("cl_sill", "#F7F4EC", roughness=0.4)
     m_note = make_mat("cl_note", "#FFE47A", roughness=0.45)
+    m_ceil = make_mat("cl_ceil", "#F4F1E8", roughness=0.7)
+    m_light = make_mat("cl_light", "#FFFDF0", roughness=0.15, emission=4.0)
+    m_cub = make_mat("cl_cub", "#E8B14A", roughness=0.45)
+    m_pink = make_mat("cl_pink", "#FF7AA8", roughness=0.5)
+    m_blue = make_mat("cl_blue", "#4DA3FF", roughness=0.5)
+    m_red = make_mat("cl_red", "#E5484D", roughness=0.5, pattern="fabric")
 
     create_box("cl_floor", (14.0, 14.0, 0.2), (0.0, 1.0, -0.1), m_floor, col, bevel=0.01)
+    for fx in range(-6, 7, 2):
+        create_box(f"cl_plank_{fx}", (0.03, 13.5, 0.012), (fx, 1.0, 0.006), m_plank, col, bevel=0.0)
     create_box("cl_bw", (14.0, 0.3, 5.4), (0.0, 5.2, 2.7), m_wall, col, bevel=0.02)
     create_box("cl_rw", (0.3, 14.0, 5.4), (6.0, 1.0, 2.7), m_wall, col, bevel=0.02)
     create_box("cl_lw", (0.3, 14.0, 5.4), (-6.0, 1.0, 2.7), m_wall, col, bevel=0.02)
-    create_box("cl_ceil", (14.0, 14.0, 0.3), (0.0, 1.0, 5.35), m_wall, col, bevel=0.02)
-    create_box("cl_bf", (5.8, 0.18, 2.25), (0.0, 5.02, 2.85), m_frame, col, bevel=0.03)
-    create_box("cl_b", (5.45, 0.08, 1.92), (0.0, 4.96, 2.85), m_board, col, bevel=0.01)
+    create_box("cl_ceil", (14.0, 14.0, 0.3), (0.0, 1.0, 5.35), m_ceil, col, bevel=0.02)
+    # wainscot band + rail on three walls
+    create_box("cl_wain_b", (13.8, 0.10, 1.05), (0.0, 5.02, 0.55), m_wain, col, bevel=0.01)
+    create_box("cl_wain_r", (0.10, 13.8, 1.05), (5.82, 1.0, 0.55), m_wain, col, bevel=0.01)
+    create_box("cl_rail_b", (13.8, 0.12, 0.08), (0.0, 5.0, 1.12), m_trim, col, bevel=0.005)
+    create_box("cl_rail_r", (0.12, 13.8, 0.08), (5.80, 1.0, 1.12), m_trim, col, bevel=0.005)
+    # whiteboard with tray
+    create_box("cl_bf", (5.8, 0.18, 2.25), (0.0, 5.0, 2.85), m_frame, col, bevel=0.03)
+    create_box("cl_b", (5.45, 0.08, 1.92), (0.0, 4.94, 2.85), m_board, col, bevel=0.01)
+    create_box("cl_tray", (5.5, 0.22, 0.07), (0.0, 4.86, 1.88), m_frame, col, bevel=0.01)
+    for i, bx in enumerate((-1.8, -0.6, 0.7)):
+        create_box(f"cl_marker_{i}", (0.28, 0.05, 0.05), (bx, 4.84, 1.93), [m_red, m_blue, m_chair][i], col, bevel=0.01)
+    # big daylight windows with frames + sills on the left wall
     for wy in (0.5, 3.0):
-        create_box(f"cl_win_{wy}", (0.14, 1.85, 2.4), (-5.82, wy, 2.8), m_sky, col, bevel=0.02)
-    create_box("cl_cork", (1.8, 0.10, 1.35), (4.2, 5.0, 2.75), m_frame, col, bevel=0.02)
-    create_box("cl_n1", (0.52, 0.04, 0.62), (3.85, 4.93, 2.85), m_note, col, bevel=0.005)
+        create_box(f"cl_winf_{wy}", (0.16, 2.05, 2.6), (-5.84, wy, 2.8), m_trim, col, bevel=0.02)
+        create_box(f"cl_win_{wy}", (0.14, 1.85, 2.4), (-5.80, wy, 2.8), m_sky, col, bevel=0.02)
+        create_box(f"cl_mull_{wy}", (0.17, 0.05, 2.4), (-5.78, wy, 2.8), m_trim, col, bevel=0.005)
+        create_box(f"cl_sill_{wy}", (0.34, 2.2, 0.08), (-5.70, wy, 1.46), m_sill, col, bevel=0.01)
+    # bulletin board + posters on the right wall
+    create_box("cl_cork", (0.08, 2.4, 1.35), (5.84, 2.6, 2.75), m_desk, col, bevel=0.02)
+    for i, (py, pz, pm) in enumerate([(1.8, 3.0, m_note), (2.4, 2.5, m_pink), (3.0, 3.0, m_blue), (3.5, 2.55, m_note)]):
+        create_box(f"cl_n_{i}", (0.04, 0.42, 0.50), (5.80, py, pz), pm, col, bevel=0.005)
+    # desks + chairs
     for dx in (-1.45, 1.45):
         for dy in (0.05, 2.4):
             create_box(f"cl_dtop_{dx}_{dy}", (1.55, 0.82, 0.10), (dx, dy - 0.58, 1.06), m_desk, col, bevel=0.025)
             for lx in (-0.65, 0.65):
                 create_box(f"cl_dleg_{dx}_{dy}_{lx}", (0.07, 0.65, 1.02), (dx + lx, dy - 0.58, 0.52), m_leg, col, bevel=0.01)
-            create_box(f"cl_ch_{dx}_{dy}", (0.72, 0.65, 0.10), (dx, dy + 0.08, 0.44), m_leg, col, bevel=0.025)
-            create_box(f"cl_cb_{dx}_{dy}", (0.72, 0.09, 0.62), (dx, dy + 0.36, 0.78), m_leg, col, bevel=0.02)
-    # Lightweight dressing: wall clock, chalk tray, podium, pennant strip & desk book stacks
+            create_box(f"cl_ch_{dx}_{dy}", (0.72, 0.65, 0.10), (dx, dy + 0.08, 0.44), m_chair, col, bevel=0.025)
+            create_box(f"cl_cb_{dx}_{dy}", (0.72, 0.09, 0.62), (dx, dy + 0.36, 0.78), m_chair, col, bevel=0.02)
+    # cubbies along the back-right
+    for i in range(4):
+        create_box(f"cl_cubby_{i}", (0.7, 0.6, 0.9), (3.0 + i * 0.75, 4.6, 0.45), m_cub, col, bevel=0.03)
+    # clock, banner, books, podium
     m_clock = make_mat("cl_clock", "#F8FAFC", roughness=0.25, emission=0.35)
     m_book1 = make_mat("cl_book1", "#D94B5A", roughness=0.5, pattern="fabric")
     m_book2 = make_mat("cl_book2", "#2F7DC4", roughness=0.5, pattern="fabric")
-    create_cylinder("cl_clk_rim", 0.38, 0.10, (0.0, 5.02, 4.45), m_leg, col, segs=16, rotation=(math.pi / 2.0, 0.0, 0.0))
-    create_cylinder("cl_clk_face", 0.32, 0.11, (0.0, 5.01, 4.45), m_clock, col, segs=16, rotation=(math.pi / 2.0, 0.0, 0.0))
-    create_box("cl_clk_h1", (0.04, 0.03, 0.20), (0.0, 4.94, 4.53), m_leg, col, bevel=0.0)
-    create_box("cl_clk_h2", (0.16, 0.03, 0.04), (0.07, 4.94, 4.45), m_leg, col, bevel=0.0)
-    create_box("cl_tray", (5.5, 0.22, 0.07), (0.0, 4.88, 1.88), m_frame, col, bevel=0.01)
+    create_cylinder("cl_clk_rim", 0.38, 0.10, (0.0, 5.0, 4.45), m_leg, col, segs=16, rotation=(math.pi / 2.0, 0.0, 0.0))
+    create_cylinder("cl_clk_face", 0.32, 0.11, (0.0, 4.99, 4.45), m_clock, col, segs=16, rotation=(math.pi / 2.0, 0.0, 0.0))
+    create_box("cl_clk_h1", (0.04, 0.03, 0.20), (0.0, 4.92, 4.53), m_leg, col, bevel=0.0)
+    create_box("cl_clk_h2", (0.16, 0.03, 0.04), (0.07, 4.92, 4.45), m_leg, col, bevel=0.0)
     create_box("cl_pod", (1.25, 0.72, 1.15), (-3.85, 3.95, 0.575), m_desk, col, bevel=0.03)
     create_box("cl_book_a", (0.42, 0.30, 0.09), (-1.85, -0.52, 1.16), m_book1, col, bevel=0.01)
     create_box("cl_book_b", (0.38, 0.28, 0.08), (1.80, 1.82, 1.15), m_book2, col, bevel=0.01)
-    create_box("cl_banner", (3.2, 0.05, 0.42), (-3.5, 5.02, 4.35), m_book2, col, bevel=0.01)
+    create_box("cl_banner", (3.2, 0.05, 0.42), (-3.5, 5.0, 4.35), m_book2, col, bevel=0.01)
+    # ceiling light panels
+    for lx in (-3.0, 0.0, 3.0):
+        for ly in (-1.5, 1.8, 4.0):
+            create_box(f"cl_ltf_{lx}_{ly}", (1.9, 0.95, 0.06), (lx, ly, 5.18), m_trim, col, bevel=0.01)
+            create_box(f"cl_lt_{lx}_{ly}", (1.7, 0.75, 0.06), (lx, ly, 5.14), m_light, col, bevel=0.01)
     return col
 
 
 def build_hallway():
+    """Realistic school hallway: teal lockers, blue wall panel band, glossy tile,
+    recessed ceiling lights, yellow floor markers, classroom doors and posters."""
     col = make_collection("room_hallway")
-    m_floor = make_mat("hl_floor", "#7E8B9B", roughness=0.25)
-    m_tile = make_mat("hl_tile", "#5E6B7B", roughness=0.35)
-    m_wall = make_mat("hl_wall", "#C4CEDC", roughness=0.55)
-    m_locker = make_mat("hl_lock", "#2B629E", roughness=0.35)
-    m_door = make_mat("hl_door", "#6C4C34", roughness=0.45)
-    m_glass = make_mat("hl_glass", "#9EE4FF", roughness=0.15, emission=2.6)
-    m_light = make_mat("hl_light", "#FFFBE0", roughness=0.15, emission=3.8)
+    m_floor = make_mat("hl_floor", "#E4E8EE", roughness=0.12)
+    m_tile = make_mat("hl_tile", "#C8CFD8", roughness=0.18)
+    m_wall = make_mat("hl_wall", "#FFF8EA", roughness=0.62)
+    m_band = make_mat("hl_band", "#3A86DA", roughness=0.40)
+    m_trim = make_mat("hl_trim", "#F7F4EC", roughness=0.45)
+    m_locker = make_mat("hl_lock", "#35B8AE", roughness=0.30)
+    m_locker2 = make_mat("hl_lock2", "#2CA399", roughness=0.30)
+    m_vent = make_mat("hl_vent", "#1B5F5A", roughness=0.45)
+    m_handle = make_mat("hl_handle", "#D9DEE4", roughness=0.20, metallic=0.6)
+    m_door = make_mat("hl_door", "#A56B3C", roughness=0.42)
+    m_glass = make_mat("hl_glass", "#BFE9FF", roughness=0.12, emission=2.2)
+    m_light = make_mat("hl_light", "#FFFDF0", roughness=0.15, emission=4.2)
+    m_ceil = make_mat("hl_ceil", "#FFFFFF", roughness=0.7, emission=0.55)
+    m_mark = make_mat("hl_mark", "#FFD21F", roughness=0.35, emission=0.5)
+    m_board = make_mat("hl_board", "#C9A06A", roughness=0.7, pattern="fabric")
+    m_paper = make_mat("hl_paper", "#FFFFFF", roughness=0.6)
+    m_pink = make_mat("hl_pink", "#FF7AA8", roughness=0.5)
+    m_yel = make_mat("hl_yel", "#FFD23F", roughness=0.5)
+    m_blue = make_mat("hl_blue", "#4DA3FF", roughness=0.5)
 
+    # shell
     create_box("hl_floor", (7.6, 22.0, 0.2), (0.0, 6.0, -0.1), m_floor, col, bevel=0.01)
-    for ty in range(-3, 16, 2):
-        create_box(f"hl_stripe_{ty}", (7.0, 0.85, 0.02), (0.0, ty, 0.01), m_tile, col, bevel=0.0)
+    for ty in range(-4, 17, 2):
+        create_box(f"hl_seam_{ty}", (7.4, 0.03, 0.012), (0.0, ty, 0.006), m_tile, col, bevel=0.0)
+    for tx in (-2.4, -0.8, 0.8, 2.4):
+        create_box(f"hl_seamx_{tx}", (0.03, 21.0, 0.012), (tx, 6.0, 0.006), m_tile, col, bevel=0.0)
     create_box("hl_lw", (0.3, 22.0, 4.8), (-3.6, 6.0, 2.4), m_wall, col, bevel=0.02)
     create_box("hl_rw", (0.3, 22.0, 4.8), (3.6, 6.0, 2.4), m_wall, col, bevel=0.02)
     create_box("hl_bw", (7.8, 0.3, 4.8), (0.0, 15.0, 2.4), m_wall, col, bevel=0.02)
-    create_box("hl_ceil", (7.8, 22.0, 0.3), (0.0, 6.0, 4.75), m_wall, col, bevel=0.02)
+    create_box("hl_ceil", (7.8, 22.0, 0.3), (0.0, 6.0, 4.75), m_ceil, col, bevel=0.02)
+
+    # blue wall band above the lockers + white trim, both sides
+    for sx in (-3.44, 3.44):
+        create_box(f"hl_band_{sx}", (0.10, 22.0, 0.95), (sx, 6.0, 3.55), m_band, col, bevel=0.01)
+        create_box(f"hl_trimlo_{sx}", (0.12, 22.0, 0.10), (sx, 6.0, 3.02), m_trim, col, bevel=0.005)
+        create_box(f"hl_trimhi_{sx}", (0.12, 22.0, 0.10), (sx, 6.0, 4.05), m_trim, col, bevel=0.005)
+        create_box(f"hl_base_{sx}", (0.12, 22.0, 0.18), (sx, 6.0, 0.09), m_trim, col, bevel=0.005)
+
+    # lockers: alternating teal tones, louvre vents, handles and number plates
     for ly in range(-1, 13, 2):
         for sx in (-3.1, 3.1):
-            create_box(f"hl_lk_{sx}_{ly}", (0.68, 1.65, 2.9), (sx, ly, 1.45), m_locker, col, bevel=0.04)
+            face = -1.0 if sx > 0 else 1.0
+            mm = m_locker if (ly // 2) % 2 == 0 else m_locker2
+            create_box(f"hl_lk_{sx}_{ly}", (0.68, 1.65, 2.9), (sx, ly, 1.45), mm, col, bevel=0.04)
+            for vz in (2.55, 2.40, 2.25):
+                create_box(f"hl_vent_{sx}_{ly}_{vz}", (0.03, 0.80, 0.04), (sx + face * 0.35, ly, vz), m_vent, col, bevel=0.005)
+            for vz in (0.45, 0.32):
+                create_box(f"hl_ventl_{sx}_{ly}_{vz}", (0.03, 0.80, 0.04), (sx + face * 0.35, ly, vz), m_vent, col, bevel=0.005)
+            create_box(f"hl_hd_{sx}_{ly}", (0.05, 0.07, 0.34), (sx + face * 0.36, ly + 0.55, 1.45), m_handle, col, bevel=0.01)
+            create_box(f"hl_np_{sx}_{ly}", (0.03, 0.18, 0.10), (sx + face * 0.35, ly - 0.45, 2.05), m_handle, col, bevel=0.004)
+            create_box(f"hl_split_{sx}_{ly}", (0.03, 0.025, 2.9), (sx + face * 0.35, ly + 0.83, 1.45), m_vent, col, bevel=0.002)
+
+    # posters and a bulletin board on the wall band above lockers
+    for i, (py, pm) in enumerate([(0.5, m_pink), (3.4, m_yel), (7.0, m_blue), (10.4, m_pink)]):
+        create_box(f"hl_poster_{i}", (0.03, 0.72, 0.62), (-3.40, py, 3.55), pm, col, bevel=0.004)
+        create_box(f"hl_poster_w_{i}", (0.03, 0.52, 0.08), (-3.39, py, 3.65), m_paper, col, bevel=0.002)
+    create_box("hl_bb", (0.05, 2.4, 0.85), (3.40, 4.6, 3.55), m_board, col, bevel=0.01)
+    for i, (py, pz) in enumerate([(3.8, 3.7), (4.4, 3.45), (5.0, 3.7), (5.5, 3.5)]):
+        create_box(f"hl_bbp_{i}", (0.03, 0.32, 0.30), (3.37, py, pz), m_paper if i % 2 == 0 else m_yel, col, bevel=0.003)
+
+    # yellow floor markers (like the reference)
+    for ty in (0.2, 3.0, 5.8, 8.6, 11.4):
+        for tx in (-1.2, 1.2):
+            create_box(f"hl_mk_{tx}_{ty}", (0.62, 0.16, 0.014), (tx, ty, 0.012), m_mark, col, bevel=0.0)
+
+    # end door with window panes and EXIT sign
     create_box("hl_door", (2.6, 0.16, 3.1), (0.0, 14.8, 1.55), m_door, col, bevel=0.03)
+    create_box("hl_door_frame", (2.9, 0.12, 3.3), (0.0, 14.86, 1.65), m_trim, col, bevel=0.02)
     for gx in (-0.58, 0.58):
         create_box(f"hl_dg_{gx}", (0.72, 0.08, 1.25), (gx, 14.70, 2.15), m_glass, col, bevel=0.02)
-    # Lightweight dressing: glowing EXIT sign, ceiling ribs, door mat & wall banner
+    create_box("hl_dhandle", (0.07, 0.10, 0.34), (0.95, 14.68, 1.35), m_handle, col, bevel=0.01)
     m_exit = make_mat("hl_exit_sign", "#2CE88A", roughness=0.18, emission=3.8, pattern="scanlines")
-    m_mat_f = make_mat("hl_mat", "#2B3646", roughness=0.75, pattern="fabric")
-    create_box("hl_exit_box", (0.95, 0.18, 0.36), (0.0, 14.62, 3.55), m_exit, col, bevel=0.02)
+    m_mat_f = make_mat("hl_mat", "#3A4A63", roughness=0.75, pattern="fabric")
+    create_box("hl_exit_box", (0.95, 0.18, 0.36), (0.0, 14.62, 3.75), m_exit, col, bevel=0.02)
     create_box("hl_dmat", (2.8, 1.1, 0.025), (0.0, 13.9, 0.012), m_mat_f, col, bevel=0.005)
+
+    # recessed ceiling light panels in frames, plus ceiling ribs
     for ry in (1.2, 5.8, 10.2):
-        create_box(f"hl_rib_{ry}", (7.2, 0.24, 0.22), (0.0, ry, 4.52), m_tile, col, bevel=0.02)
-    for cy in (-1.0, 3.5, 8.0, 12.5):
-        create_box(f"hl_lt_{cy}", (2.4, 0.65, 0.10), (0.0, cy, 4.56), m_light, col, bevel=0.02)
+        create_box(f"hl_rib_{ry}", (7.2, 0.24, 0.16), (0.0, ry, 4.58), m_trim, col, bevel=0.02)
+    for cy in (-1.0, 2.2, 5.4, 8.6, 11.8):
+        create_box(f"hl_ltf_{cy}", (2.0, 1.2, 0.06), (0.0, cy, 4.58), m_trim, col, bevel=0.01)
+        create_box(f"hl_lt_{cy}", (1.8, 1.0, 0.06), (0.0, cy, 4.54), m_light, col, bevel=0.01)
     return col
 
 
@@ -2389,7 +2556,7 @@ def main():
         for m in cast_list:
             if not isinstance(m, dict):
                 continue
-            cid = resolve_char_id(m.get("id", "KAI"))
+            cid = resolve_char_id(m.get("id", "ZANE"))
             var = str(m.get("variant") or "").lower().strip()
             key = f"{cid}_{var}" if var else cid
             if key not in char_rigs:
@@ -2434,7 +2601,7 @@ def main():
         speaker_focus = None
 
         for c_idx, m in enumerate(cast_entries):
-            cid = resolve_char_id(m.get("id", "KAI"))
+            cid = resolve_char_id(m.get("id", "ZANE"))
             var = str(m.get("variant") or "").lower().strip()
             key = f"{cid}_{var}" if var else cid
             rig = char_rigs.get(key)
