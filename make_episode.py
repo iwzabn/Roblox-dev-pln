@@ -1166,13 +1166,31 @@ def write_blender_manifest(
     }
     if use_textures is not None:
         manifest["use_textures"] = bool(use_textures)
+    faces_dir = os.getenv("FACES_DIR", "").strip() or str(BASE_DIR / "assets" / "faces")
+    manifest["faces_dir"] = faces_dir
+    manifest["title"] = str(story.get("title") or "")
     _atomic_write_json(manifest_path, manifest)
     return render_ranges
 
 
-def build_blender_cmd(manifest_path: Path, extra_args: list[str] | None = None) -> list[str]:
+def build_blender_cmd(
+    manifest_path: Path,
+    extra_args: list[str] | None = None,
+    use_textures: bool | None = None,
+    faces_dir: str | Path | None = None,
+) -> list[str]:
     extra = extra_args if extra_args is not None else os.getenv("BLENDER_EXTRA_ARGS", "").split()
-    return ["blender", "--background", "--python-exit-code", "1", "--python", str(BLENDER_SCRIPT), "--", str(manifest_path), *extra]
+    flags: list[str] = []
+    if use_textures is True:
+        flags.append("--use-textures")
+    elif use_textures is False:
+        flags.append("--no-textures")
+    if faces_dir:
+        flags += ["--faces-dir", str(faces_dir)]
+    return [
+        "blender", "--background", "--python-exit-code", "1",
+        "--python", str(BLENDER_SCRIPT), "--", str(manifest_path), *flags, *extra,
+    ]
 
 
 def _dump_blender_diagnostics(frames_dir: Path, manifest_path: Path, tail_lines: list[str]) -> str:
@@ -1193,14 +1211,19 @@ def _dump_blender_diagnostics(frames_dir: Path, manifest_path: Path, tail_lines:
     return report
 
 
-def run_blender_render(manifest_path: Path, frames_dir: Path) -> list[str]:
+def run_blender_render(
+    manifest_path: Path,
+    frames_dir: Path,
+    use_textures: bool | None = None,
+    faces_dir: str | Path | None = None,
+) -> list[str]:
     if not BLENDER_SCRIPT.is_file() or BLENDER_SCRIPT.stat().st_size == 0:
         sys.exit(f"ERROR: Missing or empty Blender script: {BLENDER_SCRIPT}")
     frames_dir.mkdir(parents=True, exist_ok=True)
     for old in frames_dir.rglob("*"):
         if old.is_file() and old.suffix.lower() in IMAGE_EXTS:
             old.unlink(missing_ok=True)
-    cmd = build_blender_cmd(manifest_path)
+    cmd = build_blender_cmd(manifest_path, use_textures=use_textures, faces_dir=faces_dir)
     log(f"Running Blender: {' '.join(cmd)}")
     tail_lines: list[str] = []
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
@@ -1522,57 +1545,138 @@ def _scale_up(layer: Image.Image, size: tuple[int, int]) -> Image.Image:
     return layer.resize(size, RESAMPLE_LANCZOS)
 
 
+# --- caption styling -------------------------------------------------------
+CAPTION_WHITE = (255, 255, 255, 255)
+CAPTION_YELLOW = (255, 216, 59, 255)
+CAPTION_OUTLINE = (10, 8, 12, 255)
+CAPTION_SHADOW = (0, 0, 0, 150)
+
+# Words that never deserve the yellow pop.
+_STOPWORDS = frozenset(
+    """a an the and or but if so then than that this these those there here
+    is are was were be been being am do does did doing have has had having
+    i you he she it we they me him her us them my your his its our their
+    to of in on at by for with from as into onto over under about up down out
+    not no yes just very really too also only even still yet already
+    what who when where why how which whose will would can could should shall may might must
+    said says say tell told get got go going gone come came
+    """.split()
+)
+
+
+def _pick_keyword(text: str) -> str:
+    """Choose one word to pop in yellow: the most specific-looking word."""
+    words = [w for w in re.findall(r"[A-Za-z0-9'\-]+", text or "")]
+    if not words:
+        return ""
+    scored = []
+    for i, w in enumerate(words):
+        lw = w.lower().strip("'-")
+        if not lw or lw in _STOPWORDS:
+            continue
+        score = len(lw)
+        if any(ch.isdigit() for ch in lw):
+            score += 4
+        if w[:1].isupper() and i > 0:
+            score += 3
+        if lw.endswith(("ing", "ed", "ly")):
+            score -= 1
+        scored.append((score, i, w))
+    if not scored:
+        return max(words, key=len)
+    return max(scored)[2]
+
+
+def _draw_outlined_text(d, xy, text, font, fill, stroke=6, shadow=True):
+    x, y = xy
+    if shadow:
+        d.text((x + 3, y + 4), text, font=font, fill=CAPTION_SHADOW,
+               stroke_width=stroke + 1, stroke_fill=CAPTION_SHADOW)
+    d.text((x, y), text, font=font, fill=fill, stroke_width=stroke, stroke_fill=CAPTION_OUTLINE)
+
+
 def _draw_subtitle(overlay: Image.Image, text: str, speaker: str) -> None:
+    """Bold outlined caption with one yellow keyword pop. No backing box."""
     d = ImageDraw.Draw(overlay)
-    font = load_font(33, heavy=True)
-    lines = _wrap_balanced(text, width=40, max_lines=3)
+    lines = _wrap_balanced(text, width=34, max_lines=3)
     if not lines:
         return
+
+    font = load_font(40, heavy=True)
+    lh = 50
+    stroke = 7
+    key_word = _pick_keyword(text)
+
     sp = (speaker or "NARRATOR").upper().strip()
     sp_col = SPEAKER_COLORS.get(sp, (255, 255, 255))
-    lh = 41
-    widths = []
-    bboxes = []
+
+    # measure
+    widths, bboxes = [], []
     for ln in lines:
-        bb = d.textbbox((0, 0), ln, font=font, stroke_width=3)
+        bb = d.textbbox((0, 0), ln, font=font, stroke_width=stroke)
         bboxes.append(bb)
         widths.append(bb[2] - bb[0])
     max_tw = max(widths)
     total_h = len(lines) * lh
-    pad_x, pad_y = 26, 12
-    pill_w = max_tw + pad_x * 2
-    pill_x0 = (overlay.width - pill_w) // 2
-    pill_y1 = overlay.height - 28
-    pill_y0 = pill_y1 - total_h - pad_y * 2
-    pill_x1 = pill_x0 + pill_w
 
-    # Soft backing pill + subtle drop shadow for instant phone legibility.
-    d.rounded_rectangle((pill_x0 + 2, pill_y0 + 4, pill_x1 + 2, pill_y1 + 4), radius=18, fill=(0, 0, 0, 95))
-    d.rounded_rectangle(
-        (pill_x0, pill_y0, pill_x1, pill_y1),
-        radius=18,
-        fill=(8, 12, 22, 178),
-        outline=(*sp_col, 145) if sp != "NARRATOR" else (255, 255, 255, 70),
-        width=2,
-    )
+    bottom_margin = int(overlay.height * 0.075)
+    y0 = overlay.height - bottom_margin - total_h
+    x0 = (overlay.width - max_tw) // 2
 
-    # Colored speaker tag pill sitting cleanly above box when non-narrator speaks.
+    # speaker tag: small coloured uppercase label, outlined, no rectangle
     if sp != "NARRATOR":
-        tag_font = load_font(20, heavy=True)
-        tbb = d.textbbox((0, 0), sp, font=tag_font)
-        tag_w = tbb[2] - tbb[0] + 24
-        tag_h = tbb[3] - tbb[1] + 10
-        tx0 = pill_x0 + 18
-        ty0 = pill_y0 - tag_h + 6
-        d.rounded_rectangle((tx0, ty0, tx0 + tag_w, ty0 + tag_h), radius=9, fill=(*sp_col, 240))
-        d.text((tx0 + 12, ty0 + 5 - tbb[1]), sp, font=tag_font, fill=(10, 14, 24, 255))
+        tag_font = load_font(23, heavy=True)
+        tbb = d.textbbox((0, 0), sp, font=tag_font, stroke_width=4)
+        d.text(
+            ((overlay.width - (tbb[2] - tbb[0])) // 2, y0 - 34),
+            sp, font=tag_font, fill=(*sp_col, 255), stroke_width=4, stroke_fill=CAPTION_OUTLINE,
+        )
 
-    y = pill_y0 + pad_y
+    y = y0
     for ln, tw, bb in zip(lines, widths, bboxes):
         x = (overlay.width - tw) // 2
-        d.text((x + 2, y + 3 - bb[1]), ln, font=font, fill=(0, 0, 0, 190), stroke_width=3, stroke_fill=(0, 0, 0, 170))
-        d.text((x, y - bb[1]), ln, font=font, fill=(*sp_col, 255), stroke_width=3, stroke_fill=(8, 10, 16, 240))
+        _draw_outlined_text(d, (x, y - bb[1]), ln, font, CAPTION_WHITE, stroke=stroke)
+        # repaint the chosen keyword in yellow over the same glyph positions
+        if key_word:
+            idx = ln.lower().find(key_word.lower())
+            if idx >= 0:
+                pre = ln[:idx]
+                pw = d.textbbox((0, 0), pre, font=font)[2] if pre else 0
+                _draw_outlined_text(
+                    d, (x + pw, y - bb[1]), ln[idx:idx + len(key_word)], font, CAPTION_YELLOW, stroke=stroke
+                )
         y += lh
+
+
+def _draw_hook(overlay: Image.Image, text: str) -> None:
+    """Bold yellow hook banner near the top of the frame."""
+    if not text:
+        return
+    d = ImageDraw.Draw(overlay)
+    font = load_font(max(30, int(overlay.width * 0.036)), heavy=True)
+    lines = _wrap_balanced(text, width=30, max_lines=2)
+    if not lines:
+        return
+    lh = int(font.size * 1.18) if hasattr(font, "size") else 48
+    y = int(overlay.height * 0.055)
+    for ln in lines:
+        bb = d.textbbox((0, 0), ln.upper(), font=font, stroke_width=8)
+        x = (overlay.width - (bb[2] - bb[0])) // 2
+        _draw_outlined_text(d, (x, y - bb[1]), ln.upper(), font, CAPTION_YELLOW, stroke=8)
+        y += lh
+
+
+_EPISODE_HOOK = ""
+_HOOK_FRAMES = int(3.5 * OUT_FPS)
+
+
+def set_episode_hook(story: dict) -> None:
+    """Hook line shown at the top for the first ~3.5 s (JSON "hook" or the title)."""
+    global _EPISODE_HOOK
+    hook = str(story.get("hook") or "").strip()
+    if not hook:
+        hook = str(story.get("title") or "").strip()
+    _EPISODE_HOOK = hook
 
 
 def composite_frame(raw_frame: Image.Image, shot: dict, gf: int, lf: int, scale: int = 100) -> Image.Image:
@@ -1590,6 +1694,8 @@ def composite_frame(raw_frame: Image.Image, shot: dict, gf: int, lf: int, scale:
         _draw_rain(overlay, gf)
     if shot.get("badge"):
         _draw_badge(overlay, shot["badge"])
+    if _EPISODE_HOOK and gf < _HOOK_FRAMES:
+        _draw_hook(overlay, _EPISODE_HOOK)
     rgba = _blit_overlay(rgba, overlay)
     if shot.get("title_card"):
         rgba = _composite_title_card(rgba, shot["title_card"], local_t)
@@ -1914,6 +2020,7 @@ def main(argv: list[str] | None = None) -> None:
         shot_samples.append(arr)
         log(f"  [{idx}/{len(story['shots'])}] {shot['speaker']} ({used}) -> {arr.size / SR:.2f}s")
 
+    set_episode_hook(story)
     shot_spans = mix_episode_audio(story, shot_samples, not args.no_music, mixed_wav, SR)
     render_ranges = write_blender_manifest(
         story, shot_spans, shot_samples,
@@ -1922,7 +2029,11 @@ def main(argv: list[str] | None = None) -> None:
         fast=cfg["fast"], aa=cfg["aa"],
         preset=cfg["preset"], jpeg_quality=cfg["jpeg_quality"], use_textures=cfg["use_textures"],
     )
-    tail = run_blender_render(manifest_path, frames_dir)
+    tail = run_blender_render(
+        manifest_path, frames_dir,
+        use_textures=cfg["use_textures"],
+        faces_dir=os.getenv("FACES_DIR", "").strip() or str(BASE_DIR / "assets" / "faces"),
+    )
     rendered_frames = collect_rendered_frames(frames_dir, manifest_path, tail)
     composite_and_encode(
         story, shot_spans, render_ranges, rendered_frames, mixed_wav, Path(args.out),

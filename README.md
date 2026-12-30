@@ -55,6 +55,28 @@ old names still work as aliases so existing episodes pick up the new cast.
 prompt tells Gemini to use exactly these ids in every story, so new videos keep the
 same cast and the same voices.
 
+## Cartoon look (faces, framing, captions)
+
+- **2D cartoon faces**: `assets/faces/*.png` hold bold, thick-outlined eye sheets
+  (`eyes_neutral|happy|worried|shocked|angry|smug|blink`) and mouth shapes
+  (`mouth_closed|half|open|smile|shock`). `build_character_rig()` puts two flat
+  decal quads just in front of the head and hides the 3D eye/brow/mouth
+  primitives. `pose_character()` swaps the layer images from the same
+  expression state that already drives lip sync, so mouths still follow the
+  narration audio.
+  - Workbench's TEXTURE mode ignores PNG alpha, so each layer is flattened onto
+    the character's own skin colour before it is used. That is why the decals
+    blend into the head with no dark plate and no visible seam.
+  - Missing PNGs fall back to the old 3D face; `--no-face-decals` forces that.
+  - Regenerate the art with `python3 tools_make_faces.py`.
+- **Chest-up framing**: `closeup_face`, `over_shoulder`, `dutch_twist` and
+  `montage_snap` now aim at the character's face height (`focus_pt` z is already
+  the face), so faces fill the frame instead of being cropped.
+- **Captions**: bold white text with a thick black outline and soft drop shadow,
+  no backing box, one keyword popped in yellow (`#FFD83B`), plus a small
+  coloured speaker name. A yellow top hook banner (from the JSON `hook` field,
+  else the title) shows for the first 3.5 s.
+
 ## Realistic sets
 
 Hallway and classroom were rebuilt to match a real school: teal lockers with louvre

@@ -43,6 +43,14 @@ on:
           - workbench
           - eevee
         default: workbench
+      preset:
+        description: "fast = 960x540@8fps | balanced = 1024x576@10fps | sharp = 1280x720@12fps"
+        type: choice
+        options:
+          - fast
+          - balanced
+          - sharp
+        default: balanced
       scale:
         description: "50 (fastest test), 75 (faster test), or 100 (full 720p)"
         type: choice
@@ -227,6 +235,7 @@ jobs:
           MUSIC: ${{ inputs.music }}
           STORY_PATH: ${{ inputs.story_path }}
           ENGINE: ${{ inputs.engine }}
+          PRESET: ${{ inputs.preset }}
           SCALE: ${{ inputs.scale }}
           OUT_RES: ${{ inputs.out_res }}
           RENDER_FPS: ${{ inputs.render_fps }}
@@ -264,6 +273,7 @@ jobs:
               --mode file \
               --story "$STORY_PATH" \
               --engine "$ENGINE" \
+              --preset "$PRESET" \
               --render-fps "$RENDER_FPS" \
               --scale "$SCALE" \
               --out-res "$OUT_RES" \
@@ -277,6 +287,7 @@ jobs:
               --mode demo \
               "${DEMO_ARGS[@]}" \
               --engine "$ENGINE" \
+              --preset "$PRESET" \
               --render-fps "$RENDER_FPS" \
               --scale "$SCALE" \
               --out-res "$OUT_RES" \

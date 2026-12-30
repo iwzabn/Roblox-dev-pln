@@ -377,6 +377,185 @@ def _load_or_make_image(tex_name: str | None, hex_color: str, alpha: float = 1.0
     return img
 
 
+# ---------------------------------------------------------------------------
+# CARTOON FACE DECALS (2D PNG layers on the blocky head)
+# ---------------------------------------------------------------------------
+_FACES_DIR: Path | None = None
+_FACE_DECALS = True
+_FACE_IMG_CACHE: dict[tuple[str, str], "bpy.types.Image | None"] = {}
+
+FACE_EYE_MAP = {
+    "neutral": "eyes_neutral", "open": "eyes_neutral", "happy": "eyes_happy",
+    "worried": "eyes_worried", "sad": "eyes_worried", "shock": "eyes_shocked",
+    "shocked": "eyes_shocked", "angry": "eyes_angry", "smug": "eyes_smug",
+    "blink": "eyes_blink", "closed": "eyes_blink",
+}
+
+
+def _resolve_faces_dir() -> Path | None:
+    cands = []
+    if _FACES_DIR is not None:
+        cands.append(_FACES_DIR)
+    here = Path(__file__).resolve().parent
+    cands += [here / "assets" / "faces", Path.cwd() / "assets" / "faces"]
+    for c in cands:
+        try:
+            if c.is_dir() and any(c.glob("*.png")):
+                return c
+        except OSError:
+            continue
+    return None
+
+
+def _face_image(stem: str, skin_hex: str):
+    """Load a decal PNG and composite it over the character's skin colour.
+
+    Workbench's TEXTURE colour mode ignores image alpha, so a transparent PNG
+    would render as a dark plate. Flattening each layer onto the exact skin
+    colour makes the plate blend into the head with no visible seam.
+    """
+    if not _FACE_DECALS:
+        return None
+    key = (stem, skin_hex)
+    if key in _FACE_IMG_CACHE:
+        return _FACE_IMG_CACHE[key]
+
+    img = None
+    d = _resolve_faces_dir()
+    fp = (d / f"{stem}.png") if d is not None else None
+    if fp is not None and fp.is_file():
+        try:
+            src = bpy.data.images.load(str(fp), check_existing=False)
+            try:
+                src.alpha_mode = "STRAIGHT"
+            except Exception:
+                pass
+            w, h = int(src.size[0]), int(src.size[1])
+            try:
+                import numpy as np
+
+                buf = np.empty(w * h * 4, dtype=np.float32)
+                src.pixels.foreach_get(buf)
+                px = buf.reshape(h, w, 4)
+                norm, _ = _normalize_hex(skin_hex)
+                skin = np.array(
+                    [int(norm[0:2], 16) / 255.0, int(norm[2:4], 16) / 255.0, int(norm[4:6], 16) / 255.0],
+                    dtype=np.float32,
+                )
+                a = px[..., 3:4]
+                px[..., 0:3] = px[..., 0:3] * a + skin * (1.0 - a)
+                px[..., 3] = 1.0
+                img = bpy.data.images.new(f"face_{stem}_{norm}", width=w, height=h, alpha=False)
+                img.pixels.foreach_set(px.reshape(-1))
+                try:
+                    img.pack()
+                except Exception:
+                    pass
+            except Exception as exc:
+                log(f"WARN: Could not flatten face decal {stem}: {exc}")
+                img = src
+            try:
+                bpy.data.images.remove(src)
+            except Exception:
+                pass
+        except Exception as exc:
+            log(f"WARN: Could not load face decal {stem}: {exc}")
+            img = None
+    _FACE_IMG_CACHE[key] = img
+    return img
+
+
+def make_decal_mat(name: str, stem: str, skin_hex: str):
+    """Material for one decal layer: image texture, no alpha needed."""
+    img = _face_image(stem, skin_hex)
+    if img is None:
+        return None
+    mat = bpy.data.materials.new(name=name)
+    try:
+        mat.diffuse_color = hex_to_rgba(f"#{_normalize_hex(skin_hex)[0]}", linear=True)
+    except Exception:
+        pass
+    try:
+        mat.roughness = 0.9
+        mat.metallic = 0.0
+    except Exception:
+        pass
+    if hasattr(mat, "use_nodes"):
+        try:
+            mat.use_nodes = True
+        except Exception:
+            pass
+    nt = getattr(mat, "node_tree", None)
+    if nt is not None:
+        nodes, links = nt.nodes, nt.links
+        bsdf = next((n for n in nodes if getattr(n, "type", None) == "BSDF_PRINCIPLED"), None)
+        if bsdf is None:
+            bsdf = nodes.new("ShaderNodeBsdfPrincipled")
+            out = next((n for n in nodes if getattr(n, "type", None) == "OUTPUT_MATERIAL"), None)
+            if out is not None:
+                links.new(bsdf.outputs[0], out.inputs[0])
+        tex = nodes.new("ShaderNodeTexImage")
+        tex.image = img
+        tex.location = (-380, 260)
+        tex.extension = "EXTEND"
+        if "Base Color" in bsdf.inputs:
+            links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+        set_bsdf_input(bsdf, ["Roughness"], 0.9)
+        set_bsdf_input(bsdf, ["Specular IOR Level", "Specular"], 0.05)
+        nodes.active = tex
+    return mat
+
+
+def set_decal_stem(mat, stem: str, skin_hex: str) -> bool:
+    """Swap the image on an existing decal material."""
+    if mat is None:
+        return False
+    img = _face_image(stem, skin_hex)
+    if img is None:
+        return False
+    nt = getattr(mat, "node_tree", None)
+    if nt is None:
+        return False
+    tex = next((n for n in nt.nodes if getattr(n, "type", None) == "TEX_IMAGE"), None)
+    if tex is None:
+        return False
+    if tex.image is not img:
+        tex.image = img
+    return True
+
+
+def create_decal_quad(name, w, h, loc, mat, col, parent=None):
+    """Flat quad facing -Y with clean UVs (used for the face decal layers)."""
+    mesh = bpy.data.meshes.new(f"{name}_mesh")
+    hw, hh = w / 2.0, h / 2.0
+    mesh.from_pydata(
+        [(-hw, -hh, 0.0), (hw, -hh, 0.0), (hw, hh, 0.0), (-hw, hh, 0.0)],
+        [], [(0, 1, 2, 3)],
+    )
+    mesh.update()
+    try:
+        uvl = mesh.uv_layers.new(name="UVMap")
+        for i, uv in enumerate([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]):
+            uvl.data[i].uv = uv
+    except Exception as exc:
+        log(f"WARN: UV create failed for {name}: {exc}")
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = loc
+    obj.rotation_euler = (math.pi / 2.0, 0.0, 0.0)
+    if mat is not None:
+        try:
+            obj.data.materials.append(mat)
+        except Exception:
+            pass
+    try:
+        obj.visible_shadow = False
+    except Exception:
+        pass
+    if parent is not None:
+        obj.parent = parent
+    return link_obj(obj, col)
+
+
 def make_mat(
     name: str,
     hex_color: str,
@@ -1118,6 +1297,43 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
             mobj.hide_render = not vis
             mobj.hide_viewport = not vis
 
+    # ---- Cartoon 2D face decals (eyes layer + mouth layer) ----
+    # When the PNGs are present the 3D eye/brow/mouth primitives are hidden and
+    # the blocky head carries a bold outlined cartoon face instead, which is the
+    # look the channel needs. Missing PNGs fall back to the 3D face silently.
+    decal_eyes = decal_mouth = None
+    if not is_glow_char:
+        skin_hex = str(base_def.get("skin") or "#F2C3A0")
+        m_eye_decal = make_decal_mat(f"{name}_face_eyes", "eyes_neutral", skin_hex)
+        m_mouth_decal = make_decal_mat(f"{name}_face_mouth", "mouth_closed", skin_hex)
+        if m_eye_decal is not None:
+            decal_eyes = create_decal_quad(
+                f"{name}_decal_eyes", 0.62, 0.32, (0.0, -0.3025, 0.365), m_eye_decal, col, parent=head_p
+            )
+            for obj in list(eye_parts) + list(brows.values()) + list(blink_bars):
+                try:
+                    obj.hide_render = True
+                    obj.hide_viewport = True
+                except Exception:
+                    pass
+            for obj in list(bpy.data.objects):
+                if obj.name.startswith(f"{name}_blush_"):
+                    try:
+                        obj.hide_render = True
+                        obj.hide_viewport = True
+                    except Exception:
+                        pass
+        if m_mouth_decal is not None:
+            decal_mouth = create_decal_quad(
+                f"{name}_decal_mouth", 0.30, 0.20, (0.0, -0.3045, 0.170), m_mouth_decal, col, parent=head_p
+            )
+            for mobj in mouths.values():
+                try:
+                    mobj.hide_render = True
+                    mobj.hide_viewport = True
+                except Exception:
+                    pass
+
     return {
         "name": name,
         "char_id": char_id,
@@ -1136,6 +1352,11 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
         "blink_seed": float(sum((i + 1) * ord(c) for i, c in enumerate(str(char_id))) % 997) / 97.0,
         "scale": s,
         "is_glow": is_glow_char,
+        "decal_eyes": decal_eyes,
+        "decal_mouth": decal_mouth,
+        "face_eyes_stem": "eyes_neutral" if decal_eyes is not None else "",
+        "face_mouth_stem": "mouth_closed" if decal_mouth is not None else "",
+        "skin_hex": str(base_def.get("skin") or "#F2C3A0"),
     }
 
 
@@ -1313,6 +1534,29 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
                 w = 0.88 + 0.42 * wideness
                 mobj.scale = (1.05 * w, 1.0, 0.92 * h)
                 mobj.location.z = rig.get("mouth_rest_z", 0.162) - 0.028 * (h - 0.6)
+
+    # ---- drive the 2D cartoon decal layers from the same expression state ----
+    if rig.get("decal_eyes") is not None:
+        want = "eyes_blink" if blink else FACE_EYE_MAP.get(ey, "eyes_neutral")
+        if want != rig.get("face_eyes_stem"):
+            mats = rig["decal_eyes"].data.materials
+            if set_decal_stem(mats[0] if mats else None, want, rig.get("skin_hex", "#F2C3A0")):
+                rig["face_eyes_stem"] = want
+    if rig.get("decal_mouth") is not None:
+        openness_d = clamp(safe_float(mouth_open, 0.0), 0.0, 1.0)
+        ms_d = str(mouth_state or "").lower().strip()
+        if ms_d == "shock":
+            want_m = "mouth_shock"
+        elif openness_d < 0.12:
+            want_m = "mouth_smile" if ms_d == "smile" else "mouth_closed"
+        elif openness_d < 0.55:
+            want_m = "mouth_half"
+        else:
+            want_m = "mouth_open"
+        if want_m != rig.get("face_mouth_stem"):
+            mats = rig["decal_mouth"].data.materials
+            if set_decal_stem(mats[0] if mats else None, want_m, rig.get("skin_hex", "#F2C3A0")):
+                rig["face_mouth_stem"] = want_m
 
 
 # ---------------------------------------------------------------------------
@@ -2182,18 +2426,21 @@ def get_camera_pose(preset, u: float, focus_pt: tuple, group_pt: tuple, room_key
         tgt = (fx, fy + 1.2, fz + 0.38)
         return pos, tgt, 24.0 + 3.0 * e, 0.0
     if p == "closeup_face":
-        pos = (fx + 0.35 - 0.25 * e, fy - 2.35 + 0.42 * e, fz + 0.08)
-        tgt = (fx, fy, fz + 0.02)
-        return pos, tgt, 46.0 + 6.0 * e, 0.0
+        # True chest-up portrait: camera at head height, aimed at the chin/chest
+        # line so the face fills the upper third and is never cropped.
+        pos = (fx + 0.30 - 0.20 * e, fy - 2.45 + 0.26 * e, fz + 0.10)
+        tgt = (fx, fy, fz - 0.14)
+        return pos, tgt, 50.0 + 4.0 * e, 0.0
     if p == "over_shoulder":
+        # 3/4 dialogue angle: foreground shoulder in frame, listener's face clear.
         side = -1.0 if fx >= 0 else 1.0
-        pos = (fx + side * 1.15, fy - 1.95 + 0.25 * e, fz + 0.22)
-        tgt = (0.0, fy + 6.0, fz + 0.55)
-        return pos, tgt, 28.0, 0.0
+        pos = (fx + side * 1.28, fy - 2.10 + 0.18 * e, fz + 0.08)
+        tgt = (fx - side * 0.30, fy + 0.9, fz - 0.12)
+        return pos, tgt, 40.0, 0.0
     if p == "dutch_twist":
-        pos = (fx + 0.9 - 0.45 * e, fy - 3.9 + 0.95 * e, fz - 0.25)
-        tgt = (fx, fy + 0.2, fz + 0.08)
-        return pos, tgt, 30.0 + 8.0 * e, 8.5
+        pos = (fx + 0.9 - 0.45 * e, fy - 3.6 + 0.85 * e, fz - 0.10)
+        tgt = (fx, fy + 0.2, fz - 0.16)
+        return pos, tgt, 34.0 + 8.0 * e, 8.5
     if p == "orbit_left":
         ang = math.radians(-26.0 + 52.0 * e)
         rad = 4.6 if room_key != "alleyway" else 4.2
@@ -2222,9 +2469,9 @@ def get_camera_pose(preset, u: float, focus_pt: tuple, group_pt: tuple, room_key
         tgt = (gx, gy + 1.8, gz + 0.45)
         return pos, tgt, 24.0, 0.0
     if p == "montage_snap":
-        pos = (fx - 0.35 + 0.35 * e, fy - 3.1 + 0.55 * e, fz - 0.15)
-        tgt = (fx, fy, fz + 0.08)
-        return pos, tgt, 34.0 + 7.0 * e, -4.0 + 4.0 * e
+        pos = (fx - 0.35 + 0.35 * e, fy - 3.0 + 0.45 * e, fz + 0.04)
+        tgt = (fx, fy, fz - 0.10)
+        return pos, tgt, 40.0 + 7.0 * e, -4.0 + 4.0 * e
     if p == "street_reveal":
         pos = (gx + 1.4 - 1.4 * e, gy - 7.8 + 1.8 * e, 4.6 - 2.4 * e)
         tgt = (gx, gy + 2.5, gz + 0.3)
@@ -2408,6 +2655,8 @@ def parse_cli_args(argv: list[str]):
     parser.add_argument("--fast", action="store_true")
     parser.add_argument("--jpeg-quality", type=int, default=None)
     parser.add_argument("--textures-dir", default=None)
+    parser.add_argument("--faces-dir", default=None, help="Folder with the cartoon face decal PNGs")
+    parser.add_argument("--no-face-decals", action="store_true", help="Disable 2D face decals (use the 3D face)")
     parser.add_argument("--use-textures", action="store_true")
     parser.add_argument("--no-textures", action="store_true")
     args, unknown = parser.parse_known_args(raw_args)
@@ -2462,7 +2711,7 @@ def _render_frame_with_fallback(
 # MAIN MANIFEST EXECUTION
 # ---------------------------------------------------------------------------
 def main():
-    global _TEX_DIR, _USE_TEXTURES
+    global _TEX_DIR, _USE_TEXTURES, _FACES_DIR, _FACE_DECALS
 
     args = parse_cli_args(sys.argv)
     manifest_path = Path(args.manifest).resolve()
@@ -2493,6 +2742,22 @@ def main():
         _USE_TEXTURES = manifest["use_textures"]
     else:
         _USE_TEXTURES = not fast_mode
+
+    # cartoon face decals: CLI wins, then the manifest, then auto-detect
+    if getattr(args, "no_face_decals", False):
+        _FACE_DECALS = False
+    else:
+        _FACE_DECALS = True
+    fd = getattr(args, "faces_dir", None) or manifest.get("faces_dir")
+    if fd:
+        cand = Path(str(fd))
+        if not cand.is_absolute():
+            cand = (manifest_path.parent / cand)
+        if cand.is_dir():
+            _FACES_DIR = cand
+        else:
+            log(f"WARN: faces_dir not found: {fd}")
+    log(f"Face decals: {_FACE_DECALS} | dir={_FACES_DIR or _resolve_faces_dir()}")
 
     t0 = time.time()
     clear_scene()
