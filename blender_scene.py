@@ -1575,7 +1575,10 @@ def get_camera_pose(preset, u: float, focus_pt: tuple, group_pt: tuple, room_key
 # ---------------------------------------------------------------------------
 # RENDER ENGINE CONFIG (Blender 3.6 / 4.x / 5.x safe!)
 # ---------------------------------------------------------------------------
-def _apply_workbench_shading(scene, scale_pct: int):
+_VALID_RENDER_AA = frozenset({"OFF", "FXAA", "5", "8", "11", "16"})
+
+
+def _apply_workbench_shading(scene, scale_pct: int, fast_mode: bool = False, aa_override: str | None = None):
     if not (hasattr(scene, "display") and hasattr(scene.display, "shading")):
         return
     sh = scene.display.shading
@@ -1583,10 +1586,10 @@ def _apply_workbench_shading(scene, scale_pct: int):
         ("light", "STUDIO"),
         ("color_type", "TEXTURE" if _USE_TEXTURES else "MATERIAL"),
         ("show_object_outline", True),
-        ("show_shadows", True),
-        ("show_cavity", True),
+        ("show_shadows", not fast_mode),
+        ("show_cavity", not fast_mode),
         ("cavity_type", "BOTH"),
-        ("show_specular_highlight", True),
+        ("show_specular_highlight", not fast_mode),
     )
     for attr, val in settings:
         if hasattr(sh, attr):
@@ -1595,13 +1598,28 @@ def _apply_workbench_shading(scene, scale_pct: int):
             except Exception:
                 pass
     if hasattr(scene.display, "render_aa"):
+        aa = str(aa_override or "").strip().upper()
+        if not aa:
+            aa = "OFF" if fast_mode else "FXAA"
+        elif aa not in _VALID_RENDER_AA:
+            log(f"WARN: Ignoring invalid render_aa={aa!r}; using default.")
+            aa = "OFF" if fast_mode else "FXAA"
         try:
-            scene.display.render_aa = "FXAA" if int(scale_pct) < 100 else "8"
-        except Exception:
-            pass
+            scene.display.render_aa = aa
+        except Exception as exc:
+            log(f"WARN: Could not set render_aa={aa}: {exc}")
 
 
-def configure_render(scene, engine_choice: str, width: int, height: int, scale_pct: int):
+def configure_render(
+    scene,
+    engine_choice: str,
+    width: int,
+    height: int,
+    scale_pct: int,
+    img_format: str = "PNG",
+    fast_mode: bool = False,
+    aa_override: str | None = None,
+):
     w = max(64, int(width))
     h = max(64, int(height))
     if w % 2 != 0:
@@ -1614,6 +1632,18 @@ def configure_render(scene, engine_choice: str, width: int, height: int, scale_p
     scene.render.resolution_y = h
     scene.render.resolution_percentage = pct
     scene.render.use_overwrite = True
+    if hasattr(scene.render, "use_file_extension"):
+        try:
+            scene.render.use_file_extension = True
+        except Exception:
+            pass
+
+    fmt = str(img_format or "PNG").upper().strip()
+    if fmt == "JPG":
+        fmt = "JPEG"
+    if fmt not in ("PNG", "JPEG"):
+        fmt = "PNG"
+    out_ext = ".jpg" if fmt == "JPEG" else ".png"
 
     img_settings = scene.render.image_settings
     if hasattr(img_settings, "media_type"):
@@ -1622,11 +1652,20 @@ def configure_render(scene, engine_choice: str, width: int, height: int, scale_p
         except Exception:
             pass
     try:
-        img_settings.file_format = "PNG"
+        img_settings.file_format = fmt
     except Exception as exc:
-        log(f"WARN: Could not set file_format=PNG: {exc}")
+        log(f"WARN: Could not set file_format={fmt}: {exc}; falling back to PNG.")
+        img_settings.file_format = "PNG"
+        fmt, out_ext = "PNG", ".png"
     try:
         img_settings.color_mode = "RGB"
+    except Exception:
+        pass
+    try:
+        if fmt == "JPEG" and hasattr(img_settings, "quality"):
+            img_settings.quality = 85 if fast_mode else 90
+        elif fmt == "PNG" and hasattr(img_settings, "compression"):
+            img_settings.compression = 0
     except Exception:
         pass
 
@@ -1657,7 +1696,7 @@ def configure_render(scene, engine_choice: str, width: int, height: int, scale_p
         scene.render.engine = "BLENDER_WORKBENCH"
 
     if is_workbench:
-        _apply_workbench_shading(scene, pct)
+        _apply_workbench_shading(scene, pct, fast_mode=fast_mode, aa_override=aa_override)
     elif hasattr(scene, "eevee"):
         ee = scene.eevee
         for attr, val in (("taa_render_samples", 10), ("use_raytracing", False), ("use_gtao", False)):
@@ -1668,16 +1707,20 @@ def configure_render(scene, engine_choice: str, width: int, height: int, scale_p
                     pass
         if hasattr(scene.render, "use_freestyle"):
             try:
-                scene.render.use_freestyle = True
-                if len(scene.view_layers) > 0:
+                scene.render.use_freestyle = not fast_mode
+                if not fast_mode and len(scene.view_layers) > 0:
                     fs = scene.view_layers[0].freestyle_settings
                     if hasattr(fs, "linesets") and len(fs.linesets) > 0:
                         fs.linesets[0].line_thickness = 1.6
             except Exception:
                 pass
 
-    log(f"Engine={scene.render.engine} | Res={w}x{h}@{pct}% | Available={sorted(avail_engines)}")
-    return is_workbench
+    aa_logged = getattr(scene.display, "render_aa", "N/A") if (is_workbench and hasattr(scene, "display")) else "N/A"
+    log(
+        f"Engine={scene.render.engine} | Res={w}x{h}@{pct}% | Format={fmt} | "
+        f"AA={aa_logged} | Fast={fast_mode} | Available={sorted(avail_engines)}"
+    )
+    return is_workbench, out_ext
 
 
 def parse_cli_args(argv: list[str]):
@@ -1689,6 +1732,9 @@ def parse_cli_args(argv: list[str]):
     parser.add_argument("--height", type=int, default=None)
     parser.add_argument("--scale", type=int, default=None)
     parser.add_argument("--fps", type=int, default=None)
+    parser.add_argument("--format", dest="img_format", default=None)
+    parser.add_argument("--aa", default=None)
+    parser.add_argument("--fast", action="store_true")
     parser.add_argument("--textures-dir", default=None)
     parser.add_argument("--use-textures", action="store_true")
     args, unknown = parser.parse_known_args(raw_args)
@@ -1707,7 +1753,16 @@ def _resolve_frames_dir(shot: dict, manifest: dict, manifest_path: Path, shot_id
     return manifest_path.parent / "frames" / f"shot_{shot_idx + 1:02d}"
 
 
-def _render_frame_with_fallback(scene, lights, mood: str, is_wb: bool, scale_pct: int, out_path: Path) -> bool:
+def _render_frame_with_fallback(
+    scene,
+    lights,
+    mood: str,
+    is_wb: bool,
+    scale_pct: int,
+    out_path: Path,
+    fast_mode: bool = False,
+    aa_override: str | None = None,
+) -> bool:
     """Renders one frame; falls back from Eevee to Workbench once if headless Eevee fails."""
     scene.render.filepath = str(out_path)
     try:
@@ -1723,7 +1778,7 @@ def _render_frame_with_fallback(scene, lights, mood: str, is_wb: bool, scale_pct
                 scene.render.use_freestyle = False
             except Exception:
                 pass
-        _apply_workbench_shading(scene, scale_pct)
+        _apply_workbench_shading(scene, scale_pct, fast_mode=fast_mode, aa_override=aa_override)
         apply_mood(scene, lights, mood, True)
         scene.render.filepath = str(out_path)
         bpy.ops.render.render(write_still=True)
@@ -1764,9 +1819,27 @@ def main():
     engine_choice = args.engine or manifest.get("engine", "workbench")
     width = safe_int(args.width if args.width is not None else manifest.get("width", 1280), 1280, 64, 7680)
     height = safe_int(args.height if args.height is not None else manifest.get("height", 720), 720, 64, 4320)
-    scale_pct = safe_int(args.scale if args.scale is not None else manifest.get("scale", 100), 100, 25, 100)
+    # Honor pre-scaled manifests (resolution_percentage=100) so we never double-scale.
+    if args.scale is not None:
+        scale_pct = safe_int(args.scale, 100, 25, 100)
+    elif manifest.get("resolution_percentage") is not None:
+        scale_pct = safe_int(manifest.get("resolution_percentage"), 100, 25, 100)
+    else:
+        scale_pct = safe_int(manifest.get("scale", 100), 100, 25, 100)
+    img_format = args.img_format or manifest.get("format", "PNG")
+    fast_mode = bool(args.fast or manifest.get("fast", False))
+    aa_override = args.aa or manifest.get("aa")
 
-    is_wb = configure_render(scene, engine_choice, width, height, scale_pct)
+    is_wb, out_ext = configure_render(
+        scene,
+        engine_choice,
+        width,
+        height,
+        scale_pct,
+        img_format=img_format,
+        fast_mode=fast_mode,
+        aa_override=aa_override,
+    )
 
     cam_data = bpy.data.cameras.new("MainCam")
     cam_data.clip_start = 0.1
@@ -1920,8 +1993,17 @@ def main():
             cam_data.lens = clamp(safe_float(clens, 28.0), 10.0, 200.0)
             point_camera_at(cam_obj, cpos, ctgt, roll_deg=croll)
 
-            out_path = frames_dir / f"{f_idx + 1:04d}.png"
-            is_wb = _render_frame_with_fallback(scene, lights, mood, is_wb, scale_pct, out_path)
+            out_path = frames_dir / f"{f_idx + 1:04d}{out_ext}"
+            is_wb = _render_frame_with_fallback(
+                scene,
+                lights,
+                mood,
+                is_wb,
+                scale_pct,
+                out_path,
+                fast_mode=fast_mode,
+                aa_override=aa_override,
+            )
             if not out_path.exists() or out_path.stat().st_size == 0:
                 raise RuntimeError(f"Blender finished frame {out_path} but file is missing or empty.")
             shot_frames += 1
