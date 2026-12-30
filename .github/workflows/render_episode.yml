@@ -51,6 +51,14 @@ on:
           - "75"
           - "100"
         default: "75"
+      out_res:
+        description: "720p (default, fast) or 1080p (YouTube upload; ~2x render time)"
+        type: choice
+        options:
+          - "720p"
+          - "1080p"
+          - "1440p"
+        default: "720p"
       render_fps:
         description: "8 (fastest stylized), 12 (fast, doubled to 24fps), or 24"
         type: choice
@@ -220,6 +228,7 @@ jobs:
           STORY_PATH: ${{ inputs.story_path }}
           ENGINE: ${{ inputs.engine }}
           SCALE: ${{ inputs.scale }}
+          OUT_RES: ${{ inputs.out_res }}
           RENDER_FPS: ${{ inputs.render_fps }}
         run: |
           set -euo pipefail
@@ -257,6 +266,7 @@ jobs:
               --engine "$ENGINE" \
               --render-fps "$RENDER_FPS" \
               --scale "$SCALE" \
+              --out-res "$OUT_RES" \
               --tts "$TTS" \
               "${VOICE_ARGS[@]}" \
               "${MUSIC_ARGS[@]}" \
@@ -269,6 +279,7 @@ jobs:
               --engine "$ENGINE" \
               --render-fps "$RENDER_FPS" \
               --scale "$SCALE" \
+              --out-res "$OUT_RES" \
               --tts "$TTS" \
               "${VOICE_ARGS[@]}" \
               "${MUSIC_ARGS[@]}" \
@@ -285,6 +296,7 @@ jobs:
             else
               echo "- **TTS:** \`$TTS\`"
               echo "- **Engine / Scale / FPS:** \`$ENGINE\` / \`${SCALE}%\` / \`$RENDER_FPS\`"
+              echo "- **Output resolution:** \`$OUT_RES\` (motion cross-blended to 24 fps)"
               if [ "$MODE" = "demo" ]; then
                 echo "- **Quick demo:** \`$QUICK_DEMO\`"
               fi
