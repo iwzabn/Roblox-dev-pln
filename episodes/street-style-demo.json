@@ -1,0 +1,76 @@
+{
+ "title": "Street Style Test",
+ "hook": "NEW ART STYLE TEST",
+ "shots": [
+  {
+   "room": "city_street",
+   "lighting": "bright_day",
+   "camera": "establishing",
+   "speaker": "NARRATOR",
+   "beat": "title",
+   "text": "Bright morning on the street.",
+   "cast": [
+    {
+     "id": "ZANE",
+     "slot": "center",
+     "action": "walk",
+     "eyes": "happy"
+    }
+   ]
+  },
+  {
+   "room": "city_street",
+   "lighting": "bright_day",
+   "camera": "closeup_face",
+   "speaker": "ZANE",
+   "beat": "normal",
+   "text": "Look at these eyes now.",
+   "cast": [
+    {
+     "id": "ZANE",
+     "slot": "center",
+     "action": "talk",
+     "eyes": "happy"
+    }
+   ]
+  },
+  {
+   "room": "city_street",
+   "lighting": "bright_day",
+   "camera": "medium_dialogue",
+   "speaker": "MAYA",
+   "beat": "normal",
+   "text": "Hi Zane! Nice hair.",
+   "cast": [
+    {
+     "id": "MAYA",
+     "slot": "left",
+     "action": "talk",
+     "eyes": "happy"
+    },
+    {
+     "id": "ZANE",
+     "slot": "right",
+     "action": "idle",
+     "eyes": "excited"
+    }
+   ]
+  },
+  {
+   "room": "city_street",
+   "lighting": "suspense",
+   "camera": "reaction",
+   "speaker": "VEX",
+   "beat": "twist",
+   "text": "Enjoy it while it lasts.",
+   "cast": [
+    {
+     "id": "VEX",
+     "slot": "center",
+     "action": "talk",
+     "eyes": "angry"
+    }
+   ]
+  }
+ ]
+}

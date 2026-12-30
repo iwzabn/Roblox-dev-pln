@@ -791,6 +791,23 @@ CHARACTER_DEFS = {
         "brow_color": "#4A2C1E",
         "accessory": "cami_cargo",
     },
+    # ---- VILLAIN: Vex (grey skin, horn crown, black outfit with blood-red trim) ----
+    "VEX": {
+        "scale": 1.05,
+        "skin": "#8E93A3",
+        "hair": "#15111C",
+        "hair_style": "horn_crown",
+        "torso": "#241E2E",
+        "torso_accent": "#C22A4A",
+        "sleeve": "#1B1724",
+        "emblem": "#FF3355",
+        "pants": "#171420",
+        "shoe": "#0E0C14",
+        "shoe_trim": "#C22A4A",
+        "eye_color": "#FF3A4E",
+        "brow_color": "#0F0D14",
+        "accessory": "hoodie_print",
+    },
     "DOC": {
         "scale": 1.06,
         "skin": "#EAC0A2",
@@ -912,6 +929,10 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
     m_lip = make_mat(f"{name}_lip", _lip, roughness=0.38)
     m_tongue = make_mat(f"{name}_tongue", "#E85B6B", roughness=0.45)
     m_blush = make_mat(f"{name}_blush", "#F28B95", roughness=0.55)
+    # Glitch fringe: two offset shells behind the silhouette so the edge reads
+    # with the magenta/cyan chromatic split of the reference art.
+    m_fringe_m = make_mat(f"{name}_fringe_m", "#FF2FA8", roughness=0.30, emission=1.4)
+    m_fringe_c = make_mat(f"{name}_fringe_c", "#22E8FF", roughness=0.30, emission=1.4)
 
     # Body container (lets us bob/breathe/tilt torso cleanly)
     body = create_empty(f"{name}_body", (0.0, 0.0, 0.92), col=col, parent=root)
@@ -1113,28 +1134,42 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
         else:
             # Dark rim sits a hair behind the sclera and reads as a bold
             # cartoon outline in 3D instead of a painted edge.
-            rim = create_sphere(f"{name}_rim_{side}", 0.112, (ex, -0.288, 0.325), m_black, col,
-                                scale=(1.0, 0.30, 1.0), segs=16, rings=10, parent=head_p)
-            sc = create_sphere(f"{name}_sclera_{side}", 0.100, (ex, -0.298, 0.325), m_white, col,
-                               scale=(1.0, 0.32, 1.02), segs=16, rings=10, parent=head_p)
-            ir = create_sphere(f"{name}_iris_{side}", 0.070, (ex, -0.316, 0.322), m_eye, col,
-                               scale=(1.0, 0.34, 1.04), segs=14, rings=9, parent=head_p)
-            pu = create_sphere(f"{name}_pupil_{side}", 0.040, (ex, -0.330, 0.322), m_black, col,
-                               scale=(1.0, 0.34, 1.0), segs=12, rings=8, parent=head_p)
-            gl = create_sphere(f"{name}_glint_{side}", 0.020, (ex + 0.026, -0.342, 0.352), m_white, col,
+            # Anime-style eye: tall rim, wide iris that nearly fills the white,
+            # two glints, plus a thick lash line along the top lid.
+            rim = create_sphere(f"{name}_rim_{side}", 0.128, (ex, -0.288, 0.328), m_black, col,
+                                scale=(1.0, 0.30, 1.24), segs=16, rings=10, parent=head_p)
+            sc = create_sphere(f"{name}_sclera_{side}", 0.116, (ex, -0.298, 0.328), m_white, col,
+                               scale=(1.0, 0.32, 1.20), segs=16, rings=10, parent=head_p)
+            ir = create_sphere(f"{name}_iris_{side}", 0.094, (ex, -0.316, 0.320), m_eye, col,
+                               scale=(1.0, 0.34, 1.14), segs=14, rings=9, parent=head_p)
+            pu = create_sphere(f"{name}_pupil_{side}", 0.052, (ex, -0.330, 0.318), m_black, col,
+                               scale=(1.0, 0.34, 1.08), segs=12, rings=8, parent=head_p)
+            gl = create_sphere(f"{name}_glint_{side}", 0.028, (ex + 0.030, -0.342, 0.356), m_white, col,
                                scale=(1.0, 0.30, 1.0), segs=10, rings=6, parent=head_p)
-            eye_parts.extend([rim, sc, ir, pu, gl])
+            gl2 = create_sphere(f"{name}_glint2_{side}", 0.014, (ex - 0.030, -0.344, 0.300), m_white, col,
+                                scale=(1.0, 0.30, 1.0), segs=10, rings=6, parent=head_p)
+            lash = create_box(f"{name}_lash_{side}", (0.28, 0.055, 0.045), (ex, -0.300, 0.418), m_black, col,
+                              bevel=0.012, bevel_segs=2, parent=head_p)
+            eye_parts.extend([rim, sc, ir, pu, gl, gl2, lash])
             bl = create_box(f"{name}_blink_{side}", (0.20, 0.045, 0.030), (ex, -0.322, 0.318), m_brow, col,
                             bevel=0.014, bevel_segs=2, parent=head_p)
             bl.hide_render = True
             bl.hide_viewport = True
             blink_bars.append(bl)
-            create_sphere(f"{name}_blush_{side}", 0.055, (ex * 1.48, -0.295, 0.225), m_blush, col,
-                          scale=(1.1, 0.28, 0.65), segs=10, rings=6, parent=head_p)
+            create_sphere(f"{name}_blush_{side}", 0.078, (ex * 1.46, -0.292, 0.222), m_blush, col,
+                          scale=(1.28, 0.30, 0.78), segs=12, rings=7, parent=head_p)
 
         br = create_box(f"{name}_brow_{side}", (0.17, 0.045, 0.040), (ex, -0.302, 0.44), m_brow, col,
                         bevel=0.012, bevel_segs=2, parent=head_p)
         brows[side] = br
+
+    if not is_glow_char:
+        # Two thin slabs sit just behind the head: only their rim escapes the
+        # silhouette, which is exactly the fringe look in the reference.
+        create_box(f"{name}_fringe_m", (0.74, 0.06, 0.80), (0.016, 0.075, 0.335), m_fringe_m, col,
+                   bevel=0.02, bevel_segs=2, parent=head_p)
+        create_box(f"{name}_fringe_c", (0.80, 0.05, 0.86), (-0.018, 0.105, 0.335), m_fringe_c, col,
+                   bevel=0.02, bevel_segs=2, parent=head_p)
 
     # 3D nose: a small beveled wedge, the cheapest big win for depth.
     nose = None
@@ -1604,6 +1639,56 @@ def build_city_street():
     create_box("st_sg_box", (0.95, 0.10, 0.42), (-4.9, 4.6, 2.75), m_sign, col, bevel=0.02)
     _add_skyline(col, "st_far", 38.0, 48.0, 20.0, 10, seed=29)
     create_sphere("st_sun_orb", 3.6, (7.0, 46.0, 15.0), m_orb, col, segs=20, rings=12)
+    # ---- realistic street dressing: sky, trees, traffic light, buildings ----
+    m_sky = make_mat("st_sky", "#8FD3FF", roughness=0.9)
+    m_sky2 = make_mat("st_sky2", "#CDEEFF", roughness=0.9)
+    m_cloud = make_mat("st_cloud", "#FFFFFF", roughness=0.95)
+    m_trunk = make_mat("st_trunk", "#6B4A32", roughness=0.75)
+    m_leaf1 = make_mat("st_leaf1", "#3FA34D", roughness=0.7)
+    m_leaf2 = make_mat("st_leaf2", "#59C169", roughness=0.7)
+    m_bldg = make_mat("st_bldg", "#D9DEE8", roughness=0.6)
+    m_bldg2 = make_mat("st_bldg2", "#C4CCDA", roughness=0.6)
+    m_glass = make_mat("st_glass", "#A9E4FF", roughness=0.18, emission=0.6)
+    m_red = make_mat("st_red", "#E23B3B", roughness=0.35, emission=1.8)
+    m_amber = make_mat("st_amber", "#FFB020", roughness=0.35, emission=1.8)
+    m_green = make_mat("st_green", "#35D06A", roughness=0.35, emission=1.8)
+
+    # bright sky wall with a few soft clouds
+    create_box("st_skywall", (60.0, 0.6, 34.0), (0.0, 46.0, 15.0), m_sky, col, bevel=0.0)
+    create_box("st_skywall_lo", (60.0, 0.5, 9.0), (0.0, 45.6, 3.0), m_sky2, col, bevel=0.0)
+    for i, (cx, cz, cw) in enumerate([(-14.0, 21.0, 7.0), (-2.0, 24.5, 9.0),
+                                     (11.0, 20.0, 6.0), (20.0, 25.5, 8.0), (-22.0, 26.5, 7.5)]):
+        create_sphere(f"st_cloud_{i}", cw * 0.5, (cx, 44.8, cz), m_cloud, col,
+                      scale=(1.5, 0.16, 0.55), segs=14, rings=8)
+
+    # buildings with window grids down both sides of the street
+    for bi, (bx, by, bw, bd, bh, mat) in enumerate([
+        (-13.0, 16.0, 8.0, 9.0, 11.0, m_bldg), (-13.5, 27.0, 8.0, 9.0, 14.0, m_bldg2),
+        (13.0, 15.0, 8.0, 9.0, 12.0, m_bldg2), (13.6, 27.5, 8.0, 9.0, 10.0, m_bldg)]):
+        create_box(f"st_bldg_{bi}", (bw, bd, bh), (bx, by, bh * 0.5), mat, col, bevel=0.06)
+        for wy in range(3):
+            for wz in range(3):
+                create_box(f"st_win_{bi}_{wy}_{wz}", (bw * 0.62, 0.18, 1.5),
+                           (bx, by - bd * 0.5 - 0.10, 2.4 + wz * 3.0), m_glass, col, bevel=0.03)
+
+    # street trees: trunk + layered foliage
+    for ti, (tx, ty, s) in enumerate([(-8.6, 12.0, 1.0), (-8.8, 21.0, 1.15),
+                                      (8.6, 13.0, 1.05), (8.9, 22.0, 0.95), (-8.7, 30.0, 1.1)]):
+        create_cylinder(f"st_trunk_{ti}", 0.22 * s, 2.4 * s, (tx, ty, 1.2 * s), m_trunk, col,
+                        segs=12)
+        for li, (dz, rr, mat) in enumerate([(2.9, 1.5, m_leaf1), (3.7, 1.2, m_leaf2),
+                                            (4.4, 0.85, m_leaf1)]):
+            create_sphere(f"st_leaf_{ti}_{li}", rr * s, (tx, ty, dz * s), mat, col,
+                          scale=(1.15, 1.15, 0.95), segs=16, rings=10)
+
+    # traffic light on the corner
+    create_cylinder("st_tl_pole", 0.12, 5.2, (7.4, 6.0, 2.6), m_pole, col, segs=12)
+    create_box("st_tl_box", (0.52, 0.42, 1.5), (7.4, 5.7, 5.3), m_pole, col, bevel=0.05)
+    for li, (lz, mat) in enumerate([(5.82, m_red), (5.30, m_amber), (4.78, m_green)]):
+        create_sphere(f"st_tl_light_{li}", 0.17, (7.4, 5.44, lz), mat, col,
+                      scale=(1.0, 0.55, 1.0), segs=12, rings=8)
+
+
     return col
 
 

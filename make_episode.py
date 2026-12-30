@@ -126,7 +126,7 @@ CameraId = Literal[
     "establishing", "medium_dialogue", "tracking", "pan", "reveal",
     "reaction", "slow_zoom",
 ]
-CastId = Literal["ZANE", "JAKE", "MAYA", "DOC", "TITAN", "ENTITY"]
+CastId = Literal["ZANE", "JAKE", "MAYA", "VEX", "DOC", "TITAN", "ENTITY"]
 SlotId = Literal[
     "center", "left", "right", "window_outside", "titan_far",
     "back_center", "pod", "left_seat", "right_seat",
