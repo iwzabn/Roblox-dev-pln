@@ -108,11 +108,18 @@ RoomId = Literal[
     "bedroom_window", "city_street", "lab_interior", "classroom",
     "hallway", "rooftop", "alleyway", "subway_platform",
 ]
-MoodId = Literal["storm", "night_neon", "morning", "day", "sunset", "lab_alert", "gold_epic"]
+MoodId = Literal[
+    "storm", "night_neon", "morning", "day", "sunset", "lab_alert", "gold_epic",
+    # new cinematic lighting moods (see LIGHT_PRESETS in blender_scene.py)
+    "classroom_day", "indoor_warm", "horror", "reveal",
+]
 CameraId = Literal[
     "wide_push", "low_hero", "over_shoulder", "closeup_face",
     "dutch_twist", "orbit_left", "orbit_right", "whip_pan",
     "title_wide", "montage_snap", "street_reveal",
+    # new cinematic camera moves
+    "establishing", "medium_dialogue", "tracking", "pan", "reveal",
+    "reaction", "slow_zoom",
 ]
 CastId = Literal["ZANE", "JAKE", "MAYA", "DOC", "TITAN", "ENTITY"]
 SlotId = Literal[
@@ -381,6 +388,17 @@ def validate_and_normalize_story(story: dict) -> dict:
         text = " ".join(str(shot.get("text", "")).split())
         if not text:
             continue
+        # ---- automatic visual selection (section 7 of the spec) ----
+        # Only fills gaps: any explicit camera / mood / lighting in the JSON wins.
+        _beat_raw = str(shot.get("beat", "normal")).strip().lower()
+        _text_raw = str(shot.get("text", "")).lower()
+        if not shot.get("camera"):
+            shot["camera"] = _auto_camera(_beat_raw, _text_raw)
+        if not shot.get("mood") and not shot.get("lighting"):
+            shot["mood"] = _auto_lighting(
+                str(shot.get("room", "city_street")).strip().lower(), _text_raw, _beat_raw
+            )
+
         room = str(shot.get("room", "city_street")).strip().lower()
         if room == "classroom_wide":
             room = "classroom"
@@ -1112,6 +1130,8 @@ def write_blender_manifest(
     preset: str = DEFAULT_PRESET,
     jpeg_quality: int = 92,
     use_textures: bool | None = None,
+    profile: str | None = None,
+    lighting: str | None = None,
 ) -> list[tuple[int, int]]:
     rw = max(160, (int(round(W * (scale / 100.0))) // 2) * 2)
     rh = max(90, (int(round(H * (scale / 100.0))) // 2) * 2)
@@ -1166,15 +1186,88 @@ def write_blender_manifest(
     }
     if use_textures is not None:
         manifest["use_textures"] = bool(use_textures)
+    if profile:
+        manifest["profile"] = str(profile)
+    if lighting:
+        manifest["lighting"] = str(lighting)
     manifest["title"] = str(story.get("title") or "")
     _atomic_write_json(manifest_path, manifest)
     return render_ranges
+
+
+AUTO_CAMERA_BY_BEAT = {
+    "title": "establishing",
+    "twist": "reveal",
+    "punchline": "reaction",
+    "dramatic": "slow_zoom",
+    "fast": "tracking",
+    "list": "medium_dialogue",
+    "normal": "medium_dialogue",
+}
+
+ROOM_DEFAULT_LIGHTING = {
+    "classroom": "classroom_day",
+    "classroom_wide": "classroom_day",
+    "hallway": "classroom_day",
+    "office": "classroom_day",
+    "police_station": "classroom_day",
+    "shop": "classroom_day",
+    "hospital": "classroom_day",
+    "house": "indoor_warm",
+    "bedroom_window": "indoor_warm",
+    "city_street": "morning",
+    "park": "morning",
+    "rooftop": "sunset",
+    "alleyway": "night_neon",
+    "subway_platform": "night_neon",
+    "lab_interior": "reveal",
+}
+
+LIGHTING_KEYWORDS = (
+    (("midnight", "at night", "nightfall", "3:00 am", "dark", "blackout"), "night_neon"),
+    (("sunset", "dusk", "golden hour", "sundown"), "sunset"),
+    (("scream", "horror", "blood", "monster", "shadow"), "horror"),
+    (("reveal", "secret", "truth", "finally"), "reveal"),
+    (("storm", "thunder", "rain", "lightning"), "storm"),
+)
+
+
+def _auto_camera(beat: str, text: str) -> str:
+    """Pick a camera move from the beat, with a couple of text hints."""
+    b = str(beat or "normal").lower().strip()
+    t = str(text or "").lower()
+    if "?" in t and b in ("normal", "dramatic"):
+        return "reaction"
+    if any(w in t for w in ("suddenly", "then something", "behind you")):
+        return "reveal"
+    return AUTO_CAMERA_BY_BEAT.get(b, "medium_dialogue")
+
+
+def _auto_lighting(room: str, text: str, beat: str) -> str:
+    """Choose a lighting mood from the room first, then the dialogue keywords."""
+    t = str(text or "").lower()
+    for words, mood in LIGHTING_KEYWORDS:
+        if any(w in t for w in words):
+            return mood
+    r = str(room or "").lower().strip()
+    if r in ROOM_DEFAULT_LIGHTING:
+        return ROOM_DEFAULT_LIGHTING[r]
+    if str(beat or "").lower().strip() == "twist":
+        return "reveal"
+    return "morning"
+
+
+def _cli_has(flag: str) -> bool:
+    """True when the user actually passed this flag (argparse defaults hide that)."""
+    return any(a == flag or a.startswith(flag + "=") for a in sys.argv[1:])
 
 
 def build_blender_cmd(
     manifest_path: Path,
     extra_args: list[str] | None = None,
     use_textures: bool | None = None,
+    profile: str | None = None,
+    lighting: str | None = None,
 ) -> list[str]:
     extra = extra_args if extra_args is not None else os.getenv("BLENDER_EXTRA_ARGS", "").split()
     flags: list[str] = []
@@ -1182,6 +1275,10 @@ def build_blender_cmd(
         flags.append("--use-textures")
     elif use_textures is False:
         flags.append("--no-textures")
+    if profile:
+        flags += ["--profile", str(profile)]
+    if lighting:
+        flags += ["--lighting", str(lighting)]
     return [
         "blender", "--background", "--python-exit-code", "1",
         "--python", str(BLENDER_SCRIPT), "--", str(manifest_path), *flags, *extra,
@@ -1210,6 +1307,8 @@ def run_blender_render(
     manifest_path: Path,
     frames_dir: Path,
     use_textures: bool | None = None,
+    profile: str | None = None,
+    lighting: str | None = None,
 ) -> list[str]:
     if not BLENDER_SCRIPT.is_file() or BLENDER_SCRIPT.stat().st_size == 0:
         sys.exit(f"ERROR: Missing or empty Blender script: {BLENDER_SCRIPT}")
@@ -1217,7 +1316,7 @@ def run_blender_render(
     for old in frames_dir.rglob("*"):
         if old.is_file() and old.suffix.lower() in IMAGE_EXTS:
             old.unlink(missing_ok=True)
-    cmd = build_blender_cmd(manifest_path, use_textures=use_textures)
+    cmd = build_blender_cmd(manifest_path, use_textures=use_textures, profile=profile, lighting=lighting)
     log(f"Running Blender: {' '.join(cmd)}")
     tail_lines: list[str] = []
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
@@ -1257,6 +1356,30 @@ def collect_rendered_frames(frames_dir: Path, manifest_path: Path, tail_lines: l
 # gamma  > 1.0 brightens midtones (the big fix vs the old murky test render)
 # contrast is a real S-curve (the old curve was inverted and flattened the image)
 _MOOD_GRADE_PARAMS = {
+    "classroom_day": {
+        "gains": (1.03, 1.03, 1.02), "offsets": (8.0, 8.0, 9.0),
+        "contrast": 0.22, "gamma": 1.16,
+        "vig_strength": 0.12, "vig_color": (28, 34, 44),
+        "bloom_thresh": 205.0, "bloom_strength": 0.26, "clarity": 0.34, "sat": 1.30,
+    },
+    "indoor_warm": {
+        "gains": (1.10, 1.02, 0.92), "offsets": (14.0, 10.0, 4.0),
+        "contrast": 0.20, "gamma": 1.22,
+        "vig_strength": 0.15, "vig_color": (48, 30, 18),
+        "bloom_thresh": 198.0, "bloom_strength": 0.32, "clarity": 0.34, "sat": 1.26,
+    },
+    "horror": {
+        "gains": (0.94, 0.98, 1.06), "offsets": (6.0, 6.0, 10.0),
+        "contrast": 0.34, "gamma": 1.42,
+        "vig_strength": 0.30, "vig_color": (10, 12, 20),
+        "bloom_thresh": 190.0, "bloom_strength": 0.30, "clarity": 0.40, "sat": 1.18,
+    },
+    "reveal": {
+        "gains": (1.04, 1.08, 1.14), "offsets": (10.0, 12.0, 18.0),
+        "contrast": 0.28, "gamma": 1.28,
+        "vig_strength": 0.18, "vig_color": (18, 26, 52),
+        "bloom_thresh": 196.0, "bloom_strength": 0.40, "clarity": 0.40, "sat": 1.38,
+    },
     "storm": {
         "gains": (1.02, 1.06, 1.14), "offsets": (10.0, 10.0, 16.0),
         "contrast": 0.26, "gamma": 1.34,
@@ -1970,6 +2093,8 @@ def resolve_render_config(args: argparse.Namespace) -> dict:
         "jpeg_quality": jpeg_quality,
         "fast": bool(args.fast),
         "use_textures": use_textures,
+        "profile": profile,
+        "lighting": lighting,
         "ffmpeg_preset": p["ffmpeg_preset"],
         "ffmpeg_crf": p["ffmpeg_crf"],
     }
@@ -1997,6 +2122,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--jpeg-quality", type=int, default=None, help="JPEG quality 50-100 (overrides preset)")
     p.add_argument("--fast", action="store_true", help="Legacy draft override: disable Workbench shadows/cavity/AA/textures")
     p.add_argument("--aa", type=lambda s: str(s).strip().upper(), choices=("OFF", "FXAA", "5", "8", "11", "16"), default=None, help="Override Workbench anti-aliasing")
+    p.add_argument("--profile", default=None, choices=["preview", "standard", "cinematic"],
+                   help="Render profile: preview | standard | cinematic (sets engine, AA, resolution)")
+    p.add_argument("--lighting", default=None,
+                   help="Force one lighting preset for the whole episode: bright_day, night, classroom, "
+                        "suspense, sunset, indoor_warm, horror, reveal")
     p.add_argument("--use-textures", action="store_true", help="Force procedural/external textures ON")
     p.add_argument("--no-textures", action="store_true", help="Disable procedural/external textures")
     p.add_argument("--out", default=str(OUT_DIR / "episode.mp4"))
@@ -2079,8 +2209,13 @@ def main(argv: list[str] | None = None) -> None:
         frames_dir, manifest_path,
         fast=cfg["fast"], aa=cfg["aa"],
         preset=cfg["preset"], jpeg_quality=cfg["jpeg_quality"], use_textures=cfg["use_textures"],
+        profile=cfg.get("profile"), lighting=cfg.get("lighting"),
     )
-    tail = run_blender_render(manifest_path, frames_dir, use_textures=cfg["use_textures"])
+    tail = run_blender_render(
+        manifest_path, frames_dir,
+        use_textures=cfg["use_textures"],
+        profile=cfg.get("profile"), lighting=cfg.get("lighting"),
+    )
     rendered_frames = collect_rendered_frames(frames_dir, manifest_path, tail)
     composite_and_encode(
         story, shot_spans, render_ranges, rendered_frames, mixed_wav, Path(args.out),

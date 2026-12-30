@@ -75,6 +75,28 @@ on:
           - "12"
           - "24"
         default: "12"
+      profile:
+        description: "Render profile: preview (fast test) | standard (720p) | cinematic (1080p Eevee, slowest)"
+        type: choice
+        options:
+          - preview
+          - standard
+          - cinematic
+        default: standard
+      lighting:
+        description: "Force one lighting preset for every shot (auto = pick per room and dialogue)"
+        type: choice
+        options:
+          - auto
+          - bright_day
+          - night
+          - classroom
+          - suspense
+          - sunset
+          - indoor_warm
+          - horror
+          - reveal
+        default: auto
 
 permissions:
   contents: read
@@ -238,6 +260,8 @@ jobs:
           PRESET: ${{ inputs.preset }}
           SCALE: ${{ inputs.scale }}
           OUT_RES: ${{ inputs.out_res }}
+          PROFILE: ${{ inputs.profile }}
+          LIGHTING: ${{ inputs.lighting }}
           RENDER_FPS: ${{ inputs.render_fps }}
         run: |
           set -euo pipefail
@@ -256,6 +280,16 @@ jobs:
           if [ "$MUSIC" = "false" ]; then
             MUSIC_ARGS+=(--no-music)
           fi
+
+          # New cinematic controls (both optional, both safe to leave on auto/standard).
+          LOOK_ARGS=()
+          if [ -n "$PROFILE" ] && [ "$PROFILE" != "standard" ]; then
+            LOOK_ARGS+=(--profile "$PROFILE")
+          fi
+          if [ -n "$LIGHTING" ] && [ "$LIGHTING" != "auto" ]; then
+            LOOK_ARGS+=(--lighting "$LIGHTING")
+          fi
+          echo "Look: profile=$PROFILE lighting=$LIGHTING (${LOOK_ARGS[*]:-defaults})"
 
           DEMO_ARGS=()
           if [ "$QUICK_DEMO" = "true" ]; then
@@ -280,6 +314,7 @@ jobs:
               --tts "$TTS" \
               "${VOICE_ARGS[@]}" \
               "${MUSIC_ARGS[@]}" \
+              "${LOOK_ARGS[@]}" \
               --out output/episode.mp4
             test -s output/episode.mp4
           else

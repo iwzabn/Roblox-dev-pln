@@ -55,6 +55,61 @@ old names still work as aliases so existing episodes pick up the new cast.
 prompt tells Gemini to use exactly these ids in every story, so new videos keep the
 same cast and the same voices.
 
+## Cinematic upgrade (lighting, cameras, environments, profiles)
+
+### Lighting presets
+Eight named presets, all reusable from the episode JSON (`"lighting": "sunset"`) or
+globally with `--lighting`:
+
+| Preset | Look |
+| --- | --- |
+| `bright_day` | clean morning daylight, high key, low shadow |
+| `night` | cool blue night with neon rim |
+| `classroom` | neutral bright interior, soft even fill |
+| `suspense` | cold key, heavy shadow, storm sky |
+| `sunset` | warm low sun, orange rim light |
+| `indoor_warm` | tungsten interior, amber fill |
+| `horror` | near-black sky, red rim, crushed shadows |
+| `reveal` | deep blue key with a gold rim for big moments |
+
+Shots that do not name a lighting get one automatically: room first, then dialogue
+keywords (night, sunset, storm, horror, reveal), so old episodes stop rendering as
+flat daylight.
+
+### Render profiles
+`--profile preview | standard | cinematic`
+
+| Profile | Engine | Scale | AA | Output |
+| --- | --- | --- | --- | --- |
+| `preview` | Workbench | 50 | 5 | 720p |
+| `standard` | Workbench | 75 | 8 | 720p |
+| `cinematic` | Eevee | 100 | 16 | 1080p |
+
+`cinematic` also turns on AgX colour management, ambient occlusion, soft shadows,
+contact shadows, optional volumetrics and depth of field on close-ups. Workbench
+ignores all of it, so the fast path is unchanged. If Eevee cannot start, the render
+falls back to Workbench automatically.
+
+### Camera moves
+`wide_push`, `low_hero`, `closeup_face`, `over_shoulder`, `dutch_twist`,
+`orbit_left`, `orbit_right`, `whip_pan`, `title_wide`, `montage_snap`,
+`street_reveal`, plus the new `establishing`, `medium_dialogue`, `tracking`, `pan`,
+`reveal`, `reaction` and `slow_zoom`. When a shot has no camera, one is chosen from
+its beat: title → establishing, twist → reveal, punchline → reaction,
+dramatic → slow_zoom, fast → tracking.
+
+### Environments
+Eighteen room keys, including six new fully dressed sets: `hospital`,
+`police_station`, `shop`, `park`, `office` and `house` (plus `living_room` and
+`store` aliases). Each has a shell, trim, floor detail, furniture, decor and ceiling
+lights, and they are film sets with no fourth wall so the camera always has a clean
+line on the action.
+
+### Expressions
+`happy`, `sad`, `angry`, `confused`, `shocked`, `scared`, `suspicious`, `excited`,
+`smug`, `worried` and `neutral`. Brows, eyes and a matching head attitude are driven
+together, so the body language agrees with the face.
+
 ## Cartoon look (3D faces, framing, captions)
 
 - **Fully 3D faces**: every feature is real geometry parented to the head pivot,

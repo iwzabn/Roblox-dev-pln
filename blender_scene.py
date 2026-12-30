@@ -1350,9 +1350,46 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
     elif ey == "smug":
         bL.location.z, bR.location.z = 0.42, 0.48
         bL.rotation_euler = (0.0, 0.14, 0.0)
+    elif ey in ("sad", "upset"):
+        bL.location.z, bR.location.z = 0.465, 0.465
+        bL.rotation_euler = (0.0, -0.42, 0.0)
+        bR.rotation_euler = (0.0, 0.42, 0.0)
+    elif ey == "confused":
+        bL.location.z, bR.location.z = 0.485, 0.425
+        bL.rotation_euler = (0.0, -0.30, 0.0)
+        bR.rotation_euler = (0.0, -0.12, 0.0)
+    elif ey in ("scared", "fear"):
+        bL.location.z, bR.location.z = 0.505, 0.505
+        bL.rotation_euler = (0.0, -0.46, 0.0)
+        bR.rotation_euler = (0.0, 0.46, 0.0)
+    elif ey in ("suspicious", "skeptical"):
+        bL.location.z, bR.location.z = 0.415, 0.465
+        bL.rotation_euler = (0.0, 0.34, 0.0)
+        bR.rotation_euler = (0.0, -0.06, 0.0)
+    elif ey in ("excited", "thrilled"):
+        bL.location.z, bR.location.z = 0.495, 0.495
+        bL.rotation_euler = (0.0, -0.14, 0.0)
+        bR.rotation_euler = (0.0, 0.14, 0.0)
     else:
         bL.location.z, bR.location.z = 0.44, 0.44
         bL.rotation_euler = (0.0, 0.0, 0.0)
+
+    # Body language that goes with the face: a sad head drops, a confused one
+    # cocks sideways, a scared one pulls back. Added on top of the action pose.
+    try:
+        _hx, _hy, _hz = head.rotation_euler
+        if ey in ("sad", "upset"):
+            head.rotation_euler = (_hx + 0.11, _hy, _hz + 0.05)
+        elif ey == "confused":
+            head.rotation_euler = (_hx - 0.03, _hy, _hz + 0.17)
+        elif ey in ("scared", "fear"):
+            head.rotation_euler = (_hx - 0.06, _hy, _hz - 0.06)
+        elif ey in ("suspicious", "skeptical"):
+            head.rotation_euler = (_hx + 0.05, _hy + 0.11, _hz - 0.09)
+        elif ey in ("excited", "thrilled"):
+            head.rotation_euler = (_hx - 0.07, _hy, _hz)
+    except Exception:
+        pass
 
     # ---- 3D mouth: lips part, cavity opens, teeth and tongue appear ----
     mr = rig.get("mouth_rig")
@@ -1361,7 +1398,7 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
         wideness = clamp(safe_float(mouth_wide, 0.5), 0.0, 1.0)
         ms = str(mouth_state or "").lower().strip()
         shock = ms == "shock"
-        smiling = ms == "smile" or ey == "happy"
+        smiling = ms == "smile" or ey in ("happy", "excited", "thrilled")
 
         if shock:
             openness = max(openness, 0.55)
@@ -1956,6 +1993,295 @@ def build_subway_platform():
     return col
 
 
+# ---------------------------------------------------------------------------
+# EXTRA REUSABLE ENVIRONMENTS
+# Each one is a full set: shell, trim, floor detail, furniture and decor, so a
+# scene never opens on an empty box. All built from the same box/sphere helpers
+# so they stay cheap enough for Workbench on integrated graphics.
+# ---------------------------------------------------------------------------
+
+def _shell(prefix, col, w, d, h, wall, floor, ceil="#FFFFFF", m_wall=None, m_floor=None):
+    """Floor, four walls and a ceiling with trim, shared by every new room."""
+    m_wall = m_wall or make_mat(f"{prefix}_wall", wall, roughness=0.62)
+    m_floor = m_floor or make_mat(f"{prefix}_floor", floor, roughness=0.30)
+    m_ceil = make_mat(f"{prefix}_ceil", ceil, roughness=0.72, emission=0.40)
+    m_trim = make_mat(f"{prefix}_trim", "#F4F1EA", roughness=0.45)
+    create_box(f"{prefix}_floor", (w, d, 0.2), (0.0, d * 0.30, -0.1), m_floor, col, bevel=0.01)
+    create_box(f"{prefix}_lw", (0.3, d, h), (-w * 0.5, d * 0.30, h * 0.5), m_wall, col, bevel=0.02)
+    create_box(f"{prefix}_rw", (0.3, d, h), (w * 0.5, d * 0.30, h * 0.5), m_wall, col, bevel=0.02)
+    create_box(f"{prefix}_bw", (w, 0.3, h), (0.0, d * 0.30 + d * 0.5, h * 0.5), m_wall, col, bevel=0.02)
+    # No front wall: these are film sets shot from the front, exactly like the
+    # original rooms. A fourth wall would sit between the camera and the action
+    # (and could block a following shot if a set ever stayed visible).
+    create_box(f"{prefix}_ceil", (w, d, 0.3), (0.0, d * 0.30, h), m_ceil, col, bevel=0.02)
+    for sx in (-w * 0.5 + 0.17, w * 0.5 - 0.17):
+        create_box(f"{prefix}_base_{sx:.2f}", (0.12, d, 0.20), (sx, d * 0.30, 0.10), m_trim, col, bevel=0.005)
+    return m_wall, m_floor
+
+
+def _ceiling_panels(prefix, col, w, d, z, count=4, hex_col="#FFFDF2"):
+    m = make_mat(f"{prefix}_panel", hex_col, roughness=0.15, emission=3.6)
+    for i in range(count):
+        y = d * 0.05 + i * (d * 0.55 / max(1, count - 1))
+        create_box(f"{prefix}_panel_{i}", (w * 0.22, 0.55, 0.06), (0.0, y, z - 0.05), m, col, bevel=0.02)
+    return m
+
+
+def _window_wall(prefix, col, x, y, z, w=2.6, h=1.9, curtain="#E8E2D6"):
+    m_frame = make_mat(f"{prefix}_wfr", "#F2EFE7", roughness=0.40)
+    m_glass = make_mat(f"{prefix}_wgl", "#CFEFFF", roughness=0.08, emission=2.4)
+    m_cur = make_mat(f"{prefix}_wcur", curtain, roughness=0.75)
+    create_box(f"{prefix}_wglass", (w, 0.06, h), (x, y, z), m_glass, col, bevel=0.01)
+    create_box(f"{prefix}_wfrt", (w + 0.16, 0.10, 0.10), (x, y, z + h * 0.5), m_frame, col, bevel=0.01)
+    create_box(f"{prefix}_wfrb", (w + 0.16, 0.10, 0.10), (x, y, z - h * 0.5), m_frame, col, bevel=0.01)
+    create_box(f"{prefix}_wfrl", (0.10, 0.10, h), (x - w * 0.5, y, z), m_frame, col, bevel=0.01)
+    create_box(f"{prefix}_wfrr", (0.10, 0.10, h), (x + w * 0.5, y, z), m_frame, col, bevel=0.01)
+    create_box(f"{prefix}_wmul", (0.06, 0.08, h), (x, y, z), m_frame, col, bevel=0.005)
+    for sx in (-1.0, 1.0):
+        create_box(f"{prefix}_wcur_{sx}", (0.16, 0.08, h + 0.3), (x + sx * (w * 0.5 + 0.10), y - 0.06, z), m_cur, col, bevel=0.02)
+
+
+def build_hospital():
+    """Ward: mint walls, glossy vinyl floor, bed, IV stand, monitor, curtain rail."""
+    col = make_collection("room_hospital")
+    _shell("hs", col, 8.0, 12.0, 3.2, "#E8F4F1", "#DCE8EC")
+    _ceiling_panels("hs", col, 8.0, 12.0, 3.2, count=4)
+    m_bed = make_mat("hs_bed", "#F4F7FA", roughness=0.42)
+    m_sheet = make_mat("hs_sheet", "#BFE3EA", roughness=0.70)
+    m_metal = make_mat("hs_metal", "#B9C4CC", roughness=0.22, metallic=0.7)
+    m_curtain = make_mat("hs_cur", "#9FD8D0", roughness=0.78)
+    m_screen = make_mat("hs_scr", "#123C46", roughness=0.10, emission=1.4)
+    m_cross = make_mat("hs_cross", "#E8455A", roughness=0.35, emission=0.5)
+    m_white = make_mat("hs_white", "#FFFFFF", roughness=0.40)
+    m_dark = make_mat("hs_dark", "#5A6B74", roughness=0.35)
+    # bed
+    create_box("hs_bedframe", (2.0, 3.0, 0.22), (-1.5, 3.0, 0.55), m_metal, col, bevel=0.04)
+    create_box("hs_mattress", (1.9, 2.9, 0.26), (-1.5, 3.0, 0.80), m_bed, col, bevel=0.10)
+    create_box("hs_pillow", (1.0, 0.55, 0.20), (-1.5, 1.9, 0.98), m_white, col, bevel=0.09)
+    create_box("hs_blanket", (1.9, 1.9, 0.12), (-1.5, 3.5, 0.95), m_sheet, col, bevel=0.06)
+    for lx, ly in ((-2.35, 1.6), (-0.65, 1.6), (-2.35, 4.4), (-0.65, 4.4)):
+        create_cylinder(f"hs_leg_{lx}_{ly}", 0.055, 0.55, (lx, ly, 0.27), m_metal, col, segs=10)
+    create_box("hs_headboard", (2.0, 0.14, 1.0), (-1.5, 1.45, 0.95), m_bed, col, bevel=0.05)
+    # IV stand + monitor
+    create_cylinder("hs_ivpole", 0.045, 1.85, (0.05, 1.7, 0.92), m_metal, col, segs=10)
+    create_box("hs_ivbag", (0.24, 0.10, 0.42), (0.05, 1.7, 1.80), m_sheet, col, bevel=0.05)
+    create_box("hs_monitor", (0.55, 0.22, 0.42), (0.95, 2.0, 1.35), m_dark, col, bevel=0.05)
+    create_box("hs_monitorscr", (0.44, 0.05, 0.30), (0.95, 1.88, 1.37), m_screen, col, bevel=0.02)
+    create_cylinder("hs_monstand", 0.05, 1.15, (0.95, 2.0, 0.57), m_metal, col, segs=10)
+    # privacy curtain rail + curtain
+    create_box("hs_rail", (0.08, 3.4, 0.08), (-0.30, 3.0, 2.65), m_metal, col, bevel=0.01)
+    for i in range(7):
+        create_box(f"hs_curt_{i}", (0.06, 0.44, 2.05), (-0.30, 1.5 + i * 0.46, 1.55), m_curtain, col, bevel=0.02)
+    # wall details
+    create_box("hs_cross_h", (0.50, 0.06, 0.16), (3.75, 4.4, 2.30), m_cross, col, bevel=0.02)
+    create_box("hs_cross_v", (0.16, 0.06, 0.50), (3.75, 4.4, 2.30), m_cross, col, bevel=0.02)
+    _window_wall("hs", col, 0.0, 9.35, 1.85, w=3.0, h=1.8, curtain="#CFE9E4")
+    # bedside cabinet, chair, bin
+    create_box("hs_cab", (0.60, 0.55, 0.62), (0.10, 2.6, 0.31), m_bed, col, bevel=0.04)
+    create_box("hs_cabtop", (0.66, 0.60, 0.06), (0.10, 2.6, 0.65), m_white, col, bevel=0.02)
+    create_box("hs_chairseat", (0.62, 0.62, 0.10), (2.55, 3.4, 0.55), m_curtain, col, bevel=0.04)
+    create_box("hs_chairback", (0.62, 0.10, 0.62), (2.55, 3.72, 0.92), m_curtain, col, bevel=0.04)
+    create_cylinder("hs_bin", 0.22, 0.55, (2.55, 1.9, 0.27), m_metal, col, segs=12)
+
+
+def build_police_station():
+    """Front desk, badge wall, notice board, waiting chairs, filing cabinets."""
+    col = make_collection("room_police")
+    _shell("ps", col, 9.0, 13.0, 3.3, "#DCE4EE", "#C9D3DE")
+    _ceiling_panels("ps", col, 9.0, 13.0, 3.3, count=4, hex_col="#F6FAFF")
+    m_desk = make_mat("ps_desk", "#8C6A4A", roughness=0.38)
+    m_desk2 = make_mat("ps_desk2", "#6E5238", roughness=0.42)
+    m_chair = make_mat("ps_chair", "#2F4A6B", roughness=0.55)
+    m_metal = make_mat("ps_metal", "#A8B2BC", roughness=0.22, metallic=0.7)
+    m_glass = make_mat("ps_glass", "#CFE8F5", roughness=0.08, emission=1.6)
+    m_board = make_mat("ps_board", "#2E7D5B", roughness=0.72)
+    m_paper = make_mat("ps_paper", "#FFFFFF", roughness=0.60)
+    m_badge = make_mat("ps_badge", "#E0B33A", roughness=0.25, emission=0.4)
+    m_blue = make_mat("ps_blue", "#1F4E8C", roughness=0.35)
+    # reception counter
+    create_box("ps_counter", (3.4, 0.75, 1.05), (0.0, 4.2, 0.52), m_desk, col, bevel=0.04)
+    create_box("ps_countertop", (3.6, 0.95, 0.10), (0.0, 4.2, 1.10), m_desk2, col, bevel=0.03)
+    create_box("ps_counterkick", (3.3, 0.10, 0.16), (0.0, 3.86, 0.08), m_metal, col, bevel=0.01)
+    create_box("ps_screen", (0.52, 0.10, 0.34), (0.9, 4.15, 1.32), m_blue, col, bevel=0.03)
+    create_box("ps_paperstack", (0.34, 0.26, 0.07), (-1.0, 4.1, 1.18), m_paper, col, bevel=0.01)
+    # glass partition behind the desk
+    create_box("ps_glass", (3.2, 0.06, 1.5), (0.0, 5.0, 1.85), m_glass, col, bevel=0.01)
+    create_box("ps_gframe", (3.3, 0.10, 0.10), (0.0, 5.0, 2.62), m_metal, col, bevel=0.01)
+    # badge wall + notice board
+    create_box("ps_board", (2.2, 0.08, 1.2), (-3.0, 6.9, 2.05), m_board, col, bevel=0.02)
+    for i in range(6):
+        create_box(f"ps_notice_{i}", (0.34, 0.04, 0.44), (-3.8 + i * 0.32, 6.82, 2.10 + (i % 2) * 0.28), m_paper, col, bevel=0.005)
+    for i in range(4):
+        create_box(f"ps_badge_{i}", (0.16, 0.05, 0.22), (1.6 + i * 0.30, 6.9, 2.30), m_badge, col, bevel=0.02)
+    # waiting chairs
+    for i in range(3):
+        x = -2.2 + i * 1.1
+        create_box(f"ps_wc_{i}", (0.62, 0.60, 0.10), (x, 8.4, 0.52), m_chair, col, bevel=0.04)
+        create_box(f"ps_wb_{i}", (0.62, 0.10, 0.58), (x, 8.70, 0.86), m_chair, col, bevel=0.04)
+        create_cylinder(f"ps_wl_{i}", 0.04, 0.48, (x, 8.4, 0.26), m_metal, col, segs=8)
+    # filing cabinets + plant
+    for i in range(3):
+        create_box(f"ps_cab_{i}", (0.72, 0.62, 1.35), (3.5, 5.4 + i * 0.68, 0.67), m_metal, col, bevel=0.03)
+        create_box(f"ps_cabh_{i}", (0.20, 0.05, 0.05), (3.5, 5.10 + i * 0.68, 0.95), m_desk2, col, bevel=0.01)
+    create_cylinder("ps_pot", 0.24, 0.34, (-3.5, 8.6, 0.17), make_mat("ps_pot", "#B4643C", roughness=0.6), col, segs=12)
+    create_sphere("ps_plant", 0.42, (-3.5, 8.6, 0.72), make_mat("ps_leaf", "#3E9E5A", roughness=0.7), col, scale=(1.0, 1.0, 1.25), segs=12, rings=8)
+
+
+def build_shop():
+    """Convenience store: shelving aisles, product blocks, glowing fridge, till."""
+    col = make_collection("room_shop")
+    _shell("sh", col, 8.5, 12.0, 3.1, "#F2F4F7", "#D9DEE6")
+    _ceiling_panels("sh", col, 8.5, 12.0, 3.1, count=4)
+    m_shelf = make_mat("sh_shelf", "#E7EAEF", roughness=0.42)
+    m_shelf2 = make_mat("sh_shelf2", "#C9CFD8", roughness=0.45)
+    m_fridge = make_mat("sh_fridge", "#BFE8FF", roughness=0.10, emission=2.0)
+    m_till = make_mat("sh_till", "#3B4A5A", roughness=0.35)
+    m_sign = make_mat("sh_sign", "#FF5C7A", roughness=0.30, emission=1.2)
+    goods = ["#FF6B6B", "#FFD93D", "#6BCB77", "#4D96FF", "#FF9F45", "#C77DFF", "#00C2A8"]
+    for gi, hexc in enumerate(goods):
+        make_mat(f"sh_g{gi}", hexc, roughness=0.45)
+    # two shelving aisles
+    for aisle, ax in enumerate((-1.9, 1.9)):
+        create_box(f"sh_aisle_{aisle}", (0.9, 7.0, 0.12), (ax, 5.2, 0.06), m_shelf2, col, bevel=0.01)
+        for level in range(4):
+            z = 0.45 + level * 0.62
+            create_box(f"sh_shelf_{aisle}_{level}", (0.9, 7.0, 0.08), (ax, 5.2, z), m_shelf, col, bevel=0.01)
+            for k in range(14):
+                hexc = goods[(k + level + aisle) % len(goods)]
+                create_box(f"sh_p_{aisle}_{level}_{k}", (0.16, 0.30, 0.34), (ax - 0.3 + (k % 3) * 0.30, 2.0 + (k // 3) * 1.4, z + 0.22),
+                           bpy.data.materials[f"sh_g{(k + level + aisle) % len(goods)}"], col, bevel=0.02)
+        create_box(f"sh_end_{aisle}", (0.95, 0.10, 2.55), (ax, 1.65, 1.27), m_shelf2, col, bevel=0.02)
+    # fridge wall with glowing doors
+    for i in range(4):
+        create_box(f"sh_fridge_{i}", (1.1, 0.55, 2.2), (-2.9 + i * 1.25, 9.3, 1.10), m_fridge, col, bevel=0.04)
+        create_box(f"sh_fdoor_{i}", (1.0, 0.06, 1.9), (-2.9 + i * 1.25, 9.00, 1.12), m_shelf, col, bevel=0.02)
+    # checkout counter + till + sign
+    create_box("sh_tillcounter", (2.6, 0.80, 1.00), (2.6, 3.2, 0.50), m_shelf2, col, bevel=0.04)
+    create_box("sh_tilltop", (2.8, 1.00, 0.10), (2.6, 3.2, 1.05), m_shelf, col, bevel=0.03)
+    create_box("sh_till", (0.46, 0.40, 0.26), (2.4, 3.0, 1.22), m_till, col, bevel=0.03)
+    create_box("sh_sign", (1.9, 0.08, 0.42), (2.6, 3.9, 2.35), m_sign, col, bevel=0.03)
+    create_box("sh_basket", (0.50, 0.36, 0.26), (3.4, 2.4, 0.14), make_mat("sh_bask", "#2F6BD8", roughness=0.5), col, bevel=0.04)
+    _window_wall("sh", col, 0.0, -2.75, 1.70, w=3.6, h=1.6, curtain="#E4E8EE")
+
+
+def build_park():
+    """Grass, path, trees, bench, lamp posts, hedge and a distant fence."""
+    col = make_collection("room_park")
+    m_grass = make_mat("pk_grass", "#6FBF5A", roughness=0.85, pattern="grass")
+    m_path = make_mat("pk_path", "#CFC6B4", roughness=0.70)
+    m_trunk = make_mat("pk_trunk", "#8A5A34", roughness=0.72)
+    m_leaf = make_mat("pk_leaf", "#3E9E4F", roughness=0.78)
+    m_leaf2 = make_mat("pk_leaf2", "#54B863", roughness=0.78)
+    m_bench = make_mat("pk_bench", "#9A6B3E", roughness=0.55)
+    m_metal = make_mat("pk_metal", "#3B4A44", roughness=0.30, metallic=0.6)
+    m_lamp = make_mat("pk_lamp", "#FFF3C4", roughness=0.20, emission=3.2)
+    m_hedge = make_mat("pk_hedge", "#2F7F42", roughness=0.85)
+    m_fence = make_mat("pk_fence", "#E6E9EC", roughness=0.45)
+    create_box("pk_ground", (30.0, 34.0, 0.2), (0.0, 6.0, -0.1), m_grass, col, bevel=0.0)
+    create_box("pk_path", (3.4, 26.0, 0.08), (0.0, 4.0, 0.02), m_path, col, bevel=0.0)
+    for i, (tx, ty, s) in enumerate(((-4.2, 3.0, 1.15), (4.6, 5.2, 1.0), (-5.4, 9.0, 1.25), (5.2, 11.5, 1.1))):
+        create_cylinder(f"pk_trunk_{i}", 0.24 * s, 2.6 * s, (tx, ty, 1.3 * s), m_trunk, col, segs=10)
+        create_sphere(f"pk_can_{i}", 1.5 * s, (tx, ty, 3.1 * s), m_leaf if i % 2 else m_leaf2, col, scale=(1.0, 1.0, 0.85), segs=14, rings=10)
+        create_sphere(f"pk_can2_{i}", 1.05 * s, (tx + 0.5, ty - 0.4, 3.7 * s), m_leaf2, col, scale=(1.0, 1.0, 0.9), segs=12, rings=8)
+    # bench
+    create_box("pk_bench_seat", (2.6, 0.62, 0.12), (-2.6, 7.2, 0.52), m_bench, col, bevel=0.03)
+    create_box("pk_bench_back", (2.6, 0.12, 0.62), (-2.6, 7.5, 0.90), m_bench, col, bevel=0.03)
+    for sx in (-3.7, -1.5):
+        create_box(f"pk_bench_leg_{sx}", (0.10, 0.52, 0.50), (sx, 7.2, 0.25), m_metal, col, bevel=0.01)
+    # lamp posts
+    for i, (lx, ly) in enumerate(((-3.0, 11.0), (3.2, 2.0))):
+        create_cylinder(f"pk_pole_{i}", 0.09, 3.6, (lx, ly, 1.8), m_metal, col, segs=10)
+        create_sphere(f"pk_bulb_{i}", 0.24, (lx, ly, 3.62), m_lamp, col, segs=12, rings=8)
+    # hedge line + fence
+    for i in range(10):
+        create_box(f"pk_hedge_{i}", (2.6, 0.9, 0.95), (-11.0 + i * 2.5, 15.0, 0.47), m_hedge, col, bevel=0.10)
+    for i in range(12):
+        create_box(f"pk_fence_{i}", (0.10, 0.10, 1.10), (-11.0 + i * 2.0, 18.0, 0.55), m_fence, col, bevel=0.01)
+    create_box("pk_fence_rail", (24.0, 0.08, 0.10), (0.0, 18.0, 0.95), m_fence, col, bevel=0.01)
+    for i in range(7):
+        create_sphere(f"pk_bush_{i}", 0.55, (-8.0 + i * 2.8, 12.6, 0.35), m_leaf2, col, scale=(1.3, 1.1, 0.8), segs=10, rings=6)
+
+
+def build_office():
+    """Open-plan office: desks, monitors, chairs, whiteboard, plant, blinds."""
+    col = make_collection("room_office")
+    _shell("of", col, 9.0, 12.0, 3.1, "#EDEFF3", "#B9C0CB")
+    _ceiling_panels("of", col, 9.0, 12.0, 3.1, count=4)
+    m_desk = make_mat("of_desk", "#F0F2F5", roughness=0.35)
+    m_leg = make_mat("of_leg", "#8A94A0", roughness=0.30, metallic=0.6)
+    m_chair = make_mat("of_chair", "#2C3A4C", roughness=0.55)
+    m_screen = make_mat("of_screen", "#16283C", roughness=0.10, emission=1.1)
+    m_board = make_mat("of_board", "#FBFBFB", roughness=0.25)
+    m_leaf = make_mat("of_leaf", "#3E9E5A", roughness=0.75)
+    for i, (dx, dy) in enumerate(((-2.3, 4.0), (2.3, 4.0), (-2.3, 7.6), (2.3, 7.6))):
+        create_box(f"of_desk_{i}", (2.0, 1.1, 0.09), (dx, dy, 0.74), m_desk, col, bevel=0.02)
+        for lx in (-0.85, 0.85):
+            create_box(f"of_dleg_{i}_{lx}", (0.09, 0.09, 0.72), (dx + lx, dy, 0.36), m_leg, col, bevel=0.01)
+        create_box(f"of_mon_{i}", (0.70, 0.09, 0.44), (dx, dy - 0.28, 1.02), m_screen, col, bevel=0.02)
+        create_box(f"of_monbase_{i}", (0.26, 0.16, 0.06), (dx, dy - 0.28, 0.81), m_leg, col, bevel=0.01)
+        create_box(f"of_seat_{i}", (0.62, 0.62, 0.10), (dx, dy - 0.95, 0.50), m_chair, col, bevel=0.04)
+        create_box(f"of_seatback_{i}", (0.62, 0.10, 0.66), (dx, dy - 1.25, 0.86), m_chair, col, bevel=0.04)
+        create_cylinder(f"of_seatpole_{i}", 0.06, 0.46, (dx, dy - 0.95, 0.23), m_leg, col, segs=8)
+    # whiteboard + marker tray
+    create_box("of_wb", (3.0, 0.07, 1.5), (0.0, 10.4, 1.95), m_board, col, bevel=0.02)
+    create_box("of_wbtray", (3.0, 0.12, 0.06), (0.0, 10.34, 1.18), m_leg, col, bevel=0.01)
+    for i in range(3):
+        create_box(f"of_marker_{i}", (0.14, 0.05, 0.05), (-0.8 + i * 0.34, 10.30, 1.23),
+                   make_mat(f"of_mk{i}", ["#E8455A", "#2F6BD8", "#2E9E5B"][i], roughness=0.4), col, bevel=0.01)
+    _window_wall("of", col, -3.6, 7.0, 1.85, w=4.0, h=1.7, curtain="#DDE3EA")
+    create_cylinder("of_pot", 0.26, 0.36, (3.7, 2.4, 0.18), make_mat("of_pot", "#B4643C", roughness=0.6), col, segs=12)
+    create_sphere("of_plant", 0.46, (3.7, 2.4, 0.80), m_leaf, col, scale=(1.0, 1.0, 1.3), segs=12, rings=8)
+    for i in range(3):
+        create_box(f"of_cab_{i}", (0.70, 0.60, 1.20), (-3.9, 3.0 + i * 0.66, 0.60), m_desk, col, bevel=0.03)
+
+
+def build_house():
+    """Living room: sofa, coffee table, TV unit, rug, bookshelf, warm lamp."""
+    col = make_collection("room_house")
+    _shell("hh", col, 8.0, 11.0, 2.9, "#F6E7D2", "#B98A5C")
+    _ceiling_panels("hh", col, 8.0, 11.0, 2.9, count=3, hex_col="#FFF6E2")
+    m_sofa = make_mat("hh_sofa", "#3E6E8E", roughness=0.78)
+    m_sofa2 = make_mat("hh_sofa2", "#345C78", roughness=0.78)
+    m_wood = make_mat("hh_wood", "#8A5A34", roughness=0.55)
+    m_wood2 = make_mat("hh_wood2", "#6E4526", roughness=0.58)
+    m_rug = make_mat("hh_rug", "#C4553F", roughness=0.85)
+    m_tv = make_mat("hh_tv", "#141A22", roughness=0.12, emission=0.6)
+    m_lamp = make_mat("hh_lamp", "#FFE9B0", roughness=0.25, emission=2.6)
+    m_book = make_mat("hh_book", "#2E9E5B", roughness=0.6)
+    m_curtain = make_mat("hh_cur", "#E8D8BC", roughness=0.80)
+    # sofa
+    create_box("hh_sofa_seat", (3.4, 1.30, 0.42), (0.0, 5.6, 0.36), m_sofa, col, bevel=0.10)
+    create_box("hh_sofa_back", (3.4, 0.34, 0.90), (0.0, 6.30, 0.80), m_sofa2, col, bevel=0.10)
+    for sx in (-1.68, 1.68):
+        create_box(f"hh_sofa_arm_{sx}", (0.34, 1.30, 0.66), (sx, 5.6, 0.60), m_sofa2, col, bevel=0.10)
+    for sx in (-0.85, 0.85):
+        create_box(f"hh_cushion_{sx}", (0.62, 0.20, 0.52), (sx, 6.02, 0.72), m_sofa, col, bevel=0.08)
+    # coffee table + rug
+    create_box("hh_rug", (4.2, 3.0, 0.04), (0.0, 4.0, 0.03), m_rug, col, bevel=0.0)
+    create_box("hh_ctable", (2.2, 1.10, 0.10), (0.0, 4.0, 0.52), m_wood, col, bevel=0.03)
+    for lx, ly in ((-0.95, 3.6), (0.95, 3.6), (-0.95, 4.4), (0.95, 4.4)):
+        create_box(f"hh_ctleg_{lx}_{ly}", (0.10, 0.10, 0.50), (lx, ly, 0.25), m_wood2, col, bevel=0.01)
+    create_box("hh_mug", (0.16, 0.16, 0.18), (0.55, 4.1, 0.66), make_mat("hh_mug", "#FFFFFF", roughness=0.35), col, bevel=0.04)
+    create_box("hh_books", (0.44, 0.30, 0.10), (-0.60, 4.0, 0.62), m_book, col, bevel=0.02)
+    # TV unit + TV
+    create_box("hh_unit", (2.8, 0.55, 0.55), (0.0, 2.35, 0.28), m_wood, col, bevel=0.04)
+    create_box("hh_tv", (2.2, 0.10, 1.25), (0.0, 2.20, 1.30), m_tv, col, bevel=0.03)
+    create_box("hh_tvstand", (0.30, 0.20, 0.16), (0.0, 2.30, 0.60), m_wood2, col, bevel=0.02)
+    # bookshelf
+    create_box("hh_shelf", (1.6, 0.40, 2.10), (-3.1, 5.4, 1.05), m_wood, col, bevel=0.04)
+    for level in range(4):
+        create_box(f"hh_shelflv_{level}", (1.5, 0.34, 0.06), (-3.1, 5.4, 0.28 + level * 0.55), m_wood2, col, bevel=0.01)
+        for k in range(5):
+            create_box(f"hh_bk_{level}_{k}", (0.10, 0.24, 0.34), (-3.7 + k * 0.28, 5.4, 0.50 + level * 0.55),
+                       make_mat(f"hh_bkm{level}{k}", ["#C4553F", "#2E9E5B", "#2F6BD8", "#E0B33A", "#8A5AC4"][k], roughness=0.6),
+                       col, bevel=0.01)
+    # floor lamp
+    create_cylinder("hh_lampbase", 0.22, 0.06, (2.9, 5.9, 0.03), m_wood2, col, segs=12)
+    create_cylinder("hh_lamppole", 0.05, 1.70, (2.9, 5.9, 0.88), m_wood2, col, segs=8)
+    create_sphere("hh_lampshade", 0.30, (2.9, 5.9, 1.78), m_lamp, col, scale=(1.0, 1.0, 0.85), segs=14, rings=8)
+    _window_wall("hh", col, 0.0, 8.35, 1.60, w=3.0, h=1.6, curtain="#E8D8BC")
+
+
 ROOM_BUILDERS = {
     "bedroom_window": build_bedroom_window,
     "city_street": build_city_street,
@@ -1966,6 +2292,15 @@ ROOM_BUILDERS = {
     "rooftop": build_rooftop,
     "alleyway": build_alleyway,
     "subway_platform": build_subway_platform,
+    "hospital": build_hospital,
+    "hospital_ward": build_hospital,
+    "police_station": build_police_station,
+    "shop": build_shop,
+    "store": build_shop,
+    "park": build_park,
+    "office": build_office,
+    "house": build_house,
+    "living_room": build_house,
 }
 
 SLOT_POS = {
@@ -2042,6 +2377,34 @@ DEFAULT_SLOT_MAP = {
     "left_seat": "left",
     "right_seat": "right",
 }
+
+
+SLOT_POS.update({
+    "hospital": {
+        "center": (0.0, 3.6, 0.0), "left": (-2.2, 3.6, 0.0), "right": (2.2, 3.6, 0.0),
+        "far_left": (-3.0, 5.2, 0.0), "far_right": (3.0, 5.2, 0.0), "bed": (-1.5, 3.0, 0.0),
+    },
+    "police_station": {
+        "center": (0.0, 6.4, 0.0), "left": (-1.9, 6.4, 0.0), "right": (1.9, 6.4, 0.0),
+        "far_left": (-2.6, 7.6, 0.0), "far_right": (2.6, 7.6, 0.0), "desk": (0.0, 3.6, 0.0),
+    },
+    "shop": {
+        "center": (0.0, 5.0, 0.0), "left": (-1.6, 5.0, 0.0), "right": (1.6, 5.0, 0.0),
+        "far_left": (-2.4, 6.4, 0.0), "far_right": (2.4, 6.4, 0.0), "counter": (2.6, 2.2, 0.0),
+    },
+    "park": {
+        "center": (0.0, 4.0, 0.0), "left": (-1.7, 4.0, 0.0), "right": (1.7, 4.0, 0.0),
+        "far_left": (-2.6, 6.0, 0.0), "far_right": (2.6, 6.0, 0.0), "bench": (-2.6, 6.4, 0.0),
+    },
+    "office": {
+        "center": (0.0, 5.8, 0.0), "left": (-1.9, 5.8, 0.0), "right": (1.9, 5.8, 0.0),
+        "far_left": (-2.3, 4.0, 0.0), "far_right": (2.3, 4.0, 0.0),
+    },
+    "house": {
+        "center": (0.0, 4.6, 0.0), "left": (-1.6, 4.6, 0.0), "right": (1.6, 4.6, 0.0),
+        "far_left": (-2.4, 3.6, 0.0), "far_right": (2.4, 3.6, 0.0), "sofa": (0.0, 5.6, 0.0),
+    },
+})
 
 
 def resolve_room_key(raw_room) -> str:
@@ -2181,6 +2544,104 @@ def setup_lights_and_world(scene):
     if hasattr(rim_d, "size"):
         rim_d.size = 5.0
     return {"key": key_d, "key_obj": lo_key, "fill": fill_d, "rim": rim_d}
+
+
+# ---------------------------------------------------------------------------
+# EXTRA MOODS + NAMED LIGHTING PRESETS
+# The eight lighting presets below are the story-facing names. Each one maps
+# onto a full mood (sky, key/fill/rim lights, shadow density, exposure, gamma)
+# so a shot can simply say lighting: "sunset" or "horror".
+# ---------------------------------------------------------------------------
+MOOD_PRESETS.update({
+    "classroom_day": {
+        "sky": "#BFE3F5", "key_color": "#FFF8E7", "key_energy": 3.8,
+        "key_rot": (0.70, 0.0, -0.62), "fill_color": "#CFE8FF", "fill_energy": 1.55,
+        "rim_color": "#FFE9A8", "rim_energy": 1.25, "shadow_intensity": 0.34,
+        "outline": (0.04, 0.04, 0.06),
+        "exposure": 0.28, "gamma": 1.06, "studio_light": "outdoor.sl",
+    },
+    "sunset": {
+        "sky": "#FF9E5E", "key_color": "#FFC48A", "key_energy": 3.7,
+        "key_rot": (0.62, 0.0, -0.95), "fill_color": "#FF8A6B", "fill_energy": 1.5,
+        "rim_color": "#FFE0A3", "rim_energy": 2.3, "shadow_intensity": 0.50,
+        "outline": (0.05, 0.03, 0.03),
+        "exposure": 0.22, "gamma": 1.02, "studio_light": "outdoor.sl",
+    },
+    "indoor_warm": {
+        "sky": "#4A3524", "key_color": "#FFD9A8", "key_energy": 3.3,
+        "key_rot": (0.80, 0.0, -0.40), "fill_color": "#C98A5A", "fill_energy": 1.25,
+        "rim_color": "#FFB877", "rim_energy": 1.45, "shadow_intensity": 0.55,
+        "outline": (0.05, 0.03, 0.02),
+        "exposure": 0.30, "gamma": 1.12, "studio_light": "paint.sl",
+    },
+    "horror": {
+        "sky": "#10131A", "key_color": "#7C8FA8", "key_energy": 2.5,
+        "key_rot": (1.02, 0.0, 0.30), "fill_color": "#2A3340", "fill_energy": 0.95,
+        "rim_color": "#C2333F", "rim_energy": 1.9, "shadow_intensity": 0.84,
+        "outline": (0.02, 0.02, 0.03),
+        "exposure": 0.18, "gamma": 1.20, "studio_light": "outdoor.sl",
+    },
+    "reveal": {
+        "sky": "#223055", "key_color": "#9FD8FF", "key_energy": 3.6,
+        "key_rot": (0.88, 0.0, -0.70), "fill_color": "#4A6BB0", "fill_energy": 1.35,
+        "rim_color": "#FFE27A", "rim_energy": 2.9, "shadow_intensity": 0.60,
+        "outline": (0.03, 0.03, 0.05),
+        "exposure": 0.30, "gamma": 1.08, "studio_light": "outdoor.sl",
+    },
+})
+
+# Story-facing lighting preset -> internal mood key.
+LIGHT_PRESETS = {
+    "bright_day": "morning",
+    "bright_daytime": "morning",
+    "day": "morning",
+    "night": "night_neon",
+    "nighttime": "night_neon",
+    "classroom": "classroom_day",
+    "classroom_lighting": "classroom_day",
+    "suspense": "storm",
+    "dramatic_suspense": "storm",
+    "sunset": "sunset",
+    "indoor_warm": "indoor_warm",
+    "warm_interior": "indoor_warm",
+    "horror": "horror",
+    "horror_atmosphere": "horror",
+    "reveal": "reveal",
+    "cinematic_reveal": "reveal",
+    "storm": "storm",
+    "night_neon": "night_neon",
+    "classroom_day": "classroom_day",
+    "morning": "morning",
+}
+
+
+def resolve_lighting(name, fallback: str = "morning") -> str:
+    """Map a lighting-preset name (or an existing mood) onto a mood key."""
+    key = str(name or "").lower().strip().replace("-", "_").replace(" ", "_")
+    if not key:
+        return fallback
+    if key in MOOD_PRESETS:
+        return key
+    if key in LIGHT_PRESETS:
+        return LIGHT_PRESETS[key]
+    return fallback
+
+
+# ---------------------------------------------------------------------------
+# RENDER PROFILES
+# ---------------------------------------------------------------------------
+RENDER_PROFILES = {
+    "preview": {"scale": 50, "aa": "5", "out_res": "720p", "engine": "workbench",
+                "samples": 8, "label": "fast iteration"},
+    "standard": {"scale": 75, "aa": "8", "out_res": "720p", "engine": "workbench",
+                 "samples": 16, "label": "episode production"},
+    "cinematic": {"scale": 100, "aa": "16", "out_res": "1080p", "engine": "eevee",
+                  "samples": 32, "label": "YouTube final"},
+}
+
+
+def resolve_profile(name) -> dict:
+    return RENDER_PROFILES.get(str(name or "standard").lower().strip(), RENDER_PROFILES["standard"])
 
 
 def apply_mood(scene, lights, mood_name, is_workbench: bool):
@@ -2332,6 +2793,38 @@ def get_camera_pose(preset, u: float, focus_pt: tuple, group_pt: tuple, room_key
         pos = (gx + 1.4 - 1.4 * e, gy - 7.8 + 1.8 * e, 4.6 - 2.4 * e)
         tgt = (gx, gy + 2.5, gz + 0.3)
         return pos, tgt, 26.0, 0.0
+    if p in ("establishing", "wide_establishing"):
+        # High, wide, slowly drifting: sells the room before anyone speaks.
+        pos = (gx + 1.1 - 0.9 * e, gy - 8.2 + 1.1 * e, gz + 1.75 - 0.25 * e)
+        tgt = (gx, gy + 1.6, gz - 0.05)
+        return pos, tgt, 22.0 + 2.0 * e, 0.0
+    if p in ("medium", "medium_dialogue", "dialogue"):
+        pos = (fx + 0.55 - 0.30 * e, fy - 3.15 + 0.35 * e, fz + 0.02)
+        tgt = (fx, fy + 0.1, fz - 0.16)
+        return pos, tgt, 36.0 + 5.0 * e, 0.0
+    if p in ("tracking", "tracking_shot", "dolly"):
+        # Sideways dolly past the character, keeps parallax alive on still poses.
+        pos = (fx - 2.5 + 5.0 * e, fy - 3.2, fz + 0.10)
+        tgt = (fx - 0.6 + 1.2 * e, fy, fz - 0.14)
+        return pos, tgt, 40.0, 0.0
+    if p in ("pan", "camera_pan", "slow_pan"):
+        pos = (gx - 2.2 + 4.4 * e, gy - 4.6, gz + 0.30)
+        tgt = (gx - 1.4 + 2.8 * e, gy + 0.6, gz - 0.02)
+        return pos, tgt, 32.0, 0.0
+    if p in ("reveal", "dramatic_reveal"):
+        # Start low and tight, then pull up and back to expose the whole set.
+        pos = (gx + 0.3, gy - 3.0 - 3.4 * e, gz - 0.55 + 1.55 * e)
+        tgt = (gx, gy + 0.9, gz - 0.35 + 0.75 * e)
+        return pos, tgt, 34.0 - 10.0 * e, 0.0
+    if p in ("reaction", "reaction_shot"):
+        # Tight, slightly off-centre, leaning in: for the beat after a line.
+        pos = (fx + 0.62 - 0.16 * e, fy - 2.05 + 0.20 * e, fz + 0.06)
+        tgt = (fx + 0.06, fy, fz - 0.12)
+        return pos, tgt, 46.0 + 8.0 * e, -2.5
+    if p in ("slow_zoom", "zoom", "push_in"):
+        pos = (fx + 0.18, fy - 4.3 + 1.55 * e, fz + 0.14)
+        tgt = (fx, fy + 0.2, fz - 0.10)
+        return pos, tgt, 30.0 + 16.0 * e, 0.0
     dist = 5.4 if room_key != "hallway" else 5.8
     pos = (gx + 0.2 - 0.2 * e, gy - dist + 0.95 * e, gz + 0.32)
     tgt = (gx, gy + 0.6, gz - 0.08)
@@ -2342,6 +2835,98 @@ def get_camera_pose(preset, u: float, focus_pt: tuple, group_pt: tuple, room_key
 # RENDER ENGINE CONFIG (Blender 3.6 / 4.x / 5.x safe!)
 # ---------------------------------------------------------------------------
 _VALID_RENDER_AA = frozenset({"OFF", "FXAA", "5", "8", "11", "16"})
+
+
+def _apply_dof(cam_data, preset: str, cpos, ctgt, cinematic: bool = False):
+    """Shallow focus only on tight shots, and only when the cinematic profile is on.
+
+    Workbench ignores depth of field entirely, so this never risks the fast path.
+    """
+    try:
+        dof = cam_data.dof
+    except Exception:
+        return
+    tight = str(preset or "").lower().strip() in (
+        "closeup_face", "over_shoulder", "reaction", "reaction_shot", "montage_snap", "dutch_twist",
+    )
+    try:
+        if not (cinematic and tight):
+            dof.use_dof = False
+            return
+        dof.use_dof = True
+        dist = math.sqrt(sum((a - b) ** 2 for a, b in zip(cpos, ctgt)))
+        dof.focus_distance = max(0.5, dist)
+        dof.aperture_fstop = 2.2
+        if hasattr(dof, "aperture_blades"):
+            dof.aperture_blades = 6
+    except Exception:
+        pass
+
+
+def _apply_colour_management(scene, is_workbench: bool, cinematic: bool = False):
+    """Standard for Workbench (it is already stylised), AgX/Filmic for Eevee."""
+    try:
+        available = {i.identifier for i in scene.view_settings.bl_rna.properties["view_transform"].enum_items}
+    except Exception:
+        available = set()
+    want = "Standard" if is_workbench else ("AgX" if "AgX" in available else ("Filmic" if "Filmic" in available else "Standard"))
+    try:
+        scene.view_settings.view_transform = want
+    except Exception:
+        pass
+    if not is_workbench:
+        look = None
+        try:
+            looks = {i.identifier for i in scene.view_settings.bl_rna.properties["look"].enum_items}
+        except Exception:
+            looks = set()
+        for cand in ("AgX - Medium High Contrast", "AgX - Punchy", "Medium High Contrast", "None"):
+            if cand in looks:
+                look = cand
+                break
+        if look:
+            try:
+                scene.view_settings.look = look
+            except Exception:
+                pass
+    try:
+        scene.view_settings.exposure = 0.15 if cinematic else 0.0
+    except Exception:
+        pass
+
+
+def _apply_eevee_quality(scene, cinematic: bool = False, fast_mode: bool = False):
+    """Eevee settings that survive 3.6 / 4.x / 5.x and stay light on integrated GPUs."""
+    ee = getattr(scene, "eevee", None)
+    if ee is None:
+        return
+    samples = 32 if cinematic else (8 if fast_mode else 16)
+    wanted = {
+        "taa_render_samples": samples,
+        "taa_samples": max(8, samples // 2),
+        "use_gtao": not fast_mode,
+        "gtao_distance": 0.6,
+        "use_soft_shadows": True,
+        "use_shadow_high_bitdepth": True,
+        "use_volumetric_lights": cinematic and not fast_mode,
+        "volumetric_start": 0.1,
+        "volumetric_end": 22.0,
+        "volumetric_tile_size": "8" if cinematic else "16",
+        "use_raytracing": cinematic,
+        "use_ssr": not fast_mode,
+        "use_bloom": False,
+    }
+    for attr, val in wanted.items():
+        if hasattr(ee, attr):
+            try:
+                setattr(ee, attr, val)
+            except Exception:
+                pass
+    if hasattr(ee, "shadow_cube_map_size"):
+        try:
+            ee.shadow_cube_map_size = "2048" if cinematic else "1024"
+        except Exception:
+            pass
 
 
 def _apply_workbench_shading(scene, scale_pct: int, fast_mode: bool = False, aa_override: str | None = None):
@@ -2390,6 +2975,7 @@ def configure_render(
     fast_mode: bool = False,
     aa_override: str | None = None,
     jpeg_quality: int | None = None,
+    cinematic_mode: bool = False,
 ):
     w = max(64, int(width))
     h = max(64, int(height))
@@ -2441,11 +3027,8 @@ def configure_render(
     except Exception:
         pass
 
-    try:
-        scene.view_settings.view_transform = "Standard"
-        scene.view_settings.look = "None"
-    except Exception:
-        pass
+    # Colour management is chosen after the engine is known (see below), because
+    # Workbench expects Standard while Eevee wants a filmic/AgX transform.
 
     try:
         avail_engines = set(scene.render.bl_rna.properties["engine"].enum_items.keys())
@@ -2467,9 +3050,12 @@ def configure_render(
     else:
         scene.render.engine = "BLENDER_WORKBENCH"
 
+    _apply_colour_management(scene, is_workbench, cinematic=bool(cinematic_mode))
+
     if is_workbench:
         _apply_workbench_shading(scene, pct, fast_mode=fast_mode, aa_override=aa_override)
     elif hasattr(scene, "eevee"):
+        _apply_eevee_quality(scene, cinematic=bool(cinematic_mode), fast_mode=fast_mode)
         ee = scene.eevee
         for attr, val in (("taa_render_samples", 10), ("use_raytracing", False), ("use_gtao", False)):
             if hasattr(ee, attr):
@@ -2501,6 +3087,10 @@ def parse_cli_args(argv: list[str]):
     parser = argparse.ArgumentParser(description="Headless Blender episode renderer", add_help=False)
     parser.add_argument("manifest", nargs="?", default="build/manifest.json")
     parser.add_argument("--engine", default=None)
+    parser.add_argument("--profile", default=None, choices=["preview", "standard", "cinematic"],
+                        help="Render profile: preview (fast) | standard (720p) | cinematic (1080p, Eevee)")
+    parser.add_argument("--lighting", default=None,
+                        help="Global lighting preset override: bright_day, night, classroom, suspense, sunset, indoor_warm, horror, reveal")
     parser.add_argument("--width", type=int, default=None)
     parser.add_argument("--height", type=int, default=None)
     parser.add_argument("--scale", type=int, default=None)
@@ -2599,6 +3189,14 @@ def main():
 
     log("Face: fully 3D geometry (rims, brows, nose, rigged mouth)")
 
+    # ---- global lighting override (CLI beats the manifest beats per-shot mood) ----
+    _light = getattr(args, "lighting", None) or manifest.get("lighting")
+    if _light:
+        _mood = resolve_lighting(_light, fallback="morning")
+        for _sh in manifest.get("shots", []):
+            _sh["mood"] = _mood
+        log(f"Lighting preset: {_light} -> mood '{_mood}' for {len(manifest.get('shots', []))} shots")
+
     t0 = time.time()
     clear_scene()
     scene = bpy.context.scene
@@ -2613,12 +3211,28 @@ def main():
         scale_pct = safe_int(manifest.get("resolution_percentage"), 100, 25, 100)
     else:
         scale_pct = safe_int(manifest.get("scale", 100), 100, 25, 100)
+    # ---- render profile: fills in engine / AA / scale only when not set explicitly ----
+    _prof = resolve_profile(getattr(args, "profile", None) or manifest.get("profile"))
+    if _prof:
+        if not getattr(args, "engine", None) and not manifest.get("engine"):
+            args.engine = _prof["engine"]
+        if not getattr(args, "aa", None) and not manifest.get("aa"):
+            args.aa = _prof["aa"]
+        if getattr(args, "scale", None) is None and not manifest.get("scale"):
+            args.scale = _prof["scale"]
+        log(f"Profile: {getattr(args, 'profile', None) or manifest.get('profile') or 'standard'} "
+            f"({_prof['label']}) -> engine={args.engine or manifest.get('engine')} "
+            f"aa={args.aa or manifest.get('aa')} scale={args.scale or manifest.get('scale')}")
+    engine_choice = args.engine or manifest.get("engine", "workbench")
+
     img_format = args.img_format or manifest.get("format", "PNG")
     aa_override = args.aa or manifest.get("aa")
     camera_float = not bool(getattr(args, "no_camera_float", False))
     if manifest.get("camera_float") is False:
         camera_float = False
     jpeg_quality = args.jpeg_quality if args.jpeg_quality is not None else manifest.get("jpeg_quality")
+    profile_name = str(getattr(args, "profile", None) or manifest.get("profile") or "standard").lower().strip()
+    cinematic_mode = profile_name == "cinematic"
 
     is_wb, out_ext = configure_render(
         scene,
@@ -2630,6 +3244,7 @@ def main():
         fast_mode=fast_mode,
         aa_override=aa_override,
         jpeg_quality=jpeg_quality,
+        cinematic_mode=cinematic_mode,
     )
 
     cam_data = bpy.data.cameras.new("MainCam")
@@ -2685,8 +3300,12 @@ def main():
             rk = next(iter(room_cols))
 
         if active_room != rk:
-            if active_room is not None:
-                set_collection_visible(room_cols[active_room], False)
+            # Hide every other room, not just the previous one. The newer sets are
+            # fully enclosed (four walls), so a leaked collection would put the
+            # camera inside a wall and render a flat, empty frame.
+            for other_key, other_col in room_cols.items():
+                if other_key != rk:
+                    set_collection_visible(other_col, False)
             set_collection_visible(room_cols[rk], True)
             active_room = rk
 
@@ -2806,6 +3425,7 @@ def main():
                 )
                 croll = croll + 0.18 * math.sin(2.0 * math.pi * 0.55 * u + ph)
             cam_data.lens = clamp(safe_float(clens, 28.0), 10.0, 200.0)
+            _apply_dof(cam_data, cam_preset, cpos, ctgt, cinematic=cinematic_mode)
             point_camera_at(cam_obj, cpos, ctgt, roll_deg=croll)
 
             out_path = frames_dir / f"{f_idx + 1:04d}{out_ext}"
