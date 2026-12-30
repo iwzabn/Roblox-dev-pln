@@ -2255,7 +2255,7 @@ MOOD_PRESETS = {
         "rim_energy": 1.6,
         "shadow_intensity": 0.36,
         "outline": (0.04, 0.04, 0.06),
-        "exposure": 0.1, "gamma": 1.02, "studio_light": "outdoor.sl",
+        "exposure": 0.24, "gamma": 1.05, "studio_light": "outdoor.sl",
     },
     "day": {
         "sky": "#9BDDFF",
@@ -2268,7 +2268,7 @@ MOOD_PRESETS = {
         "rim_energy": 1.4,
         "shadow_intensity": 0.34,
         "outline": (0.04, 0.04, 0.06),
-        "exposure": 0.08, "gamma": 1.02, "studio_light": "outdoor.sl",
+        "exposure": 0.26, "gamma": 1.06, "studio_light": "outdoor.sl",
     },
     "sunset": {
         "sky": "#E87A48",
@@ -2281,7 +2281,7 @@ MOOD_PRESETS = {
         "rim_energy": 2.4,
         "shadow_intensity": 0.56,
         "outline": (0.04, 0.02, 0.05),
-        "exposure": 0.18, "gamma": 1.04, "studio_light": "outdoor.sl",
+        "exposure": 0.30, "gamma": 1.06, "studio_light": "outdoor.sl",
     },
     "lab_alert": {
         "sky": "#222B45",
