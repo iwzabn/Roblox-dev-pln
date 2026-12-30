@@ -2081,6 +2081,28 @@ def resolve_render_config(args: argparse.Namespace) -> dict:
     out_res = str(args.out_res or p.get("out_res") or DEFAULT_OUT_RES).lower().strip()
     if out_res not in OUT_RES_PRESETS:
         out_res = DEFAULT_OUT_RES
+
+    # ---- render profile bundle (engine + sampling + resolution + output size) ----
+    profile = getattr(args, "profile", None) or os.getenv("RENDER_PROFILE", "").strip() or None
+    lighting = getattr(args, "lighting", None) or os.getenv("RENDER_LIGHTING", "").strip() or None
+    _PROFILE_BUNDLES = {
+        "preview": {"engine": "workbench", "scale": 50, "aa": "5", "out_res": "720p"},
+        "standard": {"engine": "workbench", "scale": 75, "aa": "8", "out_res": "720p"},
+        "cinematic": {"engine": "eevee", "scale": 100, "aa": "16", "out_res": "1080p"},
+    }
+    if profile in _PROFILE_BUNDLES:
+        _b = _PROFILE_BUNDLES[profile]
+        if not _cli_has("--engine") and not getattr(args, "engine", None):
+            engine = _b["engine"]
+        if not _cli_has("--scale"):
+            scale = _b["scale"]
+        if not _cli_has("--aa"):
+            aa = _b["aa"]
+        if not _cli_has("--out-res"):
+            out_res = _b["out_res"]
+        log(f"Profile '{profile}': engine={engine} scale={scale} aa={aa or 'auto'} out_res={out_res}")
+    elif profile == "cinematic" and not getattr(args, "engine", None):
+        engine = "eevee"
     return {
         "preset": preset_name,
         "out_res": out_res,
