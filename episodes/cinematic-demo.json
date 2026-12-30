@@ -1,0 +1,158 @@
+{
+ "title": "The Note That Wasn't There",
+ "hook": "ZANE FOUND A NOTE THAT SHOULDN'T EXIST",
+ "shots": [
+  {
+   "room": "park",
+   "lighting": "sunset",
+   "camera": "establishing",
+   "speaker": "NARRATOR",
+   "beat": "title",
+   "text": "Last bell. The park was empty except for three kids who should have gone home.",
+   "cast": [
+    {
+     "id": "ZANE",
+     "slot": "center",
+     "action": "walk",
+     "eyes": "open"
+    }
+   ]
+  },
+  {
+   "room": "office",
+   "lighting": "classroom",
+   "camera": "tracking",
+   "speaker": "JAKE",
+   "beat": "normal",
+   "text": "Bro, you have been staring at that locker for ten minutes.",
+   "cast": [
+    {
+     "id": "JAKE",
+     "slot": "left",
+     "action": "talk",
+     "eyes": "suspicious"
+    },
+    {
+     "id": "ZANE",
+     "slot": "right",
+     "action": "idle",
+     "eyes": "confused"
+    }
+   ]
+  },
+  {
+   "room": "classroom",
+   "lighting": "classroom",
+   "camera": "slow_zoom",
+   "speaker": "MAYA",
+   "beat": "dramatic",
+   "text": "Because the note is in her handwriting. And she moved away last year.",
+   "cast": [
+    {
+     "id": "MAYA",
+     "slot": "center",
+     "action": "talk",
+     "eyes": "worried"
+    }
+   ]
+  },
+  {
+   "room": "house",
+   "lighting": "indoor_warm",
+   "camera": "medium_dialogue",
+   "speaker": "ZANE",
+   "beat": "normal",
+   "text": "Then who left it on my desk this morning?",
+   "cast": [
+    {
+     "id": "ZANE",
+     "slot": "left",
+     "action": "talk",
+     "eyes": "scared"
+    },
+    {
+     "id": "JAKE",
+     "slot": "right",
+     "action": "idle",
+     "eyes": "shocked"
+    }
+   ]
+  },
+  {
+   "room": "hospital",
+   "lighting": "horror",
+   "camera": "reaction",
+   "speaker": "NARRATOR",
+   "beat": "twist",
+   "text": "The answer was two streets away, in a room nobody had visited in months.",
+   "cast": [
+    {
+     "id": "MAYA",
+     "slot": "center",
+     "action": "idle",
+     "eyes": "scared"
+    }
+   ]
+  },
+  {
+   "room": "shop",
+   "lighting": "reveal",
+   "camera": "reveal",
+   "speaker": "JAKE",
+   "beat": "twist",
+   "text": "Wait. That is her jacket. Hanging by the door.",
+   "cast": [
+    {
+     "id": "JAKE",
+     "slot": "left",
+     "action": "point",
+     "eyes": "shocked"
+    },
+    {
+     "id": "ZANE",
+     "slot": "right",
+     "action": "shock",
+     "eyes": "shocked"
+    }
+   ]
+  },
+  {
+   "room": "park",
+   "lighting": "sunset",
+   "camera": "pan",
+   "speaker": "MAYA",
+   "beat": "punchline",
+   "text": "So if she is back... why is she leaving notes instead of saying hi?",
+   "cast": [
+    {
+     "id": "MAYA",
+     "slot": "left",
+     "action": "talk",
+     "eyes": "confused"
+    },
+    {
+     "id": "ZANE",
+     "slot": "right",
+     "action": "talk",
+     "eyes": "excited"
+    }
+   ]
+  },
+  {
+   "room": "house",
+   "lighting": "indoor_warm",
+   "camera": "reaction",
+   "speaker": "ZANE",
+   "beat": "punchline",
+   "text": "Because she thinks we forgot her. Tomorrow, we prove her wrong.",
+   "cast": [
+    {
+     "id": "ZANE",
+     "slot": "center",
+     "action": "talk",
+     "eyes": "happy"
+    }
+   ]
+  }
+ ]
+}

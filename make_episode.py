@@ -107,6 +107,11 @@ IMAGE_EXTS = (".png", ".jpg", ".jpeg")
 RoomId = Literal[
     "bedroom_window", "city_street", "lab_interior", "classroom",
     "hallway", "rooftop", "alleyway", "subway_platform",
+    # new fully dressed sets (see ROOM_BUILDERS in blender_scene.py)
+    "hospital", "police_station", "shop", "park", "office", "house",
+    # legacy alias used by episodes/01-mystery-note.json; the normaliser folds it
+    # into "classroom", and blender_scene resolves it to the same builder.
+    "classroom_wide",
 ]
 MoodId = Literal[
     "storm", "night_neon", "morning", "day", "sunset", "lab_alert", "gold_epic",
