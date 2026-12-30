@@ -1,1613 +1,1555 @@
+#!/usr/bin/env python3
+"""
+blender_scene.py - Fresh standalone headless Blender 3D stylized renderer.
+Compatible with Blender 3.6, 4.x, and 5.x on CPU-only runners (Workbench or Eevee).
+Usage:
+    blender --background --python-exit-code 1 --python blender_scene.py -- manifest.json [options]
+"""
+from __future__ import annotations
+
 import argparse
-import asyncio
 import json
 import math
-import os
 import random
-import re
-import shutil
-import subprocess
 import sys
 import time
-import wave
+import traceback
 from pathlib import Path
 
-import numpy as np
-from PIL import Image, ImageDraw, ImageFont
-
-# ---------- CONFIG ----------
-W, H = 1280, 720
-SR = 44100
-GAP_SEC = 0.35           # short natural pause after every line
-EDGE_TIMEOUT_SEC = 30.0  # stop a single stalled TTS request from hanging the runner
-
-BASE_DIR = Path(__file__).parent.resolve()
-BUILD_DIR = BASE_DIR / "build"
-OUT_DIR = BASE_DIR / "output"
-MUSIC_DIR = BASE_DIR / "music"
-
-# Speaker colors + default voices (edge-tts with fallbacks, and Kokoro)
-CAST_STYLE = {
-    "MIA": {
-        "tag_color": (255, 118, 138),
-        "shirt": (92, 130, 214),
-        "pants": (54, 62, 82),
-        "shoes": (235, 238, 244),
-        "hair": (68, 44, 34),
-        "accent": (255, 118, 138),
-        "skin": (244, 206, 178),
-        "edge_voice": "en-US-AriaNeural",
-        "edge_voices": [
-            "en-US-AriaNeural",
-            "en-US-JennyNeural",
-            "en-US-AvaNeural",
-            "en-GB-SoniaNeural",
-            "en-AU-NatashaNeural",
-        ],
-        "kokoro_voice": "af_heart",
-    },
-    "LEO": {
-        "tag_color": (86, 198, 160),
-        "shirt": (214, 118, 72),
-        "pants": (48, 56, 70),
-        "shoes": (46, 52, 62),
-        "hair": (38, 34, 42),
-        "accent": (86, 198, 160),
-        "skin": (222, 178, 144),
-        "edge_voice": "en-US-GuyNeural",
-        "edge_voices": [
-            "en-US-GuyNeural",
-            "en-US-ChristopherNeural",
-            "en-US-AndrewNeural",
-            "en-GB-RyanNeural",
-            "en-AU-WilliamNeural",
-        ],
-        "kokoro_voice": "am_fenrir",
-    },
-    "NARRATOR": {
-        "tag_color": (250, 204, 92),
-        "shirt": (120, 120, 130),
-        "pants": (52, 56, 66),
-        "shoes": (40, 44, 52),
-        "hair": (60, 60, 60),
-        "accent": (250, 204, 92),
-        "skin": (235, 205, 180),
-        "edge_voice": "en-US-AndrewNeural",
-        "edge_voices": [
-            "en-US-AndrewNeural",
-            "en-US-ChristopherNeural",
-            "en-US-EricNeural",
-            "en-US-GuyNeural",
-            "en-GB-RyanNeural",
-        ],
-        "kokoro_voice": "bm_george",
-    },
-}
-
-# ---------- EMBEDDED BLENDER 4.x / 5.x HEADLESS 3D ENGINE ----------
-# Coordinate convention (Blender Z-up):
-#   X: left (-) to right (+)   |   Y: camera (-) to back wall (+)   |   Z: floor (0) to ceiling (+)
-#   Mia sits/stands at -X, Leo at +X. Both face -Y (toward camera).
-BLENDER_WORKER_PY = r'''
-import json
-import math
-import sys
-from pathlib import Path
-
-import bmesh
 import bpy
-from mathutils import Vector
+import bmesh
+from mathutils import Matrix, Vector
+
+# ---------------------------------------------------------------------------
+# UTILITIES & VERSION-SAFE HELPERS
+# ---------------------------------------------------------------------------
+_TEX_DIR: Path | None = None
+_USE_TEXTURES = False
+_MAT_CACHE: dict = {}
+_IMG_CACHE: dict = {}
+_HEX_CHARS = frozenset("0123456789ABCDEF")
 
 
-def srgb_to_lin(c: float) -> float:
-    c = max(0.0, min(1.0, c))
+def log(msg: str) -> None:
+    print(f"[BLENDER] {msg}", flush=True)
+
+
+def clamp(val: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, val))
+
+
+def safe_int(val, default: int, lo: int | None = None, hi: int | None = None) -> int:
+    try:
+        if val is None or isinstance(val, bool):
+            out = default
+        else:
+            f = float(val)
+            out = default if (math.isnan(f) or math.isinf(f)) else int(round(f))
+    except (TypeError, ValueError):
+        out = default
+    if lo is not None:
+        out = max(lo, out)
+    if hi is not None:
+        out = min(hi, out)
+    return out
+
+
+def safe_float(val, default: float = 0.0, lo: float | None = None, hi: float | None = None) -> float:
+    try:
+        if val is None or isinstance(val, bool):
+            out = default
+        else:
+            out = float(val)
+            if math.isnan(out) or math.isinf(out):
+                out = default
+    except (TypeError, ValueError):
+        out = default
+    if lo is not None:
+        out = max(lo, out)
+    if hi is not None:
+        out = min(hi, out)
+    return out
+
+
+def ease_in_out_sine(u: float) -> float:
+    u = clamp(u, 0.0, 1.0)
+    return 0.5 - 0.5 * math.cos(math.pi * u)
+
+
+def srgb_to_linear(c: float) -> float:
+    c = clamp(c, 0.0, 1.0)
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
 
-def rgb_lin(rgb_255):
-    return (
-        srgb_to_lin(rgb_255[0] / 255.0),
-        srgb_to_lin(rgb_255[1] / 255.0),
-        srgb_to_lin(rgb_255[2] / 255.0),
-        1.0,
-    )
+def _normalize_hex(hex_str: str | None, fallback: str = "888888") -> tuple[str, float | None]:
+    raw = str(hex_str or fallback).strip().lstrip("#").upper()
+    if len(raw) == 3 and all(ch in _HEX_CHARS for ch in raw):
+        return "".join(ch * 2 for ch in raw), None
+    if len(raw) == 8 and all(ch in _HEX_CHARS for ch in raw):
+        return raw[:6], int(raw[6:8], 16) / 255.0
+    if len(raw) == 6 and all(ch in _HEX_CHARS for ch in raw):
+        return raw, None
+    return fallback, None
 
 
-def hex_lin(hex_val: int):
-    return rgb_lin(((hex_val >> 16) & 255, (hex_val >> 8) & 255, hex_val & 255))
+def hex_to_rgba(hex_str: str | None, alpha: float = 1.0, linear: bool = True) -> tuple[float, float, float, float]:
+    h, hex_a = _normalize_hex(hex_str)
+    r, g, b = int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0
+    if linear:
+        r, g, b = srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b)
+    eff_a = clamp(alpha if hex_a is None else alpha * hex_a, 0.0, 1.0)
+    return (r, g, b, eff_a)
 
 
-_MAT_CACHE = {}
+def clear_scene() -> None:
+    _MAT_CACHE.clear()
+    _IMG_CACHE.clear()
+    for obj in list(bpy.data.objects):
+        try:
+            bpy.data.objects.remove(obj, do_unlink=True)
+        except Exception:
+            pass
+    for pool in (
+        bpy.data.meshes,
+        bpy.data.materials,
+        bpy.data.cameras,
+        bpy.data.lights,
+        bpy.data.images,
+        bpy.data.collections,
+    ):
+        for item in list(pool):
+            try:
+                pool.remove(item)
+            except Exception:
+                pass
 
 
-def make_mat(name: str, rgba_lin, roughness: float = 0.65, metallic: float = 0.0):
-    key = (name, tuple(round(v, 4) for v in rgba_lin), round(roughness, 2), round(metallic, 2))
+def set_bsdf_input(bsdf, names: list[str], value) -> None:
+    for n in names:
+        sock = bsdf.inputs.get(n)
+        if sock is not None:
+            try:
+                sock.default_value = value
+            except Exception:
+                pass
+            return
+
+
+def _load_or_make_image(tex_name: str | None, hex_color: str, alpha: float = 1.0):
+    key = (tex_name or "", hex_color, round(alpha, 2))
+    if key in _IMG_CACHE:
+        return _IMG_CACHE[key]
+    img = None
+    if tex_name and _TEX_DIR is not None:
+        cand = _TEX_DIR / tex_name
+        if cand.is_file():
+            try:
+                img = bpy.data.images.load(str(cand), check_existing=True)
+            except Exception as exc:
+                log(f"WARN: Failed loading texture {cand}: {exc}")
+    if img is None:
+        rgba = hex_to_rgba(hex_color, alpha=alpha, linear=False)
+        img = bpy.data.images.new(name=f"solid_{hex_color.lstrip('#')}", width=2, height=2, alpha=True)
+        img.pixels.foreach_set(list(rgba) * 4)
+        try:
+            img.pack()
+        except Exception:
+            pass
+    _IMG_CACHE[key] = img
+    return img
+
+
+def make_mat(
+    name: str,
+    hex_color: str,
+    roughness: float = 0.35,
+    metallic: float = 0.0,
+    emission: float = 0.0,
+    alpha: float = 1.0,
+    tex_name: str | None = None,
+):
+    norm_hex, hex_a = _normalize_hex(hex_color)
+    eff_a = clamp(alpha if hex_a is None else alpha * hex_a, 0.0, 1.0)
+    key = (name, norm_hex, round(roughness, 2), round(metallic, 2), round(emission, 2), round(eff_a, 2), tex_name or "", _USE_TEXTURES)
     if key in _MAT_CACHE:
         return _MAT_CACHE[key]
+
     mat = bpy.data.materials.new(name=name)
-    mat.diffuse_color = rgba_lin
-    mat.roughness = roughness
-    mat.metallic = metallic
-    try:
-        mat.use_nodes = True
-        bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    rgba = hex_to_rgba(f"#{norm_hex}", alpha=eff_a, linear=True)
+    for attr, val in (("diffuse_color", rgba), ("roughness", roughness), ("metallic", metallic)):
+        if hasattr(mat, attr):
+            try:
+                setattr(mat, attr, val)
+            except Exception:
+                pass
+
+    if bpy.app.version < (5, 0, 0) and hasattr(mat, "use_nodes") and not mat.use_nodes:
+        try:
+            mat.use_nodes = True
+        except Exception:
+            pass
+
+    nt = getattr(mat, "node_tree", None)
+    if nt is not None:
+        bsdf = next((n for n in nt.nodes if getattr(n, "type", None) == "BSDF_PRINCIPLED"), None)
         if bsdf is not None:
-            bsdf.inputs["Base Color"].default_value = rgba_lin
-            bsdf.inputs["Roughness"].default_value = roughness
-            bsdf.inputs["Metallic"].default_value = metallic
-    except Exception:
-        pass
+            set_bsdf_input(bsdf, ["Base Color"], rgba)
+            set_bsdf_input(bsdf, ["Roughness"], roughness)
+            set_bsdf_input(bsdf, ["Metallic"], metallic)
+            set_bsdf_input(bsdf, ["Specular IOR Level", "Specular"], 0.65)
+            set_bsdf_input(bsdf, ["Alpha"], eff_a)
+            if emission > 0.0:
+                set_bsdf_input(bsdf, ["Emission Color", "Emission"], rgba)
+                set_bsdf_input(bsdf, ["Emission Strength"], emission)
+            if _USE_TEXTURES:
+                img = _load_or_make_image(tex_name, f"#{norm_hex}", alpha=eff_a)
+                if img is not None:
+                    try:
+                        tn = nt.nodes.new("ShaderNodeTexImage")
+                        tn.image = img
+                        tn.location = (-360, 240)
+                        if "Base Color" in bsdf.inputs:
+                            nt.links.new(tn.outputs["Color"], bsdf.inputs["Base Color"])
+                        if tex_name and eff_a < 0.99 and "Alpha" in bsdf.inputs:
+                            nt.links.new(tn.outputs["Alpha"], bsdf.inputs["Alpha"])
+                        if emission > 0.0 and tex_name:
+                            em_sock = bsdf.inputs.get("Emission Color") or bsdf.inputs.get("Emission")
+                            if em_sock is not None:
+                                nt.links.new(tn.outputs["Color"], em_sock)
+                        nt.nodes.active = tn
+                    except Exception as exc:
+                        log(f"WARN: Texture link skipped on {name}: {exc}")
+
+    if eff_a < 0.99:
+        if hasattr(mat, "surface_render_method"):
+            try:
+                mat.surface_render_method = "BLENDED"
+            except Exception:
+                pass
+        elif hasattr(mat, "blend_method"):
+            try:
+                mat.blend_method = "BLEND"
+            except Exception:
+                pass
+
     _MAT_CACHE[key] = mat
     return mat
 
 
-def new_collection(name: str):
+def make_collection(name: str):
     col = bpy.data.collections.new(name)
     bpy.context.scene.collection.children.link(col)
     return col
 
 
-def _finish_mesh(bm, name: str, mat, col, loc=(0, 0, 0), rot=(0, 0, 0), smooth=True, parent=None):
+def link_obj(obj, col):
+    target = col if col is not None else bpy.context.scene.collection
+    target.objects.link(obj)
+    return obj
+
+
+def set_collection_visible(col, visible: bool) -> None:
+    if col is None:
+        return
+    if hasattr(col, "hide_render"):
+        col.hide_render = not visible
+    if hasattr(col, "hide_viewport"):
+        col.hide_viewport = not visible
+
+
+def set_obj_visible(obj, visible: bool) -> None:
+    if obj is None:
+        return
+    obj.hide_render = not visible
+    obj.hide_viewport = not visible
+
+
+# ---------------------------------------------------------------------------
+# GEOMETRY PRIMITIVES (clean UVs, beveled Roblox-style edges)
+# ---------------------------------------------------------------------------
+def _assign_box_uvs(bm, sx: float, sy: float, sz: float, uv_scale: float = 2.0, pivot_offset=(0.0, 0.0, 0.0)) -> None:
+    uv_layer = bm.loops.layers.uv.verify()
+    ox, oy, oz = pivot_offset
+    hx, hy, hz = max(sx, 1e-4), max(sy, 1e-4), max(sz, 1e-4)
+    for f in bm.faces:
+        ax, ay, az = abs(f.normal.x), abs(f.normal.y), abs(f.normal.z)
+        for loop in f.loops:
+            p = loop.vert.co
+            lx, ly, lz = p.x - ox, p.y - oy, p.z - oz
+            if ax >= ay and ax >= az:
+                u, v = (ly / hy + 0.5) * uv_scale, (lz / hz + 0.5) * uv_scale
+            elif ay >= az:
+                u, v = (lx / hx + 0.5) * uv_scale, (lz / hz + 0.5) * uv_scale
+            else:
+                u, v = (lx / hx + 0.5) * uv_scale, (ly / hy + 0.5) * uv_scale
+            loop[uv_layer].uv = (u, v)
+
+
+def _finalize_mesh(name: str, bm, mat, col, location, rotation, parent):
+    bm.normal_update()
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
     bm.free()
-    for poly in mesh.polygons:
-        poly.use_smooth = smooth
-    if mat is not None:
-        mesh.materials.append(mat)
+    mesh.materials.append(mat)
     obj = bpy.data.objects.new(name, mesh)
-    obj.location = loc
-    obj.rotation_euler = rot
-    col.objects.link(obj)
+    obj.location = location
+    obj.rotation_euler = rotation
     if parent is not None:
         obj.parent = parent
-    return obj
+    return link_obj(obj, col)
 
 
-def add_box(name, size_xyz, mat, col, loc=(0, 0, 0), rot=(0, 0, 0), parent=None):
+def create_box(
+    name: str,
+    size: tuple[float, float, float],
+    location: tuple[float, float, float],
+    mat,
+    col,
+    bevel: float = 0.025,
+    bevel_segs: int = 2,
+    pivot_offset: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    parent=None,
+    rotation: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    uv_scale: float = 2.0,
+):
+    sx, sy, sz = size
+    ox, oy, oz = pivot_offset
     bm = bmesh.new()
-    ret = bmesh.ops.create_cube(bm, size=1.0)
-    bmesh.ops.scale(bm, vec=size_xyz, verts=ret["verts"])
-    return _finish_mesh(bm, name, mat, col, loc=loc, rot=rot, smooth=False, parent=parent)
+    bmesh.ops.create_cube(bm, size=1.0)
+    for v in bm.verts:
+        v.co.x = v.co.x * sx + ox
+        v.co.y = v.co.y * sy + oy
+        v.co.z = v.co.z * sz + oz
+    if bevel > 0.0 and min(sx, sy, sz) > bevel * 2.5:
+        try:
+            res = bmesh.ops.bevel(
+                bm,
+                geom=list(bm.edges),
+                offset=bevel,
+                segments=bevel_segs,
+                profile=0.5,
+                affect="EDGES",
+                clamp_overlap=True,
+            )
+        except TypeError:
+            res = bmesh.ops.bevel(
+                bm,
+                geom=list(bm.edges),
+                offset=bevel,
+                segments=bevel_segs,
+                affect="EDGES",
+            )
+        if bevel_segs >= 2:
+            for f in (res or {}).get("faces", ()):
+                f.smooth = True
+    bm.faces.ensure_lookup_table()
+    bm.normal_update()
+    _assign_box_uvs(bm, sx, sy, sz, uv_scale=uv_scale, pivot_offset=pivot_offset)
+    return _finalize_mesh(name, bm, mat, col, location, rotation, parent)
 
 
-def add_cyl(name, r1, r2, depth, segs, mat, col, loc=(0, 0, 0), rot=(0, 0, 0), smooth=True, parent=None):
+def create_cylinder(
+    name: str,
+    radius: float,
+    depth: float,
+    location: tuple[float, float, float],
+    mat,
+    col,
+    segs: int = 16,
+    parent=None,
+    rotation: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    radius_top: float | None = None,
+):
+    r2 = radius if radius_top is None else radius_top
     bm = bmesh.new()
-    bmesh.ops.create_cone(
-        bm,
-        cap_ends=True,
-        cap_tris=False,
-        segments=segs,
-        radius1=r1,
-        radius2=r2,
-        depth=depth,
-    )
-    return _finish_mesh(bm, name, mat, col, loc=loc, rot=rot, smooth=smooth, parent=parent)
+    try:
+        bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=segs, radius1=radius, radius2=r2, depth=depth, calc_uvs=True)
+    except TypeError:
+        bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=segs, radius1=radius, radius2=r2, depth=depth)
+    bm.normal_update()
+    for f in bm.faces:
+        f.smooth = len(f.verts) <= 4 and abs(f.normal.z) < 0.99
+    return _finalize_mesh(name, bm, mat, col, location, rotation, parent)
 
 
-def add_sphere(name, radius, mat, col, loc=(0, 0, 0), scale=(1, 1, 1), rot=(0, 0, 0), u=18, v=14, parent=None):
+def create_sphere(
+    name: str,
+    radius: float,
+    location: tuple[float, float, float],
+    mat,
+    col,
+    scale: tuple[float, float, float] = (1.0, 1.0, 1.0),
+    segs: int = 14,
+    rings: int = 10,
+    parent=None,
+    rotation: tuple[float, float, float] = (0.0, 0.0, 0.0),
+):
     bm = bmesh.new()
-    ret = bmesh.ops.create_uvsphere(bm, u_segments=u, v_segments=v, radius=radius)
-    if scale != (1, 1, 1):
-        bmesh.ops.scale(bm, vec=scale, verts=ret["verts"])
-    return _finish_mesh(bm, name, mat, col, loc=loc, rot=rot, smooth=True, parent=parent)
+    try:
+        bmesh.ops.create_uvsphere(bm, u_segments=segs, v_segments=rings, radius=radius, calc_uvs=True)
+    except TypeError:
+        bmesh.ops.create_uvsphere(bm, u_segments=segs, v_segments=rings, radius=radius)
+    sx, sy, sz = scale
+    for v in bm.verts:
+        v.co.x *= sx
+        v.co.y *= sy
+        v.co.z *= sz
+    for f in bm.faces:
+        f.smooth = True
+    return _finalize_mesh(name, bm, mat, col, location, rotation, parent)
 
 
-def add_capsule(name, radius, body_len, mat, col, loc=(0, 0, 0), scale=(1, 1, 1), rot=(0, 0, 0), parent=None):
+def create_ring(
+    name: str,
+    major_r: float,
+    minor_r: float,
+    location: tuple[float, float, float],
+    mat,
+    col,
+    major_segs: int = 24,
+    minor_segs: int = 8,
+    parent=None,
+    rotation: tuple[float, float, float] = (0.0, 0.0, 0.0),
+):
     bm = bmesh.new()
-    bmesh.ops.create_cone(
-        bm, cap_ends=True, cap_tris=False, segments=14,
-        radius1=radius, radius2=radius, depth=body_len,
-    )
-    half = body_len * 0.5
-    top = bmesh.ops.create_uvsphere(bm, u_segments=14, v_segments=8, radius=radius)
-    bmesh.ops.translate(bm, vec=(0, 0, half), verts=top["verts"])
-    bot = bmesh.ops.create_uvsphere(bm, u_segments=14, v_segments=8, radius=radius)
-    bmesh.ops.translate(bm, vec=(0, 0, -half), verts=bot["verts"])
-    if scale != (1, 1, 1):
-        bmesh.ops.scale(bm, vec=scale, verts=bm.verts)
-    return _finish_mesh(bm, name, mat, col, loc=loc, rot=rot, smooth=True, parent=parent)
+    uv_layer = bm.loops.layers.uv.verify()
+    rings_v = []
+    for i in range(major_segs):
+        th = 2.0 * math.pi * i / major_segs
+        ct, st = math.cos(th), math.sin(th)
+        loop = []
+        for j in range(minor_segs):
+            ph = 2.0 * math.pi * j / minor_segs
+            cp, sp = math.cos(ph), math.sin(ph)
+            loop.append(bm.verts.new(((major_r + minor_r * cp) * ct, minor_r * sp, (major_r + minor_r * cp) * st)))
+        rings_v.append(loop)
+    for i in range(major_segs):
+        ni = (i + 1) % major_segs
+        for j in range(minor_segs):
+            nj = (j + 1) % minor_segs
+            face = bm.faces.new((rings_v[i][j], rings_v[ni][j], rings_v[ni][nj], rings_v[i][nj]))
+            face.smooth = True
+            for lp, uv in zip(face.loops, ((i / major_segs, j / minor_segs), ((i + 1) / major_segs, j / minor_segs), ((i + 1) / major_segs, (j + 1) / minor_segs), (i / major_segs, (j + 1) / minor_segs))):
+                lp[uv_layer].uv = uv
+    return _finalize_mesh(name, bm, mat, col, location, rotation, parent)
 
 
-def add_torus(name, major_r, minor_r, maj_segs, min_segs, mat, col, loc=(0, 0, 0), rot=(0, 0, 0), parent=None):
-    bm = bmesh.new()
-    rings = []
-    for i in range(maj_segs):
-        theta = (i / maj_segs) * math.tau
-        ct, st = math.cos(theta), math.sin(theta)
-        ring = []
-        for j in range(min_segs):
-            phi = (j / min_segs) * math.tau
-            cp, sp = math.cos(phi), math.sin(phi)
-            r = major_r + minor_r * cp
-            ring.append(bm.verts.new((r * ct, r * st, minor_r * sp)))
-        rings.append(ring)
-    for i in range(maj_segs):
-        r0 = rings[i]
-        r1 = rings[(i + 1) % maj_segs]
-        for j in range(min_segs):
-            jn = (j + 1) % min_segs
-            bm.faces.new((r0[j], r1[j], r1[jn], r0[jn]))
-    return _finish_mesh(bm, name, mat, col, loc=loc, rot=rot, smooth=True, parent=parent)
-
-
-def add_mouth_arc(name, radius, tube_r, smile_sign, mat, col, loc=(0, 0, 0), parent=None):
-    bm = bmesh.new()
-    arc_segs = 12
-    ring_segs = 8
-    rings = []
-    for i in range(arc_segs + 1):
-        a = (i / arc_segs) * math.pi
-        cx = -math.cos(a) * radius
-        cz = smile_sign * math.sin(a) * radius * 0.72
-        tx = math.sin(a)
-        tz = smile_sign * math.cos(a) * 0.72
-        tlen = max(1e-6, math.hypot(tx, tz))
-        nx, nz = -tz / tlen, tx / tlen
-        ring = []
-        for j in range(ring_segs):
-            phi = (j / ring_segs) * math.tau
-            cp, sp = math.cos(phi), math.sin(phi)
-            ring.append(bm.verts.new((cx + nx * tube_r * cp, tube_r * sp, cz + nz * tube_r * cp)))
-        rings.append(ring)
-    for i in range(arc_segs):
-        for j in range(ring_segs):
-            jn = (j + 1) % ring_segs
-            bm.faces.new((rings[i][j], rings[i + 1][j], rings[i + 1][jn], rings[i][jn]))
-    return _finish_mesh(bm, name, mat, col, loc=loc, smooth=True, parent=parent)
-
-
-def add_text_3d(name, body, size, mat, col, loc=(0, 0, 0), extrude=0.012, parent=None):
-    curve = bpy.data.curves.new(name=name, type="FONT")
-    curve.body = body
-    curve.size = size
-    curve.align_x = "CENTER"
-    curve.align_y = "CENTER"
-    curve.extrude = extrude
-    curve.materials.append(mat)
-    obj = bpy.data.objects.new(name, curve)
-    obj.location = loc
-    obj.rotation_euler = (math.pi / 2, 0.0, 0.0)
-    col.objects.link(obj)
-    if parent is not None:
-        obj.parent = parent
-    return obj
-
-
-def add_empty(name, col, loc=(0, 0, 0), parent=None):
+def create_empty(name: str, location=(0.0, 0.0, 0.0), col=None, parent=None):
     obj = bpy.data.objects.new(name, None)
-    obj.location = loc
-    col.objects.link(obj)
+    obj.location = location
     if parent is not None:
         obj.parent = parent
-    return obj
+    return link_obj(obj, col)
 
 
-def build_desk_unit(col, prefix, cx, cy, accent_hex, with_notebook=True):
-    root = add_empty(f"{prefix}_root", col, loc=(cx, cy, 0.0))
-    wood_top = make_mat("WoodTop", hex_lin(0xC89258), roughness=0.55)
-    wood_front = make_mat("WoodFront", hex_lin(0xAA7440), roughness=0.62)
-    metal = make_mat("DeskMetal", hex_lin(0x454C58), roughness=0.35, metallic=0.6)
-    chair_mat = make_mat("ChairBlue", hex_lin(0x546880), roughness=0.5)
+# ---------------------------------------------------------------------------
+# CHARACTER DEFINITIONS & STYLIZED RIGS (facing -Y toward camera)
+# ---------------------------------------------------------------------------
+CHAR_ALIASES = {
+    "HERO": "KAI",
+    "LEO": "KAI",
+    "MIA": "NOVA",
+    "FRIEND": "JAX",
+    "SCIENTIST": "DOC",
+    "GIANT": "TITAN",
+    "MONSTER": "ENTITY",
+    "SHADOW": "ENTITY",
+}
 
-    add_box(f"{prefix}_seat", (0.78, 0.72, 0.08), chair_mat, col, loc=(0, 0.06, 0.50), parent=root)
-    add_box(f"{prefix}_back", (0.76, 0.08, 0.62), chair_mat, col, loc=(0, 0.39, 0.84), parent=root)
-    for lx in (-0.32, 0.32):
-        for ly in (-0.24, 0.34):
-            add_box(f"{prefix}_cl_{lx}_{ly}", (0.06, 0.06, 0.50), metal, col, loc=(lx, ly, 0.25), parent=root)
+CHARACTER_DEFS = {
+    "KAI": {"skin": "#F2C6A0", "torso": "#2563EB", "accent": "#38BDF8", "pants": "#1E293B", "shoe": "#E2E8F0", "hair": "#2B1E19", "iris": "#1D4ED8", "scale": 1.0, "style": "hoodie"},
+    "NOVA": {"skin": "#F5CFAF", "torso": "#9333EA", "accent": "#F472B6", "pants": "#1E1B4B", "shoe": "#F8FAFC", "hair": "#3B1F2B", "iris": "#7E22CE", "scale": 0.96, "style": "jacket"},
+    "JAX": {"skin": "#C68C63", "torso": "#EA580C", "accent": "#FACC15", "pants": "#334155", "shoe": "#1E293B", "hair": "#171717", "iris": "#166534", "scale": 1.03, "style": "vest"},
+    "DOC": {"skin": "#ECC1A1", "torso": "#E2E8F0", "accent": "#0EA5E9", "pants": "#334155", "shoe": "#0F172A", "hair": "#64748B", "iris": "#0F766E", "scale": 1.05, "style": "labcoat"},
+    "TITAN": {"skin": "#334155", "torso": "#1E293B", "accent": "#38BDF8", "pants": "#0F172A", "shoe": "#020617", "hair": "#0F172A", "iris": "#38BDF8", "scale": 2.6, "style": "armor"},
+    "ENTITY": {"skin": "#1E1B4B", "torso": "#312E81", "accent": "#38BDF8", "pants": "#1E1B4B", "shoe": "#0F172A", "hair": "#0F172A", "iris": "#67E8F9", "scale": 1.18, "style": "entity"},
+}
 
-    add_box(f"{prefix}_dtop", (1.70, 0.72, 0.07), wood_top, col, loc=(0, -0.72, 0.86), parent=root)
-    add_box(f"{prefix}_dfront", (1.58, 0.06, 0.58), wood_front, col, loc=(0, -1.02, 0.54), parent=root)
-    for lx in (-0.76, 0.76):
-        for ly in (-1.00, -0.44):
-            add_box(f"{prefix}_dl_{lx}_{ly}", (0.07, 0.07, 0.84), metal, col, loc=(lx, ly, 0.42), parent=root)
-
-    if with_notebook:
-        nb_cov = make_mat(f"NBCov_{accent_hex:x}", hex_lin(accent_hex), roughness=0.6)
-        paper = make_mat("Paper", hex_lin(0xF7F5EB), roughness=0.85)
-        pencil_m = make_mat("Pencil", hex_lin(0xF2C23A), roughness=0.5)
-        cup_m = make_mat("Cup", hex_lin(0xEEEEEE), roughness=0.3)
-
-        add_box(f"{prefix}_nb1", (0.46, 0.34, 0.025), nb_cov, col, loc=(-0.32, -0.70, 0.908), rot=(0, 0, -0.14), parent=root)
-        add_box(f"{prefix}_nb2", (0.41, 0.29, 0.022), paper, col, loc=(-0.32, -0.70, 0.925), rot=(0, 0, -0.14), parent=root)
-        add_cyl(f"{prefix}_pen", 0.015, 0.015, 0.24, 8, pencil_m, col, loc=(0.28, -0.68, 0.910), rot=(0, math.pi / 2, -0.42), parent=root)
-        add_cyl(f"{prefix}_cup", 0.056, 0.066, 0.14, 12, cup_m, col, loc=(0.56, -0.62, 0.965), parent=root)
-
-
-def build_classroom(col):
-    wood_a = make_mat("FloorWoodA", hex_lin(0xC8A373), roughness=0.65)
-    wood_b = make_mat("FloorWoodB", hex_lin(0xBB9464), roughness=0.65)
-    wall_back = make_mat("WallBack", hex_lin(0xEDE3CF), roughness=0.85)
-    wall_side = make_mat("WallSide", hex_lin(0xE2D6BE), roughness=0.85)
-    trim = make_mat("TrimWood", hex_lin(0xA4805A), roughness=0.65)
-    ceil = make_mat("Ceiling", hex_lin(0xF4F0E6), roughness=0.9)
-    light_p = make_mat("CeilLight", hex_lin(0xFFFCE8), roughness=0.2)
-    win_frame = make_mat("WinFrame", hex_lin(0x8E7254), roughness=0.6)
-    sky = make_mat("SkyBlue", hex_lin(0xAEDCF8), roughness=0.2)
-
-    for i in range(-8, 8):
-        add_box(f"cr_plank_{i}", (0.99, 12.0, 0.08), wood_a if i % 2 == 0 else wood_b, col, loc=(i + 0.5, -0.2, -0.04))
-
-    add_box("cr_wall_back", (16.0, 0.25, 5.0), wall_back, col, loc=(0, 4.35, 2.5))
-    add_box("cr_trim", (16.0, 0.08, 0.28), trim, col, loc=(0, 4.19, 0.14))
-    add_box("cr_wall_l", (0.25, 12.0, 5.0), wall_side, col, loc=(-5.8, -0.4, 2.5))
-    add_box("cr_wall_r", (0.25, 12.0, 5.0), wall_side, col, loc=(5.8, -0.4, 2.5))
-    add_box("cr_ceil", (16.0, 12.0, 0.2), ceil, col, loc=(0, -0.4, 4.9))
-    for lx in (-2.4, 2.4):
-        add_box(f"cr_light_{lx}", (1.9, 0.55, 0.06), light_p, col, loc=(lx, 0.8, 4.78))
-
-    for wy in (2.2, -0.35):
-        add_box(f"cr_wf_{wy}", (0.14, 1.65, 2.15), win_frame, col, loc=(-5.64, wy, 2.45))
-        add_box(f"cr_ws_{wy}", (0.06, 1.38, 1.88), sky, col, loc=(-5.56, wy, 2.45))
-        add_box(f"cr_wv_{wy}", (0.09, 0.07, 1.92), win_frame, col, loc=(-5.54, wy, 2.45))
-        add_box(f"cr_wh_{wy}", (0.09, 1.44, 0.07), win_frame, col, loc=(-5.54, wy, 2.45))
-        add_box(f"cr_wsill_{wy}", (0.26, 1.80, 0.09), win_frame, col, loc=(-5.52, wy, 1.36))
-
-    wb_frame = make_mat("WBFrame", hex_lin(0x7C8A96), roughness=0.4, metallic=0.4)
-    wb_face = make_mat("WBFace", hex_lin(0xF9FAF6), roughness=0.35)
-    txt_dark = make_mat("WBTxtDark", hex_lin(0x2B4257), roughness=0.5)
-    txt_teal = make_mat("WBTxtTeal", hex_lin(0x3F7D6E), roughness=0.5)
-    note_y = make_mat("NoteY", hex_lin(0xF0BE4D), roughness=0.75)
-    note_g = make_mat("NoteG", hex_lin(0x95D3BD), roughness=0.75)
-    note_p = make_mat("NoteP", hex_lin(0xF7B2BA), roughness=0.75)
-
-    add_box("cr_wb_frame", (4.9, 0.12, 2.08), wb_frame, col, loc=(0, 4.16, 2.25))
-    add_box("cr_wb_face", (4.62, 0.06, 1.84), wb_face, col, loc=(0, 4.10, 2.25))
-    add_box("cr_wb_tray", (3.8, 0.18, 0.08), wb_frame, col, loc=(0, 4.06, 1.24))
-    add_text_3d("cr_wb_t1", "Welcome, Room 7!", 0.42, txt_dark, col, loc=(0, 4.05, 2.55), extrude=0.015)
-    add_text_3d("cr_wb_t2", "Be someone's good day.", 0.25, txt_teal, col, loc=(0, 4.05, 2.02), extrude=0.012)
-    add_box("cr_wb_st1", (0.48, 0.02, 0.36), note_y, col, loc=(-1.62, 4.05, 1.62))
-    add_box("cr_wb_st2", (0.50, 0.02, 0.34), note_g, col, loc=(1.58, 4.05, 1.62))
-
-    clk_ring = make_mat("ClkRing", hex_lin(0x3C4654), roughness=0.4)
-    clk_face = make_mat("ClkFace", hex_lin(0xFFFDF8), roughness=0.4)
-    add_cyl("cr_clk_b", 0.40, 0.40, 0.08, 24, clk_ring, col, loc=(-3.45, 4.18, 3.25), rot=(math.pi / 2, 0, 0))
-    add_cyl("cr_clk_f", 0.34, 0.34, 0.04, 24, clk_face, col, loc=(-3.45, 4.14, 3.25), rot=(math.pi / 2, 0, 0))
-    add_box("cr_clk_h1", (0.03, 0.02, 0.18), clk_ring, col, loc=(-3.45, 4.10, 3.33))
-    add_box("cr_clk_h2", (0.20, 0.02, 0.026), clk_ring, col, loc=(-3.36, 4.10, 3.24), rot=(0, 0.2, 0))
-
-    cork_f = make_mat("CorkFrame", hex_lin(0x7A5436), roughness=0.65)
-    cork_b = make_mat("CorkBody", hex_lin(0xC28F5C), roughness=0.9)
-    add_box("cr_cork_f", (2.05, 0.10, 1.55), cork_f, col, loc=(3.85, 4.16, 2.25))
-    add_box("cr_cork_b", (1.86, 0.06, 1.36), cork_b, col, loc=(3.85, 4.12, 2.25))
-    add_box("cr_cork_n1", (0.55, 0.02, 0.62), note_y, col, loc=(3.45, 4.07, 2.42))
-    add_box("cr_cork_n2", (0.62, 0.02, 0.50), note_g, col, loc=(4.22, 4.07, 2.30))
-    add_box("cr_cork_n3", (0.68, 0.02, 0.44), note_p, col, loc=(3.86, 4.07, 1.88))
-
-    build_desk_unit(col, "cr_bk_l", -2.6, 2.5, 0xD8B24C, with_notebook=False)
-    build_desk_unit(col, "cr_bk_r", 2.6, 2.5, 0x6EA998, with_notebook=False)
-    build_desk_unit(col, "cr_fr_l", -1.65, 0.0, 0x5C82D6, with_notebook=True)
-    build_desk_unit(col, "cr_fr_r", 1.65, 0.0, 0xD67648, with_notebook=True)
-
-    key = bpy.data.lights.new("cr_sun", type="SUN")
-    key.energy = 3.2
-    key.color = (1.0, 0.95, 0.86)
-    ko = bpy.data.objects.new("cr_sun", key)
-    ko.rotation_euler = (0.78, 0.25, -0.58)
-    col.objects.link(ko)
-
-    fill = bpy.data.lights.new("cr_fill", type="AREA")
-    fill.energy = 140.0
-    fill.size = 4.0
-    fill.color = (0.78, 0.88, 1.0)
-    fo = bpy.data.objects.new("cr_fill", fill)
-    fo.location = (4.5, -3.5, 3.8)
-    fo.rotation_euler = (0.95, 0.0, 0.72)
-    col.objects.link(fo)
+ENTITY_VARIANTS = {
+    "": {"body": "#1E1B4B", "glow": "#38BDF8"},
+    "storm": {"body": "#172554", "glow": "#38BDF8"},
+    "solar": {"body": "#451A03", "glow": "#FBBF24"},
+    "ocean": {"body": "#083344", "glow": "#22D3EE"},
+    "crimson": {"body": "#450A0A", "glow": "#FB7185"},
+    "shadow": {"body": "#09090B", "glow": "#A855F7"},
+}
 
 
-def build_hallway(col):
-    tile_a = make_mat("TileA", hex_lin(0xBCC6D0), roughness=0.45)
-    tile_b = make_mat("TileB", hex_lin(0xA6B2BE), roughness=0.45)
-    upper = make_mat("HWallUp", hex_lin(0xE3E8ED), roughness=0.8)
-    lower = make_mat("HWallLo", hex_lin(0x7B95B0), roughness=0.75)
-    trim = make_mat("HTrim", hex_lin(0x4B5C6E), roughness=0.6)
-    ceil = make_mat("HCeil", hex_lin(0xDFE4EA), roughness=0.9)
-    glow = make_mat("HGlow", hex_lin(0xFEFCE8), roughness=0.2)
-
-    for ix in range(-6, 6):
-        for iy in range(-5, 4):
-            mat = tile_a if (ix + iy) % 2 == 0 else tile_b
-            add_box(f"hw_t_{ix}_{iy}", (1.35, 1.35, 0.08), mat, col, loc=(ix * 1.35 + 0.67, iy * 1.35 + 0.67, -0.04))
-
-    add_box("hw_back_up", (16.0, 0.25, 5.0), upper, col, loc=(0, 3.95, 2.5))
-    add_box("hw_back_lo", (16.0, 0.06, 1.35), lower, col, loc=(0, 3.82, 0.675))
-    add_box("hw_trim", (16.0, 0.09, 0.10), trim, col, loc=(0, 3.81, 1.36))
-    add_box("hw_wall_l", (0.25, 12.0, 5.0), upper, col, loc=(-6.2, -0.4, 2.5))
-    add_box("hw_wall_r", (0.25, 12.0, 5.0), upper, col, loc=(6.2, -0.4, 2.5))
-    add_box("hw_ceil", (16.0, 12.0, 0.2), ceil, col, loc=(0, -0.4, 4.75))
-    for lx in (-2.8, 0.0, 2.8):
-        add_box(f"hw_lg_{lx}", (1.5, 0.55, 0.08), glow, col, loc=(lx, 1.2, 4.62))
-
-    dframe = make_mat("DoorFrame", hex_lin(0x524030), roughness=0.6)
-    dwood = make_mat("DoorWood", hex_lin(0xB68A5E), roughness=0.55)
-    glass = make_mat("DoorGlass", hex_lin(0xAED4E8), roughness=0.15)
-    metal = make_mat("HMetal", hex_lin(0xC8CED6), roughness=0.25, metallic=0.8)
-    sign_bg = make_mat("SignBG", hex_lin(0x2B425C), roughness=0.45)
-    sign_gold = make_mat("SignGold", hex_lin(0xF2C864), roughness=0.35)
-    white = make_mat("SignWhite", hex_lin(0xFFFFFF), roughness=0.4)
-
-    add_box("hw_df", (2.45, 0.14, 2.95), dframe, col, loc=(0, 3.79, 1.475))
-    for side in (-1, 1):
-        dx = side * 0.55
-        add_box(f"hw_dw_{side}", (1.06, 0.10, 2.80), dwood, col, loc=(dx, 3.74, 1.42))
-        add_box(f"hw_dg_{side}", (0.62, 0.04, 0.96), glass, col, loc=(dx, 3.68, 1.98))
-        add_box(f"hw_dh_{side}", (0.76, 0.08, 0.07), metal, col, loc=(dx, 3.66, 1.12))
-
-    add_box("hw_sign_frame", (1.62, 0.07, 0.50), sign_gold, col, loc=(0, 3.74, 3.32))
-    add_box("hw_sign_bg", (1.48, 0.06, 0.38), sign_bg, col, loc=(0, 3.71, 3.32))
-    add_text_3d("hw_sign_txt", "ROOM 7", 0.25, white, col, loc=(0, 3.66, 3.32), extrude=0.015)
-
-    lk_body = make_mat("LkBody", hex_lin(0x4B77A8), roughness=0.45, metallic=0.3)
-    lk_door = make_mat("LkDoor", hex_lin(0x5D8BBF), roughness=0.42, metallic=0.3)
-    lk_vent = make_mat("LkVent", hex_lin(0x2A4362), roughness=0.6)
-    for lx in (-5.0, -4.15, -3.3, -2.45, 2.45, 3.3, 4.15, 5.0):
-        add_box(f"hw_lkb_{lx}", (0.82, 0.56, 2.65), lk_body, col, loc=(lx, 3.52, 1.325))
-        add_box(f"hw_lkd_{lx}", (0.74, 0.04, 2.50), lk_door, col, loc=(lx, 3.22, 1.325))
-        for vz in (2.25, 2.13, 2.01):
-            add_box(f"hw_lkv_{lx}_{vz}", (0.46, 0.03, 0.05), lk_vent, col, loc=(lx, 3.19, vz))
-        add_box(f"hw_lkh_{lx}", (0.06, 0.06, 0.14), metal, col, loc=(lx + 0.25, 3.18, 1.32))
-
-    key = bpy.data.lights.new("hw_key", type="SUN")
-    key.energy = 2.8
-    ko = bpy.data.objects.new("hw_key", key)
-    ko.rotation_euler = (0.72, -0.25, 0.35)
-    col.objects.link(ko)
+def resolve_char_id(raw_id) -> str:
+    cid = str(raw_id or "KAI").upper().strip()
+    cid = CHAR_ALIASES.get(cid, cid)
+    return cid if cid in CHARACTER_DEFS else "KAI"
 
 
-def build_character(char_id: str, style: dict, col):
-    skin = make_mat(f"{char_id}_skin", rgb_lin(style["skin"]), roughness=0.62)
-    shirt = make_mat(f"{char_id}_shirt", rgb_lin(style["shirt"]), roughness=0.72)
-    hair = make_mat(f"{char_id}_hair", rgb_lin(style["hair"]), roughness=0.45)
-    pants = make_mat(f"{char_id}_pants", rgb_lin(style.get("pants", [54, 62, 82])), roughness=0.75)
-    shoes = make_mat(f"{char_id}_shoes", rgb_lin(style.get("shoes", [232, 236, 244])), roughness=0.45)
-    accent = make_mat(f"{char_id}_acc", rgb_lin(style.get("accent", style["tag_color"])), roughness=0.4)
-    cord = make_mat(f"{char_id}_cord", hex_lin(0xF4F5F8), roughness=0.75)
-    sclera = make_mat("EyeSclera", hex_lin(0xFFFFFF), roughness=0.2)
-    pupil = make_mat("EyePupil", hex_lin(0x1E2028), roughness=0.1)
-    mouth_dark = make_mat("MouthDark", hex_lin(0x382026), roughness=0.65)
-    mouth_in = make_mat("MouthIn", hex_lin(0x993440), roughness=0.7)
-    teeth_m = make_mat("Teeth", hex_lin(0xFDFCF8), roughness=0.25)
+def build_character_rig(key: str, char_id: str, variant: str = "") -> dict:
+    cfg = CHARACTER_DEFS[char_id]
+    is_entity = char_id == "ENTITY"
+    is_glow = is_entity or char_id == "TITAN"
+    ev = ENTITY_VARIANTS.get(variant, ENTITY_VARIANTS[""]) if is_entity else None
 
-    root = add_empty(f"{char_id}_root", col, loc=(0, 0, 0))
-    hip = add_empty(f"{char_id}_hip", col, loc=(0, 0, 0.68), parent=root)
+    col = make_collection(f"char_{key}")
+    root = create_empty(f"{key}_root", (0.0, 0.0, 0.0), col)
+    sc = cfg["scale"]
+    root.scale = (sc, sc, sc)
 
-    def make_leg(side_name, sx):
-        lp = add_empty(f"{char_id}_leg_{side_name}", col, loc=(sx, 0, 0), parent=hip)
-        add_capsule(f"{char_id}_thigh_{side_name}", 0.105, 0.17, pants, col, loc=(0, 0, -0.17), parent=lp)
-        kp = add_empty(f"{char_id}_knee_{side_name}", col, loc=(0, 0, -0.34), parent=lp)
-        add_capsule(f"{char_id}_shin_{side_name}", 0.095, 0.16, pants, col, loc=(0, 0, -0.14), parent=kp)
-        add_box(f"{char_id}_shoe_{side_name}", (0.19, 0.30, 0.11), shoes, col, loc=(0, -0.055, -0.285), parent=kp)
-        return lp, kp
+    m_skin = make_mat(f"{key}_skin", ev["body"] if is_entity else cfg["skin"], roughness=0.42, emission=0.8 if is_entity else 0.0)
+    m_torso = make_mat(f"{key}_torso", ev["body"] if is_entity else cfg["torso"], roughness=0.45, metallic=0.25 if char_id == "TITAN" else 0.0)
+    m_acc = make_mat(f"{key}_acc", ev["glow"] if is_entity else cfg["accent"], roughness=0.28, emission=2.6 if is_glow else 0.0)
+    m_pants = make_mat(f"{key}_pants", ev["body"] if is_entity else cfg["pants"], roughness=0.52)
+    m_shoe = make_mat(f"{key}_shoe", cfg["shoe"], roughness=0.48)
+    m_hair = make_mat(f"{key}_hair", ev["glow"] if is_entity else cfg["hair"], roughness=0.55, emission=1.2 if is_entity else 0.0)
+    m_sclera = make_mat(f"{key}_sclera", ev["glow"] if is_entity else "#FFFFFF", roughness=0.22, emission=3.0 if is_glow else 0.0)
+    m_iris = make_mat(f"{key}_iris", ev["glow"] if is_entity else cfg["iris"], roughness=0.18, emission=2.4 if is_glow else 0.0)
+    m_dark = make_mat(f"{key}_dark", "#0F172A", roughness=0.35)
+    m_catch = make_mat(f"{key}_catch", "#FFFFFF", roughness=0.15, emission=1.2)
 
-    l_leg, l_knee = make_leg("L", -0.135)
-    r_leg, r_knee = make_leg("R", 0.135)
+    torso = create_empty(f"{key}_torso_p", (0.0, 0.0, 0.78), col, root)
+    create_box(f"{key}_body", (0.72, 0.42, 0.78), (0.0, 0.0, 0.39), m_torso, col, bevel=0.04, parent=torso)
+    create_box(f"{key}_belt", (0.75, 0.45, 0.10), (0.0, 0.0, 0.05), m_dark, col, bevel=0.015, parent=torso)
+    create_box(f"{key}_trim", (0.28, 0.45, 0.56), (0.0, -0.01, 0.42), m_acc, col, bevel=0.02, parent=torso)
+    if char_id == "TITAN":
+        for side, sx in (("l", -0.52), ("r", 0.52)):
+            create_box(f"{key}_pauldron_{side}", (0.34, 0.50, 0.28), (sx, 0.0, 0.72), m_acc, col, bevel=0.03, parent=torso)
+    if char_id == "DOC":
+        create_box(f"{key}_coat_tail", (0.76, 0.44, 0.34), (0.0, 0.03, -0.10), m_torso, col, bevel=0.025, parent=torso)
 
-    body = add_empty(f"{char_id}_body", col, loc=(0, 0, 0), parent=hip)
-    add_capsule(f"{char_id}_torso", 0.255, 0.34, shirt, col, loc=(0, 0, 0.31), scale=(1.06, 0.84, 1.0), parent=body)
-    add_box(f"{char_id}_pocket", (0.30, 0.08, 0.16), shirt, col, loc=(0, -0.19, 0.18), parent=body)
-    add_torus(f"{char_id}_collar", 0.15, 0.044, 18, 8, shirt, col, loc=(0, -0.01, 0.62), parent=body)
-    for sx in (-0.055, 0.055):
-        add_box(f"{char_id}_cord_{sx}", (0.022, 0.022, 0.16), cord, col, loc=(sx, -0.215, 0.50), parent=body)
+    leg_l = create_empty(f"{key}_leg_l_p", (-0.19, 0.0, 0.78), col, root)
+    leg_r = create_empty(f"{key}_leg_r_p", (0.19, 0.0, 0.78), col, root)
+    for side, lp in (("l", leg_l), ("r", leg_r)):
+        create_box(f"{key}_leg_{side}", (0.31, 0.34, 0.68), (0.0, 0.0, 0.0), m_pants, col, bevel=0.03, pivot_offset=(0.0, 0.0, -0.34), parent=lp)
+        create_box(f"{key}_shoe_{side}", (0.33, 0.42, 0.14), (0.0, -0.04, -0.71), m_shoe, col, bevel=0.025, parent=lp)
 
-    def make_arm(side_name, sx):
-        ap = add_empty(f"{char_id}_arm_{side_name}", col, loc=(sx, 0, 0.55), parent=body)
-        add_capsule(f"{char_id}_slv_{side_name}", 0.082, 0.28, shirt, col, loc=(0, 0, -0.21), parent=ap)
-        add_sphere(f"{char_id}_hand_{side_name}", 0.082, skin, col, loc=(0, 0, -0.42), u=12, v=10, parent=ap)
-        return ap
+    arm_l = create_empty(f"{key}_arm_l_p", (-0.49, 0.0, 0.70), col, torso)
+    arm_r = create_empty(f"{key}_arm_r_p", (0.49, 0.0, 0.70), col, torso)
+    for side, ap in (("l", arm_l), ("r", arm_r)):
+        create_box(f"{key}_arm_{side}", (0.26, 0.28, 0.56), (0.0, 0.0, 0.0), m_torso, col, bevel=0.03, pivot_offset=(0.0, 0.0, -0.28), parent=ap)
+        create_box(f"{key}_hand_{side}", (0.24, 0.24, 0.18), (0.0, 0.0, -0.62), m_skin, col, bevel=0.025, parent=ap)
 
-    l_arm = make_arm("L", -0.335)
-    r_arm = make_arm("R", 0.335)
+    head = create_empty(f"{key}_head_p", (0.0, 0.0, 0.80), col, torso)
+    create_cylinder(f"{key}_neck", 0.13, 0.16, (0.0, 0.0, 0.02), m_skin, col, segs=12, parent=head)
+    create_box(f"{key}_head", (0.68, 0.62, 0.62), (0.0, 0.0, 0.35), m_skin, col, bevel=0.06, bevel_segs=2, parent=head)
 
-    add_cyl(f"{char_id}_neck", 0.095, 0.085, 0.16, 12, skin, col, loc=(0, 0, 0.66), parent=body)
-    head_p = add_empty(f"{char_id}_head_p", col, loc=(0, 0, 0.99), parent=body)
-
-    add_sphere(f"{char_id}_head", 0.315, skin, col, loc=(0, 0, 0), scale=(1.0, 0.96, 1.04), u=22, v=16, parent=head_p)
-    for sx in (-0.305, 0.305):
-        add_sphere(f"{char_id}_ear_{sx}", 0.068, skin, col, loc=(sx, 0.01, -0.02), u=10, v=8, parent=head_p)
-    add_sphere(f"{char_id}_nose", 0.042, skin, col, loc=(0, -0.302, -0.02), u=10, v=8, parent=head_p)
-
-    add_sphere(f"{char_id}_haircap", 0.325, hair, col, loc=(0, 0.04, 0.065), scale=(1.02, 0.95, 0.92), u=20, v=14, parent=head_p)
-    if char_id == "MIA":
-        add_capsule(f"{char_id}_hback", 0.24, 0.28, hair, col, loc=(0, 0.14, -0.11), scale=(1.34, 0.72, 1.0), parent=head_p)
-        for sx in (-0.24, 0.24):
-            add_capsule(f"{char_id}_hlock_{sx}", 0.10, 0.26, hair, col, loc=(sx, -0.02, -0.10), parent=head_p)
-        add_sphere(f"{char_id}_bangs", 0.19, hair, col, loc=(-0.04, -0.20, 0.22), scale=(1.45, 0.55, 0.45), rot=(0, -0.18, 0), u=14, v=10, parent=head_p)
-        add_box(f"{char_id}_clip", (0.11, 0.04, 0.045), accent, col, loc=(0.19, -0.24, 0.19), rot=(0, -0.25, 0), parent=head_p)
+    if is_entity:
+        create_ring(f"{key}_halo", 0.46, 0.04, (0.0, 0.02, 0.76), m_acc, col, major_segs=24, minor_segs=8, parent=head, rotation=(math.pi / 2.0, 0.0, 0.0))
     else:
-        for idx, (tx, ty, tz, ry) in enumerate(((-0.08, -0.13, 0.30, 0.30), (0.06, -0.11, 0.32, -0.20), (0.16, -0.14, 0.27, -0.48))):
-            add_cyl(f"{char_id}_tuft_{idx}", 0.095, 0.01, 0.20, 10, hair, col, loc=(tx, ty, tz), rot=(-0.45, ry, 0), parent=head_p)
+        create_box(f"{key}_hair_top", (0.73, 0.67, 0.22), (0.0, 0.01, 0.62), m_hair, col, bevel=0.05, parent=head)
+        create_box(f"{key}_hair_back", (0.72, 0.16, 0.48 if char_id == "NOVA" else 0.34), (0.0, 0.27, 0.38 if char_id == "NOVA" else 0.44), m_hair, col, bevel=0.035, parent=head)
+        create_box(f"{key}_fringe", (0.66, 0.12, 0.14), (0.0, -0.28, 0.56), m_hair, col, bevel=0.025, parent=head)
+        if char_id == "DOC":
+            for sx in (-0.15, 0.15):
+                create_ring(f"{key}_glass_{sx}", 0.095, 0.014, (sx, -0.34, 0.36), m_dark, col, major_segs=16, minor_segs=6, parent=head)
 
-    def make_eye(name_s, ex):
-        eg = add_empty(f"{char_id}_eye_{name_s}", col, loc=(ex, -0.278, 0.025), parent=head_p)
-        add_sphere(f"{char_id}_sc_{name_s}", 0.062, sclera, col, scale=(1.0, 0.45, 1.08), u=12, v=10, parent=eg)
-        add_sphere(f"{char_id}_pu_{name_s}", 0.044, pupil, col, loc=(0, -0.015, -0.002), scale=(1.0, 0.45, 1.12), u=12, v=10, parent=eg)
-        add_sphere(f"{char_id}_sh_{name_s}", 0.016, sclera, col, loc=(-0.015, -0.032, 0.018), u=8, v=6, parent=eg)
-        return eg
+    eye_l = create_empty(f"{key}_eye_l_p", (-0.15, -0.315, 0.36), col, head)
+    eye_r = create_empty(f"{key}_eye_r_p", (0.15, -0.315, 0.36), col, head)
+    for side, ep in (("l", eye_l), ("r", eye_r)):
+        if is_entity:
+            create_box(f"{key}_eglow_{side}", (0.16, 0.04, 0.08), (0.0, -0.01, 0.0), m_sclera, col, bevel=0.01, parent=ep)
+        else:
+            create_sphere(f"{key}_scl_{side}", 0.082, (0.0, -0.006, 0.0), m_sclera, col, scale=(0.95, 0.32, 1.05), segs=12, rings=8, parent=ep)
+            create_sphere(f"{key}_iri_{side}", 0.052, (0.0, -0.026, -0.005), m_iris, col, scale=(0.92, 0.32, 1.02), segs=10, rings=6, parent=ep)
+            create_sphere(f"{key}_pup_{side}", 0.028, (0.0, -0.036, -0.006), m_dark, col, scale=(0.95, 0.30, 1.0), segs=8, rings=6, parent=ep)
+            create_sphere(f"{key}_cat_{side}", 0.014, (-0.02, -0.044, 0.02), m_catch, col, scale=(1.0, 0.4, 1.0), segs=6, rings=4, parent=ep)
 
-    eye_l = make_eye("L", -0.112)
-    eye_r = make_eye("R", 0.112)
+    brow_l = create_box(f"{key}_brow_l", (0.16, 0.035, 0.038), (-0.15, -0.335, 0.49), m_hair, col, bevel=0.008, parent=head)
+    brow_r = create_box(f"{key}_brow_r", (0.16, 0.035, 0.038), (0.15, -0.335, 0.49), m_hair, col, bevel=0.008, parent=head)
 
-    brow_l = add_box(f"{char_id}_brow_L", (0.115, 0.032, 0.030), hair, col, loc=(-0.112, -0.285, 0.135), parent=head_p)
-    brow_r = add_box(f"{char_id}_brow_R", (0.115, 0.032, 0.030), hair, col, loc=(0.112, -0.285, 0.135), parent=head_p)
-
-    mouth_p = add_empty(f"{char_id}_mouth_p", col, loc=(0, -0.282, -0.132), parent=head_p)
-    m_smile = add_mouth_arc(f"{char_id}_m_smile", 0.062, 0.013, -1.0, mouth_dark, col, loc=(0, -0.006, 0.018), parent=mouth_p)
-    m_frown = add_mouth_arc(f"{char_id}_m_frown", 0.056, 0.013, +1.0, mouth_dark, col, loc=(0, -0.006, -0.032), parent=mouth_p)
-    m_flat = add_box(f"{char_id}_m_flat", (0.105, 0.020, 0.022), mouth_dark, col, loc=(0, -0.008, -0.004), parent=mouth_p)
-
-    m_open = add_empty(f"{char_id}_m_open", col, loc=(0, -0.008, -0.008), parent=mouth_p)
-    m_cav = add_sphere(f"{char_id}_m_cav", 0.062, mouth_in, col, scale=(1.18, 0.42, 0.92), u=12, v=10, parent=m_open)
-    m_teeth = add_box(f"{char_id}_m_teeth", (0.092, 0.022, 0.024), teeth_m, col, loc=(0, -0.022, 0.026), parent=m_open)
+    m_closed = create_box(f"{key}_m_closed", (0.16, 0.03, 0.028), (0.0, -0.332, 0.19), m_dark, col, bevel=0.006, parent=head)
+    m_open = create_box(f"{key}_m_open", (0.16, 0.035, 0.095), (0.0, -0.334, 0.19), m_dark, col, bevel=0.01, parent=head)
+    m_smile = create_empty(f"{key}_m_smile_p", (0.0, -0.334, 0.19), col, head)
+    create_box(f"{key}_sm_mid", (0.10, 0.03, 0.026), (0.0, 0.0, -0.015), m_dark, col, bevel=0.006, parent=m_smile)
+    create_box(f"{key}_sm_l", (0.075, 0.03, 0.024), (-0.068, 0.0, 0.008), m_dark, col, bevel=0.005, rotation=(0.0, -0.45, 0.0), parent=m_smile)
+    create_box(f"{key}_sm_r", (0.075, 0.03, 0.024), (0.068, 0.0, 0.008), m_dark, col, bevel=0.005, rotation=(0.0, 0.45, 0.0), parent=m_smile)
+    m_shock = create_ring(f"{key}_m_shock", 0.055, 0.016, (0.0, -0.334, 0.19), m_dark, col, major_segs=14, minor_segs=6, parent=head)
 
     return {
         "col": col,
         "root": root,
-        "body": body,
-        "head": head_p,
-        "l_arm": l_arm,
-        "r_arm": r_arm,
-        "l_leg": l_leg,
-        "l_knee": l_knee,
-        "r_leg": r_leg,
-        "r_knee": r_knee,
+        "torso": torso,
+        "head": head,
+        "arm_l": arm_l,
+        "arm_r": arm_r,
+        "leg_l": leg_l,
+        "leg_r": leg_r,
         "eye_l": eye_l,
         "eye_r": eye_r,
         "brow_l": brow_l,
         "brow_r": brow_r,
-        "m_smile": m_smile,
-        "m_frown": m_frown,
-        "m_flat": m_flat,
-        "m_open_objs": [m_cav, m_teeth],
+        "m_closed": m_closed,
         "m_open": m_open,
+        "m_smile": m_smile,
+        "m_shock": m_shock,
+        "char_id": char_id,
+        "scale": sc,
+        "is_glow": is_glow,
+        "is_entity": is_entity,
     }
 
 
-def set_vis(objs, visible: bool):
-    for o in objs:
-        o.hide_render = not visible
-        o.hide_viewport = not visible
+def pose_character(rig: dict, pos: tuple[float, float, float], rot_z_deg: float, action: str, eyes: str, mouth_state: str, t: float, energy: float, blink: bool) -> None:
+    act = str(action or "idle").lower().strip()
+    if act == "stand":
+        act = "idle"
+    ey = str(eyes or "open").lower().strip()
+    ms = str(mouth_state or "closed").lower().strip()
+    en = clamp(safe_float(energy, 0.0), 0.0, 1.5)
+    is_sit = act == "sit"
+
+    z_off = -0.34 if is_sit else 0.0
+    if act == "float" or rig["is_entity"]:
+        z_off += 0.20 + 0.14 * math.sin(t * 2.8)
+    elif act == "cheer":
+        z_off += abs(math.sin(t * 7.2)) * 0.14
+    elif act == "walk":
+        z_off += abs(math.sin(t * 6.8)) * 0.06
+    elif act == "loom":
+        z_off += 0.04 * math.sin(t * 2.2)
+
+    rig["root"].location = (pos[0], pos[1], pos[2] + z_off * rig["scale"])
+    rig["root"].rotation_euler = (0.0, 0.0, math.radians(safe_float(rot_z_deg, 0.0)))
+
+    breath = math.sin(t * 2.4) * 0.025
+    rig["torso"].rotation_euler = (-0.14 if act == "loom" else breath * 0.6, 0.0, 0.03 * math.sin(t * 1.9))
+    rig["head"].rotation_euler = (breath + (0.06 * en * math.sin(t * 11.0)), 0.0, 0.05 * math.sin(t * 1.7))
+
+    leg_l_rx = leg_r_rx = 0.0
+    arm_l_rx = arm_r_rx = 0.0
+    arm_l_ry = arm_r_ry = 0.0
+
+    if is_sit:
+        leg_l_rx = leg_r_rx = -math.pi / 2.0
+        arm_l_rx = -0.55 - 0.18 * en * math.sin(t * 7.0)
+        arm_r_rx = -0.55 + 0.18 * en * math.sin(t * 7.0)
+        arm_l_ry, arm_r_ry = -0.12, 0.12
+    elif act == "walk":
+        sw = math.sin(t * 6.8) * 0.55
+        leg_l_rx, leg_r_rx = sw, -sw
+        arm_l_rx, arm_r_rx = -sw * 0.85, sw * 0.85
+    elif act == "wave":
+        arm_l_rx = -0.15 + breath
+        arm_r_rx = -2.45
+        arm_r_ry = 0.35 + 0.38 * math.sin(t * 9.0)
+    elif act == "point":
+        arm_l_rx = -0.15
+        arm_r_rx = -1.48 + 0.06 * math.sin(t * 5.0)
+    elif act == "reach":
+        arm_l_rx = arm_r_rx = -1.32 + 0.10 * math.sin(t * 4.0)
+        arm_l_ry, arm_r_ry = -0.12, 0.12
+    elif act == "cheer":
+        arm_l_rx = arm_r_rx = -2.65 + 0.22 * math.sin(t * 9.0)
+        arm_l_ry, arm_r_ry = -0.22, 0.22
+    elif act == "shock":
+        arm_l_rx = arm_r_rx = -1.80 + 0.08 * math.sin(t * 14.0)
+        arm_l_ry, arm_r_ry = -0.35, 0.35
+    elif act == "loom":
+        arm_l_rx = arm_r_rx = -0.95 + 0.12 * math.sin(t * 2.5)
+        arm_l_ry, arm_r_ry = -0.32, 0.32
+    elif act == "float":
+        leg_l_rx, leg_r_rx = 0.16, -0.12
+        arm_l_rx, arm_r_rx = -0.45 + 0.12 * math.sin(t * 2.8), -0.45 - 0.12 * math.sin(t * 2.8)
+        arm_l_ry, arm_r_ry = -0.28, 0.28
+    elif act == "talk":
+        arm_l_rx = -0.35 - 0.35 * en * abs(math.sin(t * 6.5))
+        arm_r_rx = -0.35 - 0.45 * en * abs(math.cos(t * 5.8))
+        arm_l_ry, arm_r_ry = -0.14, 0.14
+    else:
+        arm_l_rx = -0.08 + breath
+        arm_r_rx = -0.08 - breath
+        arm_l_ry, arm_r_ry = -0.06, 0.06
+
+    rig["leg_l"].rotation_euler = (leg_l_rx, 0.0, 0.0)
+    rig["leg_r"].rotation_euler = (leg_r_rx, 0.0, 0.0)
+    rig["arm_l"].rotation_euler = (arm_l_rx, arm_l_ry, 0.0)
+    rig["arm_r"].rotation_euler = (arm_r_rx, arm_r_ry, 0.0)
+
+    if blink and not rig["is_glow"]:
+        eye_sz = 0.12
+    elif ey == "happy":
+        eye_sz = 0.65
+    elif ey == "shock":
+        eye_sz = 1.28
+    elif ey in ("angry", "smug"):
+        eye_sz = 0.78
+    else:
+        eye_sz = 1.0
+    rig["eye_l"].scale = (1.0, 1.0, eye_sz)
+    rig["eye_r"].scale = (1.0, 1.0, eye_sz)
+
+    brow_z = 0.49
+    bl_ry = br_ry = 0.0
+    if ey == "worried":
+        bl_ry, br_ry, brow_z = -0.28, 0.28, 0.50
+    elif ey == "angry":
+        bl_ry, br_ry, brow_z = 0.30, -0.30, 0.46
+    elif ey == "shock":
+        brow_z = 0.54
+    elif ey == "happy":
+        brow_z = 0.51
+    elif ey == "smug":
+        bl_ry, br_ry, brow_z = -0.08, 0.22, 0.50
+    rig["brow_l"].location = (-0.15, -0.335, brow_z)
+    rig["brow_r"].location = (0.15, -0.335, brow_z)
+    rig["brow_l"].rotation_euler = (0.0, bl_ry, 0.0)
+    rig["brow_r"].rotation_euler = (0.0, br_ry, 0.0)
+
+    set_obj_visible(rig["m_closed"], ms == "closed")
+    set_obj_visible(rig["m_open"], ms == "open")
+    set_obj_visible(rig["m_smile"], ms == "smile")
+    set_obj_visible(rig["m_shock"], ms == "shock")
+    if ms == "open":
+        rig["m_open"].scale = (1.0, 1.0, clamp(0.45 + 0.90 * en, 0.45, 1.55))
 
 
-def set_col_vis(col, visible: bool):
-    set_vis(col.objects, visible)
+# ---------------------------------------------------------------------------
+# 8 PROCEDURAL 3D ROOM SETS (plus classroom_wide alias)
+# ---------------------------------------------------------------------------
+def _add_skyline(col, prefix: str, y_min: float, y_max: float, x_span: float, count: int, seed: int = 7) -> None:
+    rng = random.Random(seed)
+    m_tower = make_mat(f"{prefix}_tower", "#1E293B", roughness=0.72)
+    m_win = make_mat(f"{prefix}_win", "#FDE68A", roughness=0.25, emission=2.2)
+    m_cyan = make_mat(f"{prefix}_cyan", "#67E8F9", roughness=0.25, emission=2.0)
+    for i in range(count):
+        bx = rng.uniform(-x_span, x_span)
+        by = rng.uniform(y_min, y_max)
+        bw = rng.uniform(2.2, 4.4)
+        bd = rng.uniform(2.2, 4.2)
+        bh = rng.uniform(7.5, 22.0)
+        create_box(f"{prefix}_b_{i}", (bw, bd, bh), (bx, by, bh * 0.5 - 2.0), m_tower, col, bevel=0.05)
+        wm = m_win if i % 2 == 0 else m_cyan
+        for r in range(3):
+            wz = 2.0 + r * (bh * 0.22)
+            create_box(f"{prefix}_w_{i}_{r}", (bw * 0.65, 0.08, 0.42), (bx, by - bd * 0.5 - 0.02, wz), wm, col, bevel=0.0)
 
 
-SLOT_COORDS = {
-    "left_seat":    (-1.65, 0.00, +0.22),
-    "right_seat":   ( 1.65, 0.00, -0.22),
-    "left_stand":   (-1.55, -0.05, +0.24),
-    "center_stand": ( 0.00, -0.15,  0.00),
-    "right_stand":  ( 1.55, -0.05, -0.24),
+def build_bedroom_window():
+    col = make_collection("room_bedroom_window")
+    m_floor = make_mat("br_floor", "#7C5333", roughness=0.62)
+    m_wall = make_mat("br_wall", "#334155", roughness=0.78)
+    m_trim = make_mat("br_trim", "#E2E8F0", roughness=0.50)
+    m_bed = make_mat("br_bed", "#3B82F6", roughness=0.72)
+    m_pil = make_mat("br_pil", "#F8FAFC", roughness=0.70)
+    m_wood = make_mat("br_wood", "#5C3D2E", roughness=0.58)
+    m_lamp = make_mat("br_lamp", "#FDE047", roughness=0.20, emission=2.5)
+    m_rug = make_mat("br_rug", "#475569", roughness=0.92)
+    m_curt = make_mat("br_curt", "#1E3A8A", roughness=0.75)
+
+    for i in range(-6, 6):
+        create_box(f"br_fl_{i}", (0.98, 10.0, 0.12), (i + 0.5, 1.0, -0.06), m_floor, col, bevel=0.01)
+    create_box("br_rug", (4.2, 3.0, 0.03), (0.0, 0.5, 0.015), m_rug, col, bevel=0.01)
+    create_box("br_wall_l", (0.3, 10.0, 5.2), (-5.8, 1.0, 2.6), m_wall, col, bevel=0.02)
+    create_box("br_wall_r", (0.3, 10.0, 5.2), (5.8, 1.0, 2.6), m_wall, col, bevel=0.02)
+    create_box("br_back_l", (3.6, 0.3, 5.2), (-4.0, 4.4, 2.6), m_wall, col, bevel=0.02)
+    create_box("br_back_r", (3.6, 0.3, 5.2), (4.0, 4.4, 2.6), m_wall, col, bevel=0.02)
+    create_box("br_back_b", (4.8, 0.3, 1.2), (0.0, 4.4, 0.6), m_wall, col, bevel=0.02)
+    create_box("br_back_t", (4.8, 0.3, 1.1), (0.0, 4.4, 4.65), m_wall, col, bevel=0.02)
+    create_box("br_win_sill", (5.0, 0.45, 0.14), (0.0, 4.35, 1.22), m_trim, col, bevel=0.02)
+    create_box("br_win_div", (0.14, 0.25, 2.95), (0.0, 4.4, 2.68), m_trim, col, bevel=0.01)
+    create_box("br_curt_l", (0.65, 0.16, 3.2), (-2.35, 4.18, 2.75), m_curt, col, bevel=0.03)
+    create_box("br_curt_r", (0.65, 0.16, 3.2), (2.35, 4.18, 2.75), m_curt, col, bevel=0.03)
+
+    create_box("br_bed_frame", (2.2, 3.1, 0.42), (-3.8, 2.1, 0.21), m_wood, col, bevel=0.03)
+    create_box("br_mattress", (2.05, 2.9, 0.32), (-3.8, 2.1, 0.56), m_bed, col, bevel=0.05)
+    create_box("br_pillow", (1.25, 0.65, 0.20), (-3.8, 3.15, 0.78), m_pil, col, bevel=0.05)
+    create_box("br_desk", (2.1, 1.0, 0.78), (3.8, 2.6, 0.39), m_wood, col, bevel=0.03)
+    create_box("br_lamp_base", (0.34, 0.34, 0.10), (3.9, 2.6, 0.83), m_trim, col, bevel=0.02)
+    create_cylinder("br_lamp_shade", 0.24, 0.36, (3.9, 2.6, 1.18), m_lamp, col, segs=12, radius_top=0.14)
+    _add_skyline(col, "br_sky", 11.5, 28.0, 18.0, 12, seed=11)
+    return col
+
+
+def build_city_street():
+    col = make_collection("room_city_street")
+    m_road = make_mat("st_road", "#1F2937", roughness=0.72)
+    m_side = make_mat("st_side", "#64748B", roughness=0.78)
+    m_line = make_mat("st_line", "#FACC15", roughness=0.45)
+    m_bldg = make_mat("st_bldg", "#334155", roughness=0.75)
+    m_lit = make_mat("st_lit", "#93C5FD", roughness=0.22, emission=2.0)
+    m_pole = make_mat("st_pole", "#0F172A", roughness=0.42, metallic=0.4)
+    m_lamp = make_mat("st_lamp", "#FEF08A", roughness=0.20, emission=3.0)
+
+    create_box("st_road", (10.0, 42.0, 0.16), (0.0, 12.0, -0.08), m_road, col, bevel=0.0)
+    create_box("st_sw_l", (5.5, 42.0, 0.36), (-7.6, 12.0, 0.02), m_side, col, bevel=0.03)
+    create_box("st_sw_r", (5.5, 42.0, 0.36), (7.6, 12.0, 0.02), m_side, col, bevel=0.03)
+    for i in range(0, 10):
+        create_box(f"st_dash_{i}", (0.24, 2.0, 0.02), (0.0, -1.0 + i * 3.8, 0.01), m_line, col, bevel=0.0)
+    for i, sx in enumerate((-9.2, 9.2)):
+        for j in range(4):
+            by = 1.5 + j * 8.0
+            bh = 8.5 + ((i + j) % 3) * 3.2
+            create_box(f"st_bldg_{i}_{j}", (5.0, 7.2, bh), (sx, by, bh * 0.5), m_bldg, col, bevel=0.06)
+            wx = sx + (2.52 if sx < 0 else -2.52)
+            create_box(f"st_shop_{i}_{j}", (0.08, 4.6, 2.2), (wx, by, 1.5), m_lit, col, bevel=0.0)
+    for j in range(3):
+        py = 2.0 + j * 8.5
+        for side, px in (("l", -5.2), ("r", 5.2)):
+            create_cylinder(f"st_pole_{side}_{j}", 0.09, 5.2, (px, py, 2.6), m_pole, col, segs=8)
+            create_box(f"st_arm_{side}_{j}", (1.3, 0.14, 0.12), (px + (0.6 if side == "l" else -0.6), py, 5.15), m_pole, col, bevel=0.01)
+            create_box(f"st_glow_{side}_{j}", (0.55, 0.28, 0.12), (px + (1.0 if side == "l" else -1.0), py, 5.05), m_lamp, col, bevel=0.01)
+    _add_skyline(col, "st_sky", 24.0, 44.0, 26.0, 14, seed=17)
+    return col
+
+
+def build_lab_interior():
+    col = make_collection("room_lab_interior")
+    m_floor = make_mat("lb_floor", "#1E293B", roughness=0.28, metallic=0.15)
+    m_wall = make_mat("lb_wall", "#CBD5E1", roughness=0.45)
+    m_dark = make_mat("lb_dark", "#0F172A", roughness=0.40, metallic=0.45)
+    m_cyan = make_mat("lb_cyan", "#22D3EE", roughness=0.20, emission=3.0)
+    m_glass = make_mat("lb_glass", "#67E8F9", roughness=0.10, alpha=0.35)
+    m_warn = make_mat("lb_warn", "#FACC15", roughness=0.42)
+
+    create_box("lb_floor", (14.0, 12.0, 0.14), (0.0, 2.0, -0.07), m_floor, col, bevel=0.0)
+    create_box("lb_wall_b", (14.0, 0.3, 5.4), (0.0, 6.2, 2.7), m_wall, col, bevel=0.02)
+    create_box("lb_wall_l", (0.3, 12.0, 5.4), (-6.8, 2.0, 2.7), m_wall, col, bevel=0.02)
+    create_box("lb_wall_r", (0.3, 12.0, 5.4), (6.8, 2.0, 2.7), m_wall, col, bevel=0.02)
+    create_box("lb_stripe", (14.0, 0.34, 0.16), (0.0, 6.18, 0.20), m_warn, col, bevel=0.0)
+    create_cylinder("lb_dais", 1.65, 0.34, (0.0, 3.4, 0.17), m_dark, col, segs=24)
+    create_ring("lb_pod_base", 1.25, 0.08, (0.0, 3.4, 0.38), m_cyan, col, rotation=(math.pi / 2.0, 0.0, 0.0))
+    create_cylinder("lb_pod_glass", 1.15, 3.4, (0.0, 3.4, 2.05), m_glass, col, segs=24)
+    create_cylinder("lb_pod_cap", 1.32, 0.36, (0.0, 3.4, 3.92), m_dark, col, segs=24)
+    for sx in (-4.4, 4.4):
+        create_box(f"lb_rack_{sx}", (1.5, 0.9, 3.6), (sx, 5.2, 1.8), m_dark, col, bevel=0.04)
+        for rz in (1.1, 1.9, 2.7):
+            create_box(f"lb_led_{sx}_{rz}", (1.1, 0.08, 0.12), (sx, 4.72, rz), m_cyan, col, bevel=0.0)
+    for lx in (-2.8, 0.0, 2.8):
+        create_box(f"lb_light_{lx}", (1.8, 0.42, 0.08), (lx, 2.0, 5.1), m_cyan, col, bevel=0.01)
+    return col
+
+
+def build_classroom():
+    col = make_collection("room_classroom")
+    m_wood_a = make_mat("cr_wood_a", "#A67C52", roughness=0.58)
+    m_wood_b = make_mat("cr_wood_b", "#966B43", roughness=0.60)
+    m_wall = make_mat("cr_wall", "#E2DFD5", roughness=0.80)
+    m_trim = make_mat("cr_trim", "#64748B", roughness=0.55)
+    m_wb_f = make_mat("cr_wb_f", "#7C8A96", roughness=0.40, metallic=0.4)
+    m_wb = make_mat("cr_wb", "#F8FAFC", roughness=0.35)
+    m_sky = make_mat("cr_sky", "#AEDCF8", roughness=0.20, emission=1.1)
+    m_win_f = make_mat("cr_win_f", "#8E7254", roughness=0.60)
+    m_desk = make_mat("cr_desk", "#B5895A", roughness=0.50)
+    m_metal = make_mat("cr_metal", "#475569", roughness=0.45, metallic=0.45)
+    m_cork = make_mat("cr_cork", "#C28F5C", roughness=0.88)
+    m_note = make_mat("cr_note", "#FEF08A", roughness=0.70)
+    m_light = make_mat("cr_light", "#FFFFFF", roughness=0.18, emission=2.2)
+
+    for i in range(-8, 8):
+        create_box(f"cr_plank_{i}", (0.99, 12.0, 0.08), (i + 0.5, -0.2, -0.04), m_wood_a if i % 2 == 0 else m_wood_b, col, bevel=0.01)
+    create_box("cr_wall_b", (16.0, 0.25, 5.0), (0.0, 4.35, 2.5), m_wall, col, bevel=0.02)
+    create_box("cr_trim", (16.0, 0.08, 0.28), (0.0, 4.19, 0.14), m_trim, col, bevel=0.01)
+    create_box("cr_wall_l", (0.25, 12.0, 5.0), (-5.8, -0.4, 2.5), m_wall, col, bevel=0.02)
+    create_box("cr_wall_r", (0.25, 12.0, 5.0), (5.8, -0.4, 2.5), m_wall, col, bevel=0.02)
+    create_box("cr_wb_f", (4.85, 0.10, 2.05), (0.0, 4.18, 2.15), m_wb_f, col, bevel=0.02)
+    create_box("cr_wb", (4.65, 0.08, 1.85), (0.0, 4.13, 2.15), m_wb, col, bevel=0.01)
+    create_cylinder("cr_clk_b", 0.34, 0.08, (-3.35, 4.18, 3.25), m_metal, col, segs=20, rotation=(math.pi / 2.0, 0.0, 0.0))
+    create_cylinder("cr_clk_f", 0.29, 0.04, (-3.35, 4.14, 3.25), m_wb, col, segs=20, rotation=(math.pi / 2.0, 0.0, 0.0))
+    create_box("cr_cork_f", (2.05, 0.10, 1.55), (3.85, 4.16, 2.25), m_win_f, col, bevel=0.02)
+    create_box("cr_cork_b", (1.88, 0.06, 1.38), (3.85, 4.12, 2.25), m_cork, col, bevel=0.01)
+    create_box("cr_note_1", (0.50, 0.02, 0.42), (3.45, 4.08, 2.40), m_note, col, bevel=0.0)
+    create_box("cr_note_2", (0.52, 0.02, 0.38), (4.20, 4.08, 2.10), m_note, col, bevel=0.0)
+    for wy in (2.2, -0.35):
+        create_box(f"cr_wf_{wy}", (0.14, 1.65, 2.15), (-5.64, wy, 2.45), m_win_f, col, bevel=0.015)
+        create_box(f"cr_ws_{wy}", (0.06, 1.38, 1.88), (-5.56, wy, 2.45), m_sky, col, bevel=0.0)
+    for lx in (-2.4, 2.4):
+        create_box(f"cr_light_{lx}", (1.9, 0.55, 0.06), (lx, 0.8, 4.78), m_light, col, bevel=0.01)
+    for side, dx in (("l", -1.45), ("r", 1.45)):
+        create_box(f"cr_chair_seat_{side}", (0.68, 0.62, 0.08), (dx, 0.13, 0.40), m_desk, col, bevel=0.015)
+        create_box(f"cr_chair_back_{side}", (0.68, 0.08, 0.64), (dx, 0.44, 0.72), m_desk, col, bevel=0.015)
+        create_box(f"cr_desk_top_{side}", (1.65, 0.72, 0.07), (dx, -0.62, 0.78), m_desk, col, bevel=0.02)
+        create_box(f"cr_desk_front_{side}", (1.55, 0.06, 0.56), (dx, -0.92, 0.48), m_wood_b, col, bevel=0.015)
+        for lx in (-0.72, 0.72):
+            create_cylinder(f"cr_dleg_{side}_{lx}", 0.04, 0.76, (dx + lx, -0.62, 0.38), m_metal, col, segs=8)
+    return col
+
+
+def build_hallway():
+    col = make_collection("room_hallway")
+    m_a = make_mat("hw_a", "#CBD5E1", roughness=0.45)
+    m_b = make_mat("hw_b", "#94A3B8", roughness=0.45)
+    m_wall = make_mat("hw_wall", "#E2E8F0", roughness=0.75)
+    m_lk = make_mat("hw_lk", "#4B77A8", roughness=0.42, metallic=0.3)
+    m_lkd = make_mat("hw_lkd", "#5D8BBF", roughness=0.40, metallic=0.3)
+    m_vent = make_mat("hw_vent", "#2A4362", roughness=0.60)
+    m_door = make_mat("hw_door", "#B68A5E", roughness=0.55)
+    m_glow = make_mat("hw_glow", "#FEFCE8", roughness=0.20, emission=2.2)
+
+    for ix in range(-5, 5):
+        for iy in range(-4, 14):
+            create_box(f"hw_t_{ix}_{iy}", (0.99, 0.99, 0.08), (ix + 0.5, iy + 0.5, -0.04), m_a if (ix + iy) % 2 == 0 else m_b, col, bevel=0.005)
+    create_box("hw_wl", (0.25, 18.0, 4.8), (-4.2, 5.0, 2.4), m_wall, col, bevel=0.02)
+    create_box("hw_wr", (0.25, 18.0, 4.8), (4.2, 5.0, 2.4), m_wall, col, bevel=0.02)
+    create_box("hw_wb", (8.6, 0.25, 4.8), (0.0, 13.8, 2.4), m_wall, col, bevel=0.02)
+    create_box("hw_ceil", (8.6, 18.0, 0.2), (0.0, 5.0, 4.85), m_a, col, bevel=0.0)
+    for side, lx in (("l", -3.68), ("r", 3.68)):
+        for j in range(10):
+            ly = -0.8 + j * 1.1
+            create_box(f"hw_lk_{side}_{j}", (0.78, 0.98, 2.35), (lx, ly, 1.18), m_lk, col, bevel=0.02)
+            dx = lx + (0.40 if side == "l" else -0.40)
+            create_box(f"hw_ld_{side}_{j}", (0.05, 0.86, 2.15), (dx, ly, 1.18), m_lkd, col, bevel=0.01)
+            create_box(f"hw_lv_{side}_{j}", (0.06, 0.52, 0.22), (dx, ly, 1.88), m_vent, col, bevel=0.0)
+    create_box("hw_door_l", (1.1, 0.14, 2.55), (-0.58, 13.6, 1.28), m_door, col, bevel=0.02)
+    create_box("hw_door_r", (1.1, 0.14, 2.55), (0.58, 13.6, 1.28), m_door, col, bevel=0.02)
+    for ly in (1.2, 5.5, 9.8):
+        create_box(f"hw_lg_{ly}", (1.6, 0.55, 0.08), (0.0, ly, 4.70), m_glow, col, bevel=0.01)
+    return col
+
+
+def build_rooftop():
+    col = make_collection("room_rooftop")
+    m_slab = make_mat("rf_slab", "#475569", roughness=0.82)
+    m_wall = make_mat("rf_wall", "#64748B", roughness=0.76)
+    m_metal = make_mat("rf_metal", "#334155", roughness=0.45, metallic=0.45)
+    m_wood = make_mat("rf_wood", "#7C5333", roughness=0.68)
+    m_red = make_mat("rf_red", "#EF4444", roughness=0.22, emission=3.0)
+
+    create_box("rf_floor", (16.0, 14.0, 0.35), (0.0, 1.0, -0.175), m_slab, col, bevel=0.02)
+    create_box("rf_para_b", (16.0, 0.45, 0.85), (0.0, 7.6, 0.42), m_wall, col, bevel=0.03)
+    create_box("rf_para_l", (0.45, 14.0, 0.85), (-7.8, 1.0, 0.42), m_wall, col, bevel=0.03)
+    create_box("rf_para_r", (0.45, 14.0, 0.85), (7.8, 1.0, 0.42), m_wall, col, bevel=0.03)
+    create_box("rf_hvac", (2.4, 1.8, 1.35), (4.6, 4.2, 0.675), m_metal, col, bevel=0.05)
+    for lx in (-5.6, -4.0):
+        for ly in (3.2, 4.8):
+            create_cylinder(f"rf_wtl_{lx}_{ly}", 0.12, 2.6, (lx, ly, 1.3), m_metal, col, segs=8)
+    create_cylinder("rf_wt", 1.35, 2.4, (-4.8, 4.0, 3.65), m_wood, col, segs=18)
+    create_cylinder("rf_ant", 0.08, 5.2, (5.5, 5.8, 2.6), m_metal, col, segs=8)
+    create_sphere("rf_beacon", 0.18, (5.5, 5.8, 5.3), m_red, col, segs=12, rings=8)
+    _add_skyline(col, "rf_sky", 14.0, 34.0, 22.0, 14, seed=23)
+    return col
+
+
+def build_alleyway():
+    col = make_collection("room_alleyway")
+    m_asph = make_mat("al_asph", "#1E2229", roughness=0.72)
+    m_pud = make_mat("al_pud", "#2D3E55", roughness=0.10, metallic=0.25)
+    m_brick_a = make_mat("al_brick_a", "#5A332C", roughness=0.84)
+    m_brick_b = make_mat("al_brick_b", "#4A3A3A", roughness=0.84)
+    m_iron = make_mat("al_iron", "#1F2937", roughness=0.42, metallic=0.55)
+    m_dump = make_mat("al_dump", "#24543B", roughness=0.58)
+    m_crate = make_mat("al_crate", "#8C6239", roughness=0.72)
+    m_warm = make_mat("al_warm", "#FDBA74", roughness=0.20, emission=3.0)
+    m_neon_p = make_mat("al_neon_p", "#F472B6", roughness=0.18, emission=3.2)
+    m_neon_c = make_mat("al_neon_c", "#22D3EE", roughness=0.18, emission=3.2)
+
+    create_box("al_floor", (9.0, 24.0, 0.16), (0.0, 6.0, -0.08), m_asph, col, bevel=0.0)
+    create_box("al_puddle_1", (2.1, 3.2, 0.015), (-0.7, 2.4, 0.008), m_pud, col, bevel=0.005)
+    create_box("al_puddle_2", (1.6, 2.4, 0.015), (0.9, 6.6, 0.008), m_pud, col, bevel=0.005)
+    create_box("al_wall_l", (0.5, 24.0, 9.5), (-3.85, 6.0, 4.75), m_brick_a, col, bevel=0.03)
+    create_box("al_wall_r", (0.5, 24.0, 9.5), (3.85, 6.0, 4.75), m_brick_b, col, bevel=0.03)
+    create_box("al_fence", (7.6, 0.16, 2.6), (0.0, 14.2, 1.3), m_iron, col, bevel=0.01)
+    for px in (-3.2, -1.6, 0.0, 1.6, 3.2):
+        create_cylinder(f"al_fp_{px}", 0.05, 2.8, (px, 14.2, 1.4), m_iron, col, segs=8)
+    for fy in (3.0, 8.2):
+        create_box(f"al_fe_l_{fy}", (1.1, 2.8, 0.12), (-3.15, fy, 3.8), m_iron, col, bevel=0.01)
+        create_box(f"al_fer_l_{fy}", (0.08, 2.8, 0.85), (-2.62, fy, 4.25), m_iron, col, bevel=0.01)
+    create_box("al_dump", (1.75, 2.5, 1.45), (-2.65, 5.2, 0.725), m_dump, col, bevel=0.04)
+    create_box("al_dump_lid", (1.82, 2.56, 0.14), (-2.65, 5.2, 1.50), m_iron, col, bevel=0.02, rotation=(0.0, 0.18, 0.0))
+    create_box("al_crate_1", (0.95, 0.95, 0.85), (2.95, 3.8, 0.425), m_crate, col, bevel=0.02)
+    create_box("al_crate_2", (0.78, 0.78, 0.72), (2.85, 3.7, 1.20), m_crate, col, bevel=0.02, rotation=(0.0, 0.0, 0.25))
+    create_box("al_lamp_hood", (0.45, 0.28, 0.18), (-3.50, 2.2, 3.4), m_iron, col, bevel=0.02)
+    create_sphere("al_lamp_bulb", 0.16, (-3.42, 2.2, 3.24), m_warm, col, segs=10, rings=8)
+    create_box("al_neon_1", (0.14, 2.2, 0.45), (3.55, 5.0, 3.65), m_neon_p, col, bevel=0.02)
+    create_box("al_neon_2", (0.14, 1.8, 0.38), (-3.55, 9.6, 4.15), m_neon_c, col, bevel=0.02)
+    _add_skyline(col, "al_sky", 19.0, 34.0, 14.0, 8, seed=31)
+    return col
+
+
+def build_subway_platform():
+    col = make_collection("room_subway_platform")
+    m_tile_a = make_mat("sb_ta", "#94A3B8", roughness=0.42)
+    m_tile_b = make_mat("sb_tb", "#7C8B9E", roughness=0.44)
+    m_yellow = make_mat("sb_yel", "#FACC15", roughness=0.48)
+    m_wall = make_mat("sb_wall", "#CBD5E1", roughness=0.52)
+    m_stripe = make_mat("sb_stripe", "#0284C7", roughness=0.42)
+    m_dark = make_mat("sb_dark", "#0F172A", roughness=0.55)
+    m_rail = make_mat("sb_rail", "#64748B", roughness=0.35, metallic=0.75)
+    m_wood = make_mat("sb_wood", "#6D4C41", roughness=0.70)
+    m_car = make_mat("sb_car", "#E2E8F0", roughness=0.36, metallic=0.35)
+    m_cwin = make_mat("sb_cwin", "#FDE68A", roughness=0.20, emission=2.0)
+    m_light = make_mat("sb_light", "#F8FAFC", roughness=0.18, emission=2.6)
+
+    for ix in range(-9, 9):
+        for iy in range(-3, 3):
+            create_box(f"sb_t_{ix}_{iy}", (0.99, 0.99, 0.16), (ix + 0.5, iy + 0.5, -0.08), m_tile_a if (ix + iy) % 2 == 0 else m_tile_b, col, bevel=0.005)
+    create_box("sb_edge", (18.0, 0.42, 0.04), (0.0, 2.82, 0.015), m_yellow, col, bevel=0.005)
+    create_box("sb_trackbed", (22.0, 5.4, 0.16), (0.0, 5.7, -0.95), m_dark, col, bevel=0.0)
+    for ry in (4.15, 5.65):
+        create_box(f"sb_rail_{ry}", (22.0, 0.10, 0.14), (0.0, ry, -0.80), m_rail, col, bevel=0.01)
+    for tx in range(-10, 11):
+        create_box(f"sb_tie_{tx}", (0.28, 2.2, 0.08), (tx * 1.0, 4.9, -0.88), m_wood, col, bevel=0.0)
+    # Parked train car along track
+    create_box("sb_car_body", (13.0, 2.6, 3.0), (1.0, 5.1, 0.85), m_car, col, bevel=0.14)
+    create_box("sb_car_stripe", (13.04, 2.64, 0.34), (1.0, 5.1, 0.45), m_stripe, col, bevel=0.02)
+    for wx in (-3.8, -1.6, 0.6, 2.8, 5.0):
+        create_box(f"sb_cwin_{wx}", (1.55, 0.08, 1.05), (wx, 3.78, 1.28), m_cwin, col, bevel=0.02)
+    # Back wall across track + ceiling + pillars
+    create_box("sb_back_w", (22.0, 0.35, 6.2), (0.0, 8.2, 2.2), m_wall, col, bevel=0.02)
+    create_box("sb_stripe_w", (22.0, 0.38, 0.55), (0.0, 8.16, 2.45), m_stripe, col, bevel=0.0)
+    create_box("sb_ceil", (22.0, 12.5, 0.30), (0.0, 2.6, 4.95), m_dark, col, bevel=0.0)
+    for px in (-4.8, 4.8):
+        create_box(f"sb_pil_{px}", (0.58, 0.58, 4.95), (px, 1.8, 2.475), m_stripe, col, bevel=0.04)
+    create_box("sb_bench", (2.6, 0.62, 0.10), (-2.6, -0.8, 0.48), m_wood, col, bevel=0.02)
+    create_box("sb_sign", (2.8, 0.18, 0.55), (0.0, 1.4, 3.85), m_dark, col, bevel=0.02)
+    create_box("sb_sign_g", (2.5, 0.06, 0.34), (0.0, 1.30, 3.85), m_yellow, col, bevel=0.0)
+    for lx in (-4.0, 0.0, 4.0):
+        create_box(f"sb_light_{lx}", (2.4, 0.48, 0.08), (lx, 0.6, 4.74), m_light, col, bevel=0.01)
+    return col
+
+
+ROOM_BUILDERS = {
+    "bedroom_window": build_bedroom_window,
+    "city_street": build_city_street,
+    "lab_interior": build_lab_interior,
+    "classroom": build_classroom,
+    "classroom_wide": build_classroom,
+    "hallway": build_hallway,
+    "rooftop": build_rooftop,
+    "alleyway": build_alleyway,
+    "subway_platform": build_subway_platform,
+}
+
+SLOT_POS = {
+    "bedroom_window": {"center": (0.0, 0.3, 0.0), "left": (-1.55, 0.35, 0.0), "right": (1.55, 0.35, 0.0), "window_outside": (0.0, 7.6, -2.5), "titan_far": (0.2, 8.2, -3.1), "back_center": (0.0, 2.6, 0.0)},
+    "city_street": {"center": (0.0, 0.8, 0.0), "left": (-1.85, 0.9, 0.0), "right": (1.85, 0.9, 0.0), "back_center": (0.0, 8.5, 0.0), "titan_far": (0.0, 16.5, 0.0)},
+    "lab_interior": {"center": (0.0, 0.4, 0.0), "left": (-1.9, 0.6, 0.0), "right": (1.9, 0.6, 0.0), "pod": (0.0, 3.4, 0.34), "back_center": (0.0, 4.6, 0.0), "titan_far": (0.0, 4.6, 0.0)},
+    "classroom": {"center": (0.0, 1.35, 0.0), "left": (-1.45, 0.13, 0.0), "right": (1.45, 0.13, 0.0), "left_seat": (-1.45, 0.13, 0.0), "right_seat": (1.45, 0.13, 0.0), "back_center": (0.0, 2.6, 0.0)},
+    "hallway": {"center": (0.0, 0.8, 0.0), "left": (-1.35, 0.9, 0.0), "right": (1.35, 0.9, 0.0), "back_center": (0.0, 8.0, 0.0), "titan_far": (0.0, 10.5, 0.0)},
+    "rooftop": {"center": (0.0, 0.5, 0.0), "left": (-1.85, 0.6, 0.0), "right": (1.85, 0.6, 0.0), "back_center": (0.0, 5.2, 0.0), "titan_far": (0.0, 11.5, -2.0)},
+    "alleyway": {"center": (0.0, 1.2, 0.0), "left": (-1.55, 1.4, 0.0), "right": (1.55, 1.4, 0.0), "back_center": (0.0, 7.6, 0.0), "titan_far": (0.0, 11.8, 0.0)},
+    "subway_platform": {"center": (0.0, 0.6, 0.0), "left": (-1.95, 0.6, 0.0), "right": (1.95, 0.6, 0.0), "back_center": (0.0, 2.0, 0.0), "titan_far": (-3.5, 5.2, -0.8)},
+}
+
+DEFAULT_SLOT_MAP = {
+    "left_stand": "left",
+    "right_stand": "right",
+    "center_stand": "center",
+    "left_seat": "left",
+    "right_seat": "right",
+    "window_giant": "titan_far",
+    "pod": "back_center",
 }
 
 
-def compute_camera(room_name, shot_idx, speaker_id, cast, progress):
-    ease = 0.5 - 0.5 * math.cos(math.pi * max(0.0, min(1.0, progress)))
-    sp_member = next((m for m in cast if m.get("id", "").upper() == speaker_id), None)
-    sp_slot = SLOT_COORDS.get(sp_member.get("slot"), SLOT_COORDS["center_stand"]) if sp_member else None
-
-    if speaker_id == "NARRATOR" or sp_slot is None:
-        direction = 1.0 if shot_idx % 2 == 0 else -1.0
-        sx = -0.55 * direction
-        ex = 0.55 * direction
-        y = -(5.15 - ease * 0.48) if room_name == "hallway" else -(5.35 - ease * 0.45)
-        z = 1.85 if room_name == "hallway" else 1.92
-        return (sx + (ex - sx) * ease, y, z), (0.0, 0.35, 1.32)
-
-    mode = shot_idx % 3
-    if mode == 0 and len(cast) >= 2:
-        x0 = sp_slot[0]
-        cam_x = -x0 * 0.35 + (x0 * 0.18 * ease)
-        return (cam_x, -(4.35 - ease * 0.32), 1.72), (x0 * 0.26, 0.0, 1.38)
-    if mode == 1 or len(cast) == 1:
-        head_z = 1.48 if sp_member.get("pose") == "sit" else 1.60
-        cam_off = -0.42 if sp_slot[0] >= 0 else 0.42
-        return (sp_slot[0] + cam_off, -(3.05 - ease * 0.30), head_z + 0.16), (sp_slot[0], sp_slot[1], head_z - 0.05)
-
-    sign = 1.0 if sp_slot[0] >= 0 else -1.0
-    return (sign * 1.15 - sign * 0.28 * ease, -4.55, 1.78), (sign * 0.12, 0.15, 1.38)
+def resolve_room_key(raw_room) -> str:
+    rk = str(raw_room or "bedroom_window").lower().strip()
+    if rk == "classroom_wide":
+        rk = "classroom"
+    return rk if rk in ROOM_BUILDERS else "city_street"
 
 
-def apply_character(rig, member, is_speaker, t, mouth_level, blink_phase):
-    slot = SLOT_COORDS.get(member.get("slot"), SLOT_COORDS["center_stand"])
-    is_sit = member.get("pose") == "sit"
-    eyes = member.get("eyes", "open")
-
-    hop = math.sin((t / 0.20) * math.pi) * 0.07 if (is_speaker and t < 0.20) else 0.0
-    breathe = math.sin(t * 2.1 + blink_phase) * 0.016
-
-    rig["root"].location = (slot[0], slot[1], (-0.14 if is_sit else 0.0) + hop)
-    rig["root"].rotation_euler = (0.0, 0.0, slot[2])
-
-    if is_sit:
-        rig["l_leg"].rotation_euler = (-math.pi / 2, 0.0, 0.0)
-        rig["r_leg"].rotation_euler = (-math.pi / 2, 0.0, 0.0)
-        rig["l_knee"].rotation_euler = (math.pi / 2, 0.0, 0.0)
-        rig["r_knee"].rotation_euler = (math.pi / 2, 0.0, 0.0)
-    else:
-        rig["l_leg"].rotation_euler = (0.0, 0.0, 0.0)
-        rig["r_leg"].rotation_euler = (0.0, 0.0, 0.0)
-        rig["l_knee"].rotation_euler = (0.0, 0.0, 0.0)
-        rig["r_knee"].rotation_euler = (0.0, 0.0, 0.0)
-
-    rig["body"].location = (0.0, 0.0, breathe)
-    rig["body"].rotation_euler = (0.03 + mouth_level * 0.04 if is_speaker else 0.0, 0.0, 0.0)
-    rig["head"].rotation_euler = (
-        math.sin(t * 4.5) * 0.045 * mouth_level if is_speaker else math.sin(t * 1.4 + blink_phase) * 0.02,
-        0.0,
-        math.sin(t * 1.7) * 0.07 if is_speaker else math.sin(t * 0.8 + blink_phase) * 0.04,
-    )
-
-    swing = (0.14 + mouth_level * 0.22) * math.sin(t * 5.2) if is_speaker else 0.0
-    rig["l_arm"].rotation_euler = (-0.42 + swing * 0.5 if is_sit else swing, -0.14 - (0.06 if is_speaker else 0.0), 0.0)
-    rig["r_arm"].rotation_euler = (-0.42 - swing * 0.5 if is_sit else -0.06 - swing, 0.14 + (0.06 if is_speaker else 0.0), 0.0)
-
-    is_blink = ((t + blink_phase) % 3.8) < 0.125
-    ez = 0.10 if is_blink else (0.62 if eyes == "happy" else 1.0)
-    rig["eye_l"].scale = (1.0, 1.0, ez)
-    rig["eye_r"].scale = (1.0, 1.0, ez)
-
-    if eyes == "worried":
-        rig["brow_l"].rotation_euler = (0.0, -0.28, 0.0)
-        rig["brow_r"].rotation_euler = (0.0, 0.28, 0.0)
-        rig["brow_l"].location.z = 0.142
-        rig["brow_r"].location.z = 0.142
-    elif eyes == "happy":
-        rig["brow_l"].rotation_euler = (0.0, 0.08, 0.0)
-        rig["brow_r"].rotation_euler = (0.0, -0.08, 0.0)
-        rig["brow_l"].location.z = 0.156
-        rig["brow_r"].location.z = 0.156
-    else:
-        rig["brow_l"].rotation_euler = (0.0, 0.0, 0.0)
-        rig["brow_r"].rotation_euler = (0.0, 0.0, 0.0)
-        rig["brow_l"].location.z = 0.135
-        rig["brow_r"].location.z = 0.135
-
-    speaking_open = is_speaker and mouth_level > 0.08
-    set_vis([rig["m_smile"]], (not speaking_open) and eyes == "happy")
-    set_vis([rig["m_frown"]], (not speaking_open) and eyes == "worried")
-    set_vis([rig["m_flat"]], (not speaking_open) and eyes not in ("happy", "worried"))
-    set_vis(rig["m_open_objs"], speaking_open)
-    if speaking_open:
-        rig["m_open"].scale = (0.95 + mouth_level * 0.22, 1.0, 0.35 + mouth_level * 0.95)
+def resolve_slot_pos(room_key: str, slot_name) -> tuple[float, float, float]:
+    rk = resolve_room_key(room_key)
+    tbl = SLOT_POS.get(rk, SLOT_POS["city_street"])
+    sn = str(slot_name or "center").lower().strip()
+    if sn in tbl:
+        return tbl[sn]
+    mapped = DEFAULT_SLOT_MAP.get(sn, "center")
+    return tbl.get(mapped, tbl.get("center", (0.0, 0.5, 0.0)))
 
 
-def configure_render_engine(scene, engine_req: str):
-    available = {e.identifier for e in scene.render.bl_rna.properties["engine"].enum_items}
-    req = (engine_req or "workbench").lower()
-    if "cycle" in req:
-        scene.render.engine = "CYCLES"
-        scene.cycles.device = "CPU"
-        scene.cycles.samples = 16
-        scene.cycles.use_denoising = False
-    elif "eevee" in req:
-        scene.render.engine = "BLENDER_EEVEE" if "BLENDER_EEVEE" in available else "BLENDER_EEVEE_NEXT"
-        if hasattr(scene.eevee, "taa_render_samples"):
-            scene.eevee.taa_render_samples = 16
-    else:
-        scene.render.engine = "BLENDER_WORKBENCH"
-        scene.view_settings.view_transform = "Standard"
-        if hasattr(scene.view_settings, "look"):
-            scene.view_settings.look = "None"
-        sh = scene.display.shading
-        sh.light = "STUDIO"
-        sh.color_type = "MATERIAL"
-        sh.show_shadows = True
-        if hasattr(sh, "shadow_intensity"):
-            sh.shadow_intensity = 0.40
-        sh.show_object_outline = True
-        if hasattr(sh, "object_outline_color"):
-            sh.object_outline_color = (0.14, 0.14, 0.18)
-        if hasattr(sh, "show_cavity"):
-            sh.show_cavity = True
-        if hasattr(sh, "background_type"):
-            sh.background_type = "WORLD"
-        if hasattr(scene.display, "light_direction"):
-            scene.display.light_direction = (0.45, -0.45, 0.78)
+# ---------------------------------------------------------------------------
+# MOOD LIGHTING & WORLD
+# ---------------------------------------------------------------------------
+MOOD_PRESETS = {
+    "storm": {"sky": "#101E42", "key_color": "#7AC4FF", "key_energy": 3.4, "key_rot": (0.85, 0.0, -0.55), "fill_color": "#2E4A8E", "fill_energy": 1.3, "rim_color": "#55ECFF", "rim_energy": 2.4, "shadow_intensity": 0.68, "outline": (0.02, 0.03, 0.07)},
+    "night_neon": {"sky": "#131736", "key_color": "#64C8FF", "key_energy": 3.0, "key_rot": (0.95, 0.0, 0.5), "fill_color": "#7C3AED", "fill_energy": 1.4, "rim_color": "#FFB84D", "rim_energy": 2.2, "shadow_intensity": 0.65, "outline": (0.02, 0.02, 0.06)},
+    "morning": {"sky": "#7ACBFF", "key_color": "#FFF0C2", "key_energy": 4.2, "key_rot": (0.75, 0.0, -0.7), "fill_color": "#B8E4FF", "fill_energy": 1.6, "rim_color": "#FFE799", "rim_energy": 1.6, "shadow_intensity": 0.36, "outline": (0.04, 0.04, 0.06)},
+    "day": {"sky": "#8AD4FF", "key_color": "#FFFFFF", "key_energy": 4.0, "key_rot": (0.68, 0.0, -0.45), "fill_color": "#CCEBFF", "fill_energy": 1.6, "rim_color": "#FFF6D6", "rim_energy": 1.4, "shadow_intensity": 0.34, "outline": (0.04, 0.04, 0.06)},
+    "sunset": {"sky": "#E87A48", "key_color": "#FFB46A", "key_energy": 3.8, "key_rot": (1.18, 0.0, -0.85), "fill_color": "#6B4E8A", "fill_energy": 1.3, "rim_color": "#FFE082", "rim_energy": 2.4, "shadow_intensity": 0.56, "outline": (0.04, 0.02, 0.05)},
+    "lab_alert": {"sky": "#14182A", "key_color": "#FF5978", "key_energy": 3.6, "key_rot": (0.85, 0.0, 0.6), "fill_color": "#2680B8", "fill_energy": 1.6, "rim_color": "#45F0FF", "rim_energy": 2.2, "shadow_intensity": 0.66, "outline": (0.02, 0.02, 0.05)},
+    "gold_epic": {"sky": "#162A4A", "key_color": "#FFD86B", "key_energy": 4.2, "key_rot": (0.88, 0.0, -0.55), "fill_color": "#2C7DA0", "fill_energy": 1.5, "rim_color": "#FFF0A8", "rim_energy": 2.8, "shadow_intensity": 0.58, "outline": (0.03, 0.02, 0.04)},
+}
 
 
-def main():
-    argv = sys.argv[sys.argv.index("--") + 1:]
-    job_path = Path(argv[0])
-    job = json.loads(job_path.read_text(encoding="utf-8"))
+def setup_lights_and_world(scene) -> dict:
+    col = make_collection("lights_rig")
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("World")
 
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    scene = bpy.context.scene
+    def mk_light(name: str, ltype: str, loc, rot, energy: float):
+        ld = bpy.data.lights.new(name=name, type=ltype)
+        ld.energy = energy
+        lo = bpy.data.objects.new(name, ld)
+        lo.location = loc
+        lo.rotation_euler = rot
+        link_obj(lo, col)
+        return lo, ld
 
-    rw, rh = int(job["width"]), int(job["height"])
-    fps = int(job["fps"])
+    lo_key, key_d = mk_light("key_sun", "SUN", (4.0, -6.0, 8.0), (0.85, 0.0, -0.55), 3.5)
+    _, fill_d = mk_light("fill_area", "AREA", (-5.5, -5.0, 4.5), (1.1, 0.0, -0.75), 140.0)
+    _, rim_d = mk_light("rim_area", "AREA", (0.0, 6.5, 5.2), (1.15, 0.0, math.pi), 180.0)
+    for ld, sz in ((fill_d, 6.0), (rim_d, 5.0)):
+        if hasattr(ld, "size"):
+            ld.size = sz
+    return {"key": key_d, "key_obj": lo_key, "fill": fill_d, "rim": rim_d}
 
-    scene.render.resolution_x = rw
-    scene.render.resolution_y = rh
-    scene.render.resolution_percentage = 100
-    scene.render.fps = fps
-    if hasattr(scene.render.image_settings, "media_type"):
-        scene.render.image_settings.media_type = "IMAGE"
-    scene.render.image_settings.file_format = "JPEG"
-    scene.render.image_settings.color_mode = "RGB"
-    scene.render.image_settings.quality = 92
-    scene.render.use_file_extension = True
 
-    world = bpy.data.worlds.new("World")
-    scene.world = world
+def apply_mood(scene, lights: dict, mood_name: str, is_workbench: bool) -> None:
+    m = MOOD_PRESETS.get(str(mood_name or "storm").lower().strip(), MOOD_PRESETS["storm"])
+    sky_rgba = hex_to_rgba(m["sky"], linear=True)
+    if scene.world is not None:
+        try:
+            scene.world.color = sky_rgba[:3]
+        except Exception:
+            pass
+        nt = getattr(scene.world, "node_tree", None)
+        if nt is not None:
+            bg = next((n for n in nt.nodes if getattr(n, "type", None) == "BACKGROUND"), None)
+            if bg is not None:
+                try:
+                    bg.inputs[0].default_value = sky_rgba
+                    bg.inputs[1].default_value = 1.0
+                except Exception:
+                    pass
     try:
-        world.use_nodes = False
+        lights["key"].color = hex_to_rgba(m["key_color"], linear=True)[:3]
+        lights["key"].energy = m["key_energy"]
+        lights["key_obj"].rotation_euler = m["key_rot"]
+        lights["fill"].color = hex_to_rgba(m["fill_color"], linear=True)[:3]
+        lights["fill"].energy = m["fill_energy"] * 95.0
+        lights["rim"].color = hex_to_rgba(m["rim_color"], linear=True)[:3]
+        lights["rim"].energy = m["rim_energy"] * 110.0
+    except Exception as exc:
+        log(f"WARN: Light update issue for mood {mood_name!r}: {exc}")
+    if is_workbench and hasattr(scene, "display") and hasattr(scene.display, "shading"):
+        sh = scene.display.shading
+        for attr, val in (
+            ("background_type", "VIEWPORT"),
+            ("background_color", sky_rgba[:3]),
+            ("shadow_intensity", m["shadow_intensity"]),
+            ("object_outline_color", m["outline"]),
+        ):
+            if hasattr(sh, attr):
+                try:
+                    setattr(sh, attr, val)
+                except Exception:
+                    pass
+
+
+# ---------------------------------------------------------------------------
+# CAMERA DIRECTOR (11 presets)
+# ---------------------------------------------------------------------------
+def point_camera_at(cam_obj, pos, target, roll_deg: float = 0.0) -> None:
+    p = Vector(pos)
+    t = Vector(target)
+    direction = t - p
+    if direction.length < 1e-4:
+        direction = Vector((0.0, 1.0, 0.0))
+    cam_obj.location = p
+    cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    r = safe_float(roll_deg, 0.0)
+    if abs(r) > 0.01:
+        eul = cam_obj.rotation_euler.to_matrix().to_4x4()
+        cam_obj.rotation_euler = (eul @ Matrix.Rotation(math.radians(r), 4, "Z")).to_euler()
+
+
+def get_camera_pose(preset: str, u: float, focus_pt, group_pt, room_key: str):
+    e = ease_in_out_sine(u)
+    fx, fy, fz = focus_pt
+    gx, gy, gz = group_pt
+    p = str(preset or "wide_push").lower().strip()
+    if p == "low_hero":
+        return (fx + 0.65 - 0.35 * e, fy - 4.4 + 0.85 * e, 0.72 + 0.12 * e), (fx, fy + 1.2, fz + 0.38), 24.0 + 3.0 * e, 0.0
+    if p == "closeup_face":
+        return (fx + 0.35 - 0.25 * e, fy - 2.35 + 0.42 * e, fz + 0.08), (fx, fy, fz + 0.02), 46.0 + 6.0 * e, 0.0
+    if p == "over_shoulder":
+        side = -1.0 if fx >= 0 else 1.0
+        return (fx + side * 1.15, fy - 1.95 + 0.25 * e, fz + 0.22), (0.0, fy + 6.0, fz + 0.55), 28.0, 0.0
+    if p == "dutch_twist":
+        return (fx + 0.9 - 0.45 * e, fy - 3.9 + 0.95 * e, fz - 0.25), (fx, fy + 0.2, fz + 0.08), 30.0 + 8.0 * e, 8.5
+    if p == "orbit_left":
+        ang = math.radians(-26.0 + 52.0 * e)
+        return (gx + math.sin(ang) * 4.6, gy - math.cos(ang) * 4.6, gz + 0.35), (gx, gy, gz - 0.08), 32.0, 0.0
+    if p == "orbit_right":
+        ang = math.radians(26.0 - 52.0 * e)
+        return (gx + math.sin(ang) * 4.6, gy - math.cos(ang) * 4.6, gz + 0.35), (gx, gy, gz - 0.08), 32.0, 0.0
+    if p == "whip_pan":
+        return (gx - 2.4 + 4.8 * e, gy - 4.8, gz + 0.25), (gx - 1.2 + 2.4 * e, gy + 0.5, gz), 30.0, 0.0
+    if p == "title_wide":
+        return (gx, gy - 6.8 + 0.9 * e, gz + 0.55), (gx, gy + 1.8, gz + 0.45), 24.0, 0.0
+    if p == "montage_snap":
+        return (fx - 0.35 + 0.35 * e, fy - 3.1 + 0.55 * e, fz - 0.15), (fx, fy, fz + 0.08), 34.0 + 7.0 * e, -4.0 + 4.0 * e
+    if p == "street_reveal":
+        return (gx + 1.4 - 1.4 * e, gy - 7.8 + 1.8 * e, 4.6 - 2.4 * e), (gx, gy + 2.5, gz + 0.3), 26.0, 0.0
+    dist = 5.4 if room_key != "hallway" else 5.8
+    return (gx + 0.2 - 0.2 * e, gy - dist + 0.95 * e, gz + 0.32), (gx, gy + 0.6, gz - 0.08), 28.0 + 4.0 * e, 0.0
+
+
+# ---------------------------------------------------------------------------
+# RENDER ENGINE CONFIG, LIP-SYNC FALLBACK & CLI
+# ---------------------------------------------------------------------------
+def _apply_workbench_shading(scene) -> None:
+    if hasattr(scene, "display") and hasattr(scene.display, "shading"):
+        sh = scene.display.shading
+        for attr, val in (
+            ("light", "STUDIO"),
+            ("color_type", "TEXTURE" if _USE_TEXTURES else "MATERIAL"),
+            ("show_object_outline", True),
+            ("show_shadows", True),
+            ("show_cavity", True),
+            ("cavity_type", "BOTH"),
+            ("show_specular_highlight", True),
+        ):
+            if hasattr(sh, attr):
+                try:
+                    setattr(sh, attr, val)
+                except Exception:
+                    pass
+    if hasattr(scene, "display") and hasattr(scene.display, "render_aa"):
+        for aa in ("8", "FXAA"):
+            try:
+                scene.display.render_aa = aa
+                break
+            except Exception:
+                continue
+
+
+def configure_render(scene, engine_choice: str, width: int, height: int, manifest_scale: int, cli_scale: int | None, img_format: str) -> tuple[bool, str]:
+    w = max(64, int(width))
+    h = max(64, int(height))
+    if w % 2 != 0:
+        w += 1
+    if h % 2 != 0:
+        h += 1
+
+    # Prevent double-scaling when make_episode.py has already pre-scaled width/height
+    if cli_scale is not None:
+        effective_pct = safe_int(cli_scale, 100, 25, 100)
+    else:
+        raw_pct = safe_int(manifest_scale, 100, 25, 100)
+        already_prescaled = (
+            raw_pct < 100
+            and w <= int(round(1280 * raw_pct / 100.0)) + 8
+            and h <= int(round(720 * raw_pct / 100.0)) + 8
+        )
+        effective_pct = 100 if already_prescaled else raw_pct
+
+    scene.render.resolution_x = w
+    scene.render.resolution_y = h
+    scene.render.resolution_percentage = effective_pct
+    scene.render.use_overwrite = True
+
+    fmt = "JPEG" if str(img_format or "PNG").upper().strip() in ("JPG", "JPEG") else "PNG"
+    ext = "jpg" if fmt == "JPEG" else "png"
+    img_settings = scene.render.image_settings
+    if hasattr(img_settings, "media_type"):
+        try:
+            img_settings.media_type = "IMAGE"
+        except Exception:
+            pass
+    img_settings.file_format = fmt
+    try:
+        img_settings.color_mode = "RGB"
+        if fmt == "JPEG":
+            img_settings.quality = 92
     except Exception:
         pass
-    world.color = hex_lin(0x3B4450)
 
-    configure_render_engine(scene, job.get("engine", "workbench"))
+    try:
+        scene.view_settings.view_transform = "Standard"
+        scene.view_settings.look = "None"
+    except Exception:
+        pass
 
-    cam_data = bpy.data.cameras.new("Cam")
-    cam_data.lens = 36.0
-    cam_data.sensor_width = 36.0
+    try:
+        avail = set(scene.render.bl_rna.properties["engine"].enum_items.keys())
+    except Exception:
+        avail = {"BLENDER_WORKBENCH"}
+
+    choice = str(engine_choice or "workbench").lower().strip()
+    is_wb = True
+    if choice == "eevee":
+        if "BLENDER_EEVEE_NEXT" in avail:
+            scene.render.engine = "BLENDER_EEVEE_NEXT"
+            is_wb = False
+        elif "BLENDER_EEVEE" in avail:
+            scene.render.engine = "BLENDER_EEVEE"
+            is_wb = False
+        else:
+            log("WARN: Eevee unavailable; falling back to BLENDER_WORKBENCH.")
+            scene.render.engine = "BLENDER_WORKBENCH"
+    else:
+        scene.render.engine = "BLENDER_WORKBENCH"
+
+    if is_wb:
+        _apply_workbench_shading(scene)
+    elif hasattr(scene, "eevee"):
+        for attr, val in (("taa_render_samples", 10), ("use_raytracing", False), ("use_gtao", False)):
+            if hasattr(scene.eevee, attr):
+                try:
+                    setattr(scene.eevee, attr, val)
+                except Exception:
+                    pass
+
+    log(f"Engine={scene.render.engine} | Res={w}x{h}@{effective_pct}% (manifest_scale={manifest_scale}) | Format={fmt}")
+    return is_wb, ext
+
+
+def _synth_mouth_flags(text: str, speaker: str, n_frames: int, fps: int) -> tuple[list[bool], list[float]]:
+    if speaker == "NARRATOR" or not text.strip():
+        return [False] * n_frames, [0.0] * n_frames
+    clean = text.strip()
+    words = clean.split()
+    flags, energies = [], []
+    for i in range(n_frames):
+        t = i / float(max(1, fps))
+        pos = (i / float(max(1, n_frames))) * max(1, len(words))
+        word = words[min(len(words) - 1, int(pos))]
+        pause = (pos - int(pos)) > 0.86 or word.endswith((",", ".", "!", "?", "—", "..."))
+        pulse = 0.5 + 0.5 * math.sin(t * 17.5)
+        is_open = (not pause) and pulse > 0.34
+        flags.append(is_open)
+        energies.append(0.35 + 0.65 * pulse if is_open else 0.0)
+    return flags, energies
+
+
+def _render_frame_with_fallback(scene, lights: dict, mood: str, is_wb: bool, out_path: Path) -> bool:
+    scene.render.filepath = str(out_path)
+    try:
+        bpy.ops.render.render(write_still=True)
+        return is_wb
+    except Exception as exc:
+        if is_wb:
+            raise
+        log(f"WARN: Eevee failed ({exc}); switching to BLENDER_WORKBENCH for remaining frames.")
+        scene.render.engine = "BLENDER_WORKBENCH"
+        if hasattr(scene.render, "use_freestyle"):
+            try:
+                scene.render.use_freestyle = False
+            except Exception:
+                pass
+        _apply_workbench_shading(scene)
+        apply_mood(scene, lights, mood, True)
+        scene.render.filepath = str(out_path)
+        bpy.ops.render.render(write_still=True)
+        return True
+
+
+def parse_cli_args(argv: list[str]):
+    raw = argv[argv.index("--") + 1:] if "--" in argv else []
+    p = argparse.ArgumentParser(description="Headless Blender episode renderer", add_help=False)
+    p.add_argument("manifest", nargs="?", default="build/manifest.json")
+    p.add_argument("--engine", default=None)
+    p.add_argument("--width", type=int, default=None)
+    p.add_argument("--height", type=int, default=None)
+    p.add_argument("--scale", type=int, default=None)
+    p.add_argument("--fps", type=int, default=None)
+    p.add_argument("--format", dest="img_format", default=None)
+    p.add_argument("--textures-dir", default=None)
+    p.add_argument("--use-textures", action="store_true")
+    args, unknown = p.parse_known_args(raw)
+    if unknown:
+        log(f"WARN: Ignoring unrecognized CLI options: {unknown}")
+    return args
+
+
+def _shot_frame_count(shot: dict) -> int:
+    if shot.get("num_frames") is not None:
+        return safe_int(shot.get("num_frames"), 1, 1)
+    if shot.get("frames") is not None:
+        return safe_int(shot.get("frames"), 1, 1)
+    if shot.get("start_frame") is not None and shot.get("end_frame") is not None:
+        sf = safe_int(shot.get("start_frame"), 1, 1)
+        ef = safe_int(shot.get("end_frame"), sf, sf)
+        return max(1, ef - sf + 1)
+    return 1
+
+
+def main() -> None:
+    global _TEX_DIR, _USE_TEXTURES
+
+    args = parse_cli_args(sys.argv)
+    manifest_path = Path(args.manifest).resolve()
+    if not manifest_path.is_file():
+        raise SystemExit(f"ERROR: Manifest file not found: {manifest_path}")
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise SystemExit("ERROR: Manifest JSON root must be an object.")
+    shots = manifest.get("shots")
+    if not isinstance(shots, list) or not shots:
+        raise SystemExit(f"ERROR: Manifest {manifest_path} contains zero shots.")
+
+    tex_raw = args.textures_dir or manifest.get("textures_dir")
+    _TEX_DIR = Path(str(tex_raw)) if (tex_raw and Path(str(tex_raw)).exists()) else None
+    _USE_TEXTURES = bool(args.use_textures or manifest.get("use_textures", False)) and (_TEX_DIR is not None)
+
+    t0 = time.time()
+    clear_scene()
+    scene = bpy.context.scene
+
+    engine_choice = args.engine or manifest.get("engine", "workbench")
+    width = safe_int(args.width if args.width is not None else manifest.get("width", 1280), 1280, 64, 7680)
+    height = safe_int(args.height if args.height is not None else manifest.get("height", 720), 720, 64, 4320)
+    manifest_scale = safe_int(manifest.get("scale", 100), 100, 25, 100)
+    img_format = args.img_format or manifest.get("format", "PNG")
+    is_wb, ext = configure_render(scene, engine_choice, width, height, manifest_scale, args.scale, img_format)
+
+    base_frames_dir = Path(str(manifest.get("frames_dir") or (manifest_path.parent / "frames")))
+    base_frames_dir.mkdir(parents=True, exist_ok=True)
+
+    cam_data = bpy.data.cameras.new("MainCam")
     cam_data.clip_start = 0.1
-    cam_data.clip_end = 60.0
-    cam_obj = bpy.data.objects.new("Cam", cam_data)
+    cam_data.clip_end = 160.0
+    cam_obj = bpy.data.objects.new("MainCam", cam_data)
     scene.collection.objects.link(cam_obj)
     scene.camera = cam_obj
 
-    print(f"BLENDER_READY version={bpy.app.version_string} engine={scene.render.engine} res={rw}x{rh}@{fps}", flush=True)
+    lights = setup_lights_and_world(scene)
 
-    rooms = {
-        "classroom_wide": new_collection("room_classroom"),
-        "hallway": new_collection("room_hallway"),
-    }
-    build_classroom(rooms["classroom_wide"])
-    build_hallway(rooms["hallway"])
+    needed_rooms = {resolve_room_key(sh.get("room")) for sh in shots if isinstance(sh, dict)} or {"city_street"}
+    room_cols = {}
+    for rk in sorted(needed_rooms):
+        log(f"Building 3D set: {rk}")
+        room_cols[rk] = ROOM_BUILDERS[rk]()
+        set_collection_visible(room_cols[rk], False)
 
-    rigs = {}
-    for cid, style in job["cast_styles"].items():
-        if cid == "NARRATOR":
+    char_rigs = {}
+    for sh in shots:
+        if not isinstance(sh, dict) or not isinstance(sh.get("cast"), list):
             continue
-        rigs[cid] = build_character(cid, style, new_collection(f"char_{cid}"))
-
-    for s_info in job["shots"]:
-        idx = int(s_info["idx"])
-        room_name = s_info["room"] if s_info["room"] in rooms else "classroom_wide"
-        speaker = s_info["speaker"].upper()
-        cast = s_info["cast"]
-        mouth_levels = s_info["mouth_levels"]
-        frames_dir = Path(s_info["frames_dir"])
-        frames_dir.mkdir(parents=True, exist_ok=True)
-        total_frames = len(mouth_levels)
-
-        for rname, rcol in rooms.items():
-            set_col_vis(rcol, rname == room_name)
-        world.color = hex_lin(0x26303D if room_name == "hallway" else 0x3B4450)
-
-        for rig in rigs.values():
-            set_col_vis(rig["col"], False)
-
-        active_cast = []
-        for c_idx, member in enumerate(cast):
-            cid = member.get("id", "").upper()
-            if cid in rigs:
-                set_col_vis(rigs[cid]["col"], True)
-                active_cast.append((cid, rigs[cid], member, 1.3 + c_idx * 1.15))
-
-        for f_idx in range(total_frames):
-            t = f_idx / float(fps)
-            prog = f_idx / float(max(1, total_frames - 1))
-            ml = float(mouth_levels[f_idx])
-
-            for cid, rig, member, bphase in active_cast:
-                apply_character(rig, member, cid == speaker, t, ml, bphase)
-
-            c_pos, c_tgt = compute_camera(room_name, idx, speaker, cast, prog)
-            cam_obj.location = Vector(c_pos)
-            direction = Vector(c_tgt) - cam_obj.location
-            cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
-
-            scene.render.filepath = str(frames_dir / f"f_{f_idx:05d}")
-            bpy.ops.render.render(write_still=True)
-
-        print(f"SHOT_DONE {idx} {total_frames}", flush=True)
-
-
-if __name__ == "__main__":
-    main()
-'''
-
-
-# ---------- UTILITIES ----------
-def log(msg: str):
-    """Print immediately so GitHub Actions shows live progress."""
-    print(msg, flush=True)
-
-
-def check_deps(need_blender: bool):
-    if not shutil.which("ffmpeg"):
-        sys.exit("ERROR: ffmpeg not found on PATH. Install FFmpeg and restart.")
-    if need_blender and not shutil.which("blender"):
-        sys.exit("ERROR: blender not found on PATH. Install Blender (e.g. apt install blender).")
-
-
-def load_font(size: int):
-    candidates = [
-        "C:/Windows/Fonts/segoeuib.ttf",
-        "C:/Windows/Fonts/arialbd.ttf",
-        "C:/Windows/Fonts/arial.ttf",
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-    ]
-    for path in candidates:
-        if os.path.exists(path):
-            return ImageFont.truetype(path, size)
-    return ImageFont.load_default()
-
-
-def normalize_shot(shot: dict) -> dict:
-    """Accept varied story JSON schemas cleanly without crashing."""
-    raw_room = str(shot.get("room") or "classroom_wide").strip().lower()
-    room = "hallway" if any(k in raw_room for k in ("hall", "corridor", "locker")) else "classroom_wide"
-    speaker = str(shot.get("speaker") or "NARRATOR").strip().upper()
-    text = re.sub(r"[\x00-\x1f\x7f]+", " ", str(shot.get("text") or "")).strip()
-
-    if "cast" in shot and isinstance(shot["cast"], list):
-        raw_cast = shot["cast"]
-    elif speaker in ("MIA", "LEO"):
-        raw_cast = [{"id": speaker}]
-    else:
-        raw_cast = []
-
-    cast = []
-    for member in raw_cast:
-        if not isinstance(member, dict):
-            continue
-        cid = str(member.get("id") or "").strip().upper()
-        if cid not in ("MIA", "LEO"):
-            continue
-        default_pose = "stand" if room == "hallway" else "sit"
-        pose = str(member.get("pose") or default_pose).strip().lower()
-        if pose not in ("sit", "stand"):
-            pose = default_pose
-
-        default_slot = (
-            ("left_seat" if cid == "MIA" else "right_seat")
-            if pose == "sit"
-            else ("left_stand" if cid == "MIA" else "right_stand")
-        )
-        slot = str(member.get("slot") or default_slot).strip().lower()
-        if slot not in ("left_seat", "right_seat", "left_stand", "center_stand", "right_stand"):
-            slot = default_slot
-
-        raw_eyes = str(member.get("eyes") or "open").strip().lower()
-        if raw_eyes in ("happy", "smile", "excited", "cheerful", "laugh", "proud"):
-            eyes = "happy"
-        elif raw_eyes in ("worried", "sad", "nervous", "scared", "anxious", "surprised", "upset", "shocked"):
-            eyes = "worried"
-        else:
-            eyes = "open"
-
-        cast.append({"id": cid, "slot": slot, "pose": pose, "eyes": eyes})
-
-    return {"room": room, "speaker": speaker, "text": text, "cast": cast}
-
-
-# ---------- STORY GENERATION ----------
-def build_demo_story(quick_test: bool) -> dict:
-    full_shots = [
-        {"room": "classroom_wide", "speaker": "NARRATOR", "text": "Room Seven was always quiet before the first bell, except for the squeak of desk chair four.", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "worried"}]},
-        {"room": "classroom_wide", "speaker": "MIA", "text": "Okay, breathe. First day in a new school. Just sit near the window and don't trip on your own backpack.", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "worried"}]},
-        {"room": "hallway", "speaker": "LEO", "text": "Wait, I definitely grabbed the wrong locker schedule. Room Seven... left door, right door?", "cast": [{"id": "LEO", "slot": "center_stand", "pose": "stand", "eyes": "worried"}]},
-        {"room": "classroom_wide", "speaker": "LEO", "text": "Hey! Is anyone sitting here, or is this seat officially reserved for someone invisible?", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "open"}, {"id": "LEO", "slot": "right_seat", "pose": "sit", "eyes": "happy"}]},
-        {"room": "classroom_wide", "speaker": "MIA", "text": "Unless my backpack counts as a transfer student, it's all yours.", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "happy"}, {"id": "LEO", "slot": "right_seat", "pose": "sit", "eyes": "happy"}]},
-        {"room": "classroom_wide", "speaker": "LEO", "text": "Cool! Also, did you notice the folded blue note taped under your desk tray?", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "open"}, {"id": "LEO", "slot": "right_seat", "pose": "sit", "eyes": "open"}]},
-        {"room": "hallway", "speaker": "MIA", "text": "Check locker twelve right after the bell. Whoever wrote this drew a tiny map of the courtyard.", "cast": [{"id": "MIA", "slot": "left_stand", "pose": "stand", "eyes": "worried"}, {"id": "LEO", "slot": "right_stand", "pose": "stand", "eyes": "open"}]},
-        {"room": "hallway", "speaker": "LEO", "text": "First day here and we already unlocked a side quest. Best Monday ever.", "cast": [{"id": "MIA", "slot": "left_stand", "pose": "stand", "eyes": "happy"}, {"id": "LEO", "slot": "right_stand", "pose": "stand", "eyes": "happy"}]},
-        {"room": "classroom_wide", "speaker": "NARRATOR", "text": "And that was how a very awkward Monday turned into the weirdest treasure hunt the school had ever seen.", "cast": [{"id": "MIA", "slot": "left_seat", "pose": "sit", "eyes": "happy"}, {"id": "LEO", "slot": "right_seat", "pose": "sit", "eyes": "happy"}]},
-    ]
-    if quick_test:
-        return {"title": "Save Me a Seat 3D (Smoke Test)", "shots": full_shots[:4]}
-    return {"title": "Save Me a Seat 3D (Demo)", "shots": full_shots}
-
-
-def generate_long_story_with_gemini(topic: str, target_min: float, target_max: float) -> dict:
-    """Generates a 4-act 10-12 minute episode (~1,500-1,850 spoken words) via Gemini API."""
-    from google import genai
-    from pydantic import BaseModel, Field
-
-    class CastMember(BaseModel):
-        id: str = Field(description="MIA or LEO")
-        slot: str = Field(description="left_seat, right_seat, left_stand, center_stand, or right_stand")
-        pose: str = Field(description="sit or stand")
-        eyes: str = Field(description="open, worried, or happy")
-
-    class Shot(BaseModel):
-        room: str = Field(description="classroom_wide or hallway")
-        speaker: str = Field(description="MIA, LEO, or NARRATOR")
-        text: str = Field(description="Natural spoken line, 1-2 sentences (14-28 words).")
-        cast: list[CastMember]
-
-    class ActScript(BaseModel):
-        shots: list[Shot]
-
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        sys.exit("ERROR: Set GEMINI_API_KEY environment variable first (or use --mode file / demo).")
-
-    client = genai.Client(api_key=api_key)
-    model_id = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
-    target_words = int(((target_min + target_max) / 2) * 150)
-    words_per_act = max(250, target_words // 4)
-
-    acts = [
-        ("Act 1: Hook & Setup", "Introduce the problem fast in the first 30 seconds and raise a clear mystery or goal."),
-        ("Act 2: Rising Complications", "Mia and Leo try solving it, run into a funny setback, and uncover a surprising clue."),
-        ("Act 3: Midpoint Twist", "Everything they assumed flips upside down and the stakes rise."),
-        ("Act 4: Climax & Warm Ending", "Resolve the mystery cleanly with a satisfying payoff and a quick closing beat."),
-    ]
-    all_shots = []
-    recap = ""
-    for act_name, act_goal in acts:
-        log(f"Writing {act_name} (~{words_per_act} words) with {model_id}...")
-        prompt = (
-            f"Write {act_name} of a fun, wholesome, original school-story YouTube episode titled around: '{topic}'.\n"
-            f"Goal for this act: {act_goal}\n"
-            f"Target spoken length for THIS ACT: roughly {words_per_act} words across 22-30 shots.\n"
-            f"Previous act recap: {recap or 'None (this is the opening).'}\n"
-            "Rules: Use only characters MIA and LEO (plus NARRATOR). Keep dialogue punchy and varied. "
-            "Use 'classroom_wide' with seated slots (left_seat/right_seat, pose='sit') OR 'hallway' with "
-            "standing slots (left_stand/center_stand/right_stand, pose='stand'). Never repeat the same room for more than 6 shots straight."
-        )
-        interaction = client.interactions.create(
-            model=model_id,
-            input=prompt,
-            response_format={
-                "type": "text",
-                "mime_type": "application/json",
-                "schema": ActScript.model_json_schema(),
-            },
-        )
-        act = ActScript.model_validate_json(interaction.output_text)
-        act_dicts = [s.model_dump() for s in act.shots]
-        all_shots.extend(act_dicts)
-        recap = " ".join(s["text"] for s in act_dicts[-4:])
-
-    story = {"title": topic, "shots": all_shots}
-    out_json = BUILD_DIR / "story.json"
-    out_json.write_text(json.dumps(story, indent=2), encoding="utf-8")
-    log(f"Saved {len(all_shots)} shots to {out_json}.")
-    return story
-
-
-# ---------- TTS + AUDIO ANALYSIS ----------
-_KOKORO_PIPELINE = None
-
-
-def _get_kokoro_pipeline():
-    global _KOKORO_PIPELINE
-    if _KOKORO_PIPELINE is not None:
-        return _KOKORO_PIPELINE
-
-    import torch
-
-    # Fallback shim if a torch build omits torch.jit.script (required by curated_transformers on import).
-    if not hasattr(torch.jit, "script"):
-        log(f"  [TTS] torch {torch.__version__} lacks torch.jit.script; applying no-op shim.")
-        def _jit_script_noop(obj=None, *args, **kwargs):
-            return (lambda fn: fn) if obj is None else obj
-        torch.jit.script = _jit_script_noop
-
-    from kokoro import KPipeline
-
-    _KOKORO_PIPELINE = KPipeline(lang_code="a")
-    return _KOKORO_PIPELINE
-
-
-def _kokoro_save_wav(text: str, voice: str, out_wav: Path, pad_sec: float = GAP_SEC) -> float:
-    import soundfile as sf
-
-    pipeline = _get_kokoro_pipeline()
-    chunks = []
-    for _, _, audio in pipeline(text, voice=voice, speed=1.0):
-        if audio is None:
-            continue
-        if hasattr(audio, "detach"):
-            audio = audio.detach().cpu().numpy()
-        elif hasattr(audio, "cpu"):
-            audio = audio.cpu().numpy()
-        chunks.append(np.asarray(audio, dtype=np.float32).reshape(-1))
-    if not chunks:
-        raise RuntimeError(f"Kokoro returned no audio for voice={voice!r}: {text}")
-
-    raw_wav = out_wav.with_suffix(".raw.wav")
-    sf.write(str(raw_wav), np.concatenate(chunks), 24000, format="WAV")
-    return _normalize_audio_to_wav(raw_wav, out_wav, pad_sec=pad_sec)
-
-
-def _write_silence_wav(wav_path: Path, seconds: float = 1.0) -> float:
-    silence = np.zeros(max(1, int(round(SR * seconds))), dtype=np.int16)
-    with wave.open(str(wav_path), "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(SR)
-        wf.writeframes(silence.tobytes())
-    return len(silence) / float(SR)
-
-
-def _normalize_audio_to_wav(raw_audio: Path, wav_path: Path, pad_sec: float = GAP_SEC) -> float:
-    cmd = [
-        "ffmpeg", "-y", "-v", "error", "-i", str(raw_audio),
-        "-af", f"apad=pad_dur={pad_sec}",
-        "-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le",
-        str(wav_path),
-    ]
-    subprocess.run(cmd, check=True)
-    raw_audio.unlink(missing_ok=True)
-    with wave.open(str(wav_path), "rb") as wf:
-        return wf.getnframes() / float(wf.getframerate())
-
-
-def run_voice_test(narrator_voice: str = ""):
-    vt_dir = OUT_DIR / "voice_tests"
-    vt_dir.mkdir(parents=True, exist_ok=True)
-    for old in vt_dir.iterdir():
-        if old.is_file():
-            old.unlink()
-
-    candidates = [
-        ("mia_af_heart", "af_heart", "Okay, breathe. First day in Room Seven. Just sit by the window and act normal."),
-        ("leo_am_fenrir", "am_fenrir", "Hey! Is anyone sitting here, or is that chair reserved for someone invisible?"),
-    ]
-    narr_list = []
-    if narrator_voice:
-        narr_list.append(narrator_voice)
-    for v in ("bm_george", "am_michael", "am_adam", "am_puck"):
-        if v not in narr_list:
-            narr_list.append(v)
-
-    for v in narr_list:
-        candidates.append((f"narrator_{v}", v, "Room Seven was quiet before the first bell, except for the note taped under desk four."))
-
-    reel_wavs = []
-    log(f"Generating {len(candidates)} Kokoro voice audition samples in {vt_dir}...")
-    for label, voice, line in candidates:
-        wav_p = vt_dir / f"{label}.wav"
-        mp3_p = vt_dir / f"{label}.mp3"
-        try:
-            dur = _kokoro_save_wav(line, voice, wav_p, pad_sec=0.45)
-            subprocess.run(
-                ["ffmpeg", "-y", "-v", "error", "-i", str(wav_p), "-c:a", "libmp3lame", "-b:a", "128k", str(mp3_p)],
-                check=True,
-            )
-            log(f"  OK {label} ({voice}): {dur:.1f}s -> {mp3_p.name}")
-            reel_wavs.append(wav_p)
-        except Exception as exc:
-            wav_p.unlink(missing_ok=True)
-            log(f"  [voice_test] Skipped {label} ({voice}): {exc}")
-
-    if not reel_wavs:
-        raise RuntimeError("No Kokoro voice audition samples could be generated.")
-
-    list_file = vt_dir / "_reel.txt"
-    list_file.write_text(
-        "\n".join(f"file '{p.name}'" for p in reel_wavs),
-        encoding="utf-8",
-    )
-    reel_mp3 = vt_dir / "audition_reel.mp3"
-    subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", list_file.name, "-c:a", "libmp3lame", "-b:a", "128k", reel_mp3.name],
-        cwd=str(vt_dir),
-        check=True,
-    )
-    list_file.unlink(missing_ok=True)
-    for wp in reel_wavs:
-        wp.unlink(missing_ok=True)
-    log(f"DONE -> {len(reel_wavs)} samples + {reel_mp3.name} saved in {vt_dir}")
-
-
-async def _edge_save_async(text: str, voice: str, out_path: Path):
-    import edge_tts
-
-    comm = edge_tts.Communicate(text=text, voice=voice)
-    await asyncio.wait_for(comm.save(str(out_path)), timeout=EDGE_TIMEOUT_SEC)
-
-
-def _try_gtts(text: str, raw_mp3: Path) -> bool:
-    try:
-        from gtts import gTTS
-    except ImportError:
-        return False
-    try:
-        gTTS(text=text, lang="en").save(str(raw_mp3))
-        return raw_mp3.exists() and raw_mp3.stat().st_size > 200
-    except Exception as exc:
-        log(f"  [TTS] gTTS backup failed: {exc}")
-        return False
-
-
-def _try_espeak(text: str, raw_wav: Path) -> bool:
-    for bin_name in ("espeak-ng", "espeak"):
-        exe = shutil.which(bin_name)
-        if exe:
-            try:
-                subprocess.run([exe, "-s", "160", "-w", str(raw_wav), text], check=True)
-                return raw_wav.exists() and raw_wav.stat().st_size > 200
-            except Exception as exc:
-                log(f"  [TTS] {bin_name} backup failed: {exc}")
-    return False
-
-
-def synthesize_line(text: str, speaker: str, wav_path: Path, tts_engine: str, narrator_voice: str = "") -> float:
-    style = CAST_STYLE.get(speaker.upper(), CAST_STYLE["NARRATOR"])
-    raw_mp3 = wav_path.with_suffix(".mp3")
-    raw_wav = wav_path.with_suffix(".raw.wav")
-    text = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text or "")).strip()
-
-    if not text:
-        return _write_silence_wav(wav_path, 1.5)
-    if not re.search(r"[A-Za-z0-9]", text):
-        return _write_silence_wav(wav_path, 0.7)
-
-    if tts_engine == "kokoro":
-        voice = narrator_voice if (narrator_voice and speaker.upper() == "NARRATOR") else style["kokoro_voice"]
-        return _kokoro_save_wav(text, voice, wav_path, pad_sec=GAP_SEC)
-
-    if tts_engine == "gtts":
-        if _try_gtts(text, raw_mp3):
-            return _normalize_audio_to_wav(raw_mp3, wav_path)
-        raise RuntimeError("gTTS failed or is not installed (run: pip install gtts).")
-
-    if tts_engine == "espeak":
-        if _try_espeak(text, raw_wav):
-            return _normalize_audio_to_wav(raw_wav, wav_path)
-        raise RuntimeError("espeak-ng/espeak is not installed.")
-
-    voices = style.get("edge_voices") or [style["edge_voice"]]
-    plan = [voices[0], voices[0]] + voices[1:5]
-    waits = [1.5, 3.0, 4.0, 6.0, 8.0, 0.0]
-    last_err = None
-    for idx, voice in enumerate(plan):
-        raw_mp3.unlink(missing_ok=True)
-        try:
-            asyncio.run(_edge_save_async(text, voice, raw_mp3))
-            if raw_mp3.exists() and raw_mp3.stat().st_size > 200:
-                return _normalize_audio_to_wav(raw_mp3, wav_path)
-            raise RuntimeError("Empty audio returned by edge-tts.")
-        except Exception as exc:
-            last_err = exc
-            if idx < len(plan) - 1:
-                delay = waits[idx] + random.uniform(0.2, 0.8)
-                log(f"  [TTS] {voice} failed ({type(exc).__name__}). Retrying in {delay:.1f}s...")
-                time.sleep(delay)
-
-    if _try_gtts(text, raw_mp3):
-        log("  [TTS] Edge blocked; using gTTS backup voice.")
-        return _normalize_audio_to_wav(raw_mp3, wav_path)
-    if _try_espeak(text, raw_wav):
-        log("  [TTS] Edge blocked; using espeak backup voice.")
-        return _normalize_audio_to_wav(raw_wav, wav_path)
-
-    raise RuntimeError(
-        f"All Edge TTS attempts failed ({last_err}). Re-run later or use --tts gtts / espeak / kokoro."
-    )
-
-
-def _generate_synth_bed(bed_wav: Path, duration_sec: float):
-    """Creates a gentle, warm ambient drone pad WAV so episodes have a soft music bed."""
-    dur = max(2.0, float(duration_sec))
-    n = int(round(SR * dur))
-    t = np.arange(n, dtype=np.float32) / float(SR)
-    lfo = 0.72 + 0.28 * np.sin(2.0 * math.pi * 0.09 * t)
-    pad = (
-        0.42 * np.sin(2.0 * math.pi * 130.81 * t)
-        + 0.26 * np.sin(2.0 * math.pi * 196.00 * t)
-        + 0.20 * np.sin(2.0 * math.pi * 246.94 * t)
-        + 0.12 * np.sin(2.0 * math.pi * 293.66 * t)
-    ) * lfo * 0.032
-
-    fade_n = min(n // 4, int(SR * 2.0))
-    if fade_n > 0:
-        env = np.linspace(0.0, 1.0, fade_n, dtype=np.float32)
-        pad[:fade_n] *= env
-        pad[-fade_n:] *= env[::-1]
-
-    pcm = np.clip(pad * 32767.0, -32767, 32767).astype(np.int16)
-    with wave.open(str(bed_wav), "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(SR)
-        wf.writeframes(pcm.tobytes())
-
-
-def mix_background_music(video_in: Path, video_out: Path, total_sec: float):
-    """Mixes a track from music/ (or soft synth drone fallback) underneath dialogue."""
-    music_files = []
-    if MUSIC_DIR.is_dir():
-        for ext in ("*.mp3", "*.wav", "*.m4a", "*.ogg", "*.flac"):
-            music_files.extend(MUSIC_DIR.glob(ext))
-        music_files = sorted(music_files)
-
-    temp_bed = None
-    try:
-        if music_files:
-            bed_path = music_files[0]
-            log(f"Mixing background track: {bed_path.name}")
-            cmd = [
-                "ffmpeg", "-y", "-v", "error",
-                "-i", str(video_in),
-                "-stream_loop", "-1", "-i", str(bed_path),
-                "-filter_complex", "[1:a]volume=0.09,aresample=44100,aformat=channel_layouts=stereo[bg];[0:a][bg]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]",
-                "-map", "0:v:0", "-map", "[aout]",
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
-                str(video_out),
-            ]
-        else:
-            temp_bed = BUILD_DIR / "_synth_bed.wav"
-            log("No files in music/; generating soft synth ambient bed...")
-            _generate_synth_bed(temp_bed, total_sec + 1.0)
-            cmd = [
-                "ffmpeg", "-y", "-v", "error",
-                "-i", str(video_in),
-                "-i", str(temp_bed),
-                "-filter_complex", "[1:a]aresample=44100,aformat=channel_layouts=stereo[bg];[0:a][bg]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]",
-                "-map", "0:v:0", "-map", "[aout]",
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
-                str(video_out),
-            ]
-        subprocess.run(cmd, check=True)
-        return True
-    except Exception as exc:
-        log(f"  [MUSIC] Skipping music bed due to error: {exc}")
-        return False
-    finally:
-        if temp_bed is not None:
-            temp_bed.unlink(missing_ok=True)
-
-
-def compute_mouth_levels(wav_path: Path, total_frames: int, fps: int) -> list[float]:
-    with wave.open(str(wav_path), "rb") as wf:
-        data = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
-        sr = wf.getframerate()
-
-    rms = np.zeros(total_frames, dtype=np.float32)
-    for i in range(total_frames):
-        s0 = int(i * sr / fps)
-        s1 = min(len(data), int((i + 1) * sr / fps))
-        if s1 > s0:
-            rms[i] = float(np.sqrt(np.mean(data[s0:s1] ** 2)))
-
-    nonzero = rms[rms > 0.005]
-    if len(nonzero) == 0:
-        return [0.0] * total_frames
-
-    floor = float(max(0.015, np.percentile(nonzero, 35) * 0.55))
-    peak = float(max(floor + 0.04, np.percentile(nonzero, 92)))
-    levels = []
-    prev = 0.0
-    for v in rms:
-        raw = 0.0 if v <= floor else min(1.0, (float(v) - floor) / (peak - floor))
-        sm = prev * 0.35 + raw * 0.65
-        levels.append(round(sm, 3))
-        prev = sm
-    return levels
-
-
-def _wrap_by_pixels(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> list[str]:
-    words = text.split()
-    if not words:
-        return []
-    lines = []
-    cur = words[0]
-    for w in words[1:]:
-        candidate = f"{cur} {w}"
-        if draw.textbbox((0, 0), candidate, font=font)[2] <= max_width:
-            cur = candidate
-        else:
-            lines.append(cur)
-            cur = w
-    lines.append(cur)
-    return lines
-
-
-def make_caption_pill(speaker: str, text: str) -> Image.Image:
-    tag_color = CAST_STYLE.get(speaker.upper(), CAST_STYLE["NARRATOR"])["tag_color"]
-    box_w = 1040
-    pad_x = 28
-    max_text_w = box_w - pad_x * 2
-
-    dummy = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-    f_tag = load_font(22)
-    f_txt = load_font(28)
-    lines = _wrap_by_pixels(dummy, text, f_txt, max_text_w)
-    line_step = 34
-    if len(lines) > 3:
-        f_txt = load_font(24)
-        lines = _wrap_by_pixels(dummy, text, f_txt, max_text_w)[:3]
-        line_step = 30
-
-    box_h = 40 + len(lines) * line_step + 16
-    pill_h = max(140, box_h + 16)
-    pill = Image.new("RGBA", (W, pill_h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(pill)
-
-    x0 = (W - box_w) // 2
-    y1 = pill_h - 8
-    y0 = y1 - box_h
-    d.rounded_rectangle([x0, y0, x0 + box_w, y1], radius=20, fill=(18, 22, 30, 215), outline=(255, 255, 255, 45), width=2)
-    d.text((x0 + pad_x, y0 + 10), speaker.upper(), fill=tag_color + (255,), font=f_tag)
-    for idx, line in enumerate(lines):
-        d.text((x0 + pad_x, y0 + 40 + idx * line_step), line, fill=(248, 248, 252, 255), font=f_txt)
-    return pill
-
-
-# ---------- COMPOSITING + ENCODING ----------
-def encode_shot_from_frames(idx: int, shot: dict, frames_dir: Path, total_frames: int, wav_path: Path, out_mp4: Path, fps: int):
-    speaker = shot.get("speaker", "NARRATOR").upper()
-    caption_pill = make_caption_pill(speaker, shot.get("text", ""))
-    pill_y = H - caption_pill.height - 8
-    vf_args = ["-vf", "fps=24"] if fps == 12 else []
-
-    enc = subprocess.Popen(
-        [
-            "ffmpeg", "-y", "-v", "error",
-            "-f", "rawvideo", "-vcodec", "rawvideo",
-            "-s", f"{W}x{H}", "-pix_fmt", "rgb24", "-r", str(fps),
-            "-i", "-",
-            "-i", str(wav_path),
-            *vf_args,
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "128k", "-ar", str(SR), "-ac", "2",
-            "-shortest",
-            str(out_mp4),
-        ],
-        stdin=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-
-    try:
-        for f_idx in range(total_frames):
-            jpg = frames_dir / f"f_{f_idx:05d}.jpg"
-            if not jpg.exists():
-                jpg = frames_dir / f"f_{f_idx:05d}.jpeg"
-            if not jpg.exists():
-                raise FileNotFoundError(f"Missing rendered frame: {frames_dir}/f_{f_idx:05d}.jpg")
-            img = Image.open(jpg).convert("RGB")
-            if img.size != (W, H):
-                img = img.resize((W, H), Image.Resampling.BILINEAR)
-            img.paste(caption_pill, (0, pill_y), caption_pill)
-            enc.stdin.write(img.tobytes())
-        enc.stdin.close()
-    except BrokenPipeError:
-        pass
-
-    enc_err = enc.stderr.read().decode("utf-8", errors="replace").strip()
-    enc.stderr.close()
-    if enc.wait() != 0:
-        raise RuntimeError(f"FFmpeg encode failed on shot {idx}: {enc_err}")
-
-
-def render_with_blender(shots, wavs, durs, rw, rh, fps, engine, keep_temp) -> list[Path]:
-    worker_py = BUILD_DIR / "_blender_worker.py"
-    job_json = BUILD_DIR / "_blender_job.json"
-    blender_log = BUILD_DIR / "blender_render.log"
-    worker_py.write_text(BLENDER_WORKER_PY, encoding="utf-8")
-
-    job_shots = []
-    frame_dirs = {}
-    shot_mp4s = [None] * len(shots)
-
-    for i, (shot, wp, dur) in enumerate(zip(shots, wavs, durs)):
-        total_frames = max(1, math.ceil(dur * fps))
-        fdir = BUILD_DIR / f"frames_{i:03d}"
-        if fdir.exists():
-            shutil.rmtree(fdir)
-        frame_dirs[i] = fdir
-        job_shots.append({
-            "idx": i,
-            "room": shot["room"],
-            "speaker": shot["speaker"],
-            "cast": shot["cast"],
-            "mouth_levels": compute_mouth_levels(wp, total_frames, fps),
-            "frames_dir": str(fdir),
-        })
-
-    job_json.write_text(
-        json.dumps({
-            "engine": engine,
-            "width": rw,
-            "height": rh,
-            "fps": fps,
-            "cast_styles": CAST_STYLE,
-            "shots": job_shots,
-        }),
-        encoding="utf-8",
-    )
-
-    blender_cmd = ["blender", "-b", "--factory-startup", "--python", str(worker_py), "--", str(job_json)]
-    if engine in ("workbench", "eevee") and not os.environ.get("DISPLAY") and shutil.which("xvfb-run"):
-        cmd = ["xvfb-run", "-a", "--server-args=-screen 0 1280x720x24"] + blender_cmd
-        log("Starting headless Blender under xvfb-run virtual display...")
-    else:
-        cmd = blender_cmd
-        log("Starting headless Blender...")
-
-    t0_all = time.time()
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        bufsize=1,
-    )
-
-    tail_lines = []
-    with blender_log.open("w", encoding="utf-8") as lf:
-        for raw_line in proc.stdout:
-            lf.write(raw_line)
-            line = raw_line.rstrip("\r\n")
-            if not line:
+        for m in sh["cast"]:
+            if not isinstance(m, dict):
                 continue
-            tail_lines.append(line)
-            if len(tail_lines) > 40:
-                tail_lines.pop(0)
+            cid = resolve_char_id(m.get("id"))
+            var = str(m.get("variant") or "").lower().strip()
+            key = f"{cid}_{var}" if var else cid
+            if key not in char_rigs:
+                log(f"Building locked 3D rig: {key}")
+                char_rigs[key] = build_character_rig(key, cid, var)
+                set_collection_visible(char_rigs[key]["col"], False)
 
-            if line.startswith("BLENDER_READY"):
-                log(f"  {line}")
-            elif line.startswith("SHOT_DONE "):
-                parts = line.split()
-                idx = int(parts[1])
-                nframes = int(parts[2])
-                mp4 = BUILD_DIR / f"shot_{idx:03d}.mp4"
-                out_fps_note = f"{fps}fps -> 24fps" if fps == 12 else f"{fps}fps"
-                log(f"Encoding shot {idx + 1}/{len(shots)} ({nframes} frames @ {out_fps_note})...")
-                encode_shot_from_frames(idx, shots[idx], frame_dirs[idx], nframes, wavs[idx], mp4, fps)
-                shot_mp4s[idx] = mp4
-                if not keep_temp:
-                    shutil.rmtree(frame_dirs[idx], ignore_errors=True)
-                log(f"  Shot {idx + 1}/{len(shots)} done ({time.time() - t0_all:.1f}s elapsed)")
-            elif any(k in line for k in ("Error", "ERROR", "Traceback", "Unable to open a display", "Exception")):
-                log(f"  [blender] {line}")
+    render_fps = safe_int(args.fps if args.fps is not None else manifest.get("render_fps", 12), 12, 1, 120)
+    log(f"Rendering {len(shots)} shots at {render_fps} fps -> {base_frames_dir}")
 
-    rc = proc.wait()
-    if rc != 0:
-        hint = ""
-        joined = "\n".join(tail_lines)
-        if any(k in joined for k in ("Unable to open a display", "OpenGL", "EGL", "GLEW", "GLX")):
-            hint = (
-                "\nHINT: Workbench/EEVEE needs OpenGL/EGL on headless Linux. "
-                "Ensure `xvfb libegl1 libgl1 libgl1-mesa-dri` are installed, or pass `--engine cycles`."
+    active_room = None
+    total_frames = 0
+    next_flat_idx = 1
+
+    for s_idx, sh in enumerate(shots):
+        if not isinstance(sh, dict):
+            continue
+        st0 = time.time()
+        rk = resolve_room_key(sh.get("room"))
+        if active_room != rk:
+            if active_room is not None:
+                set_collection_visible(room_cols[active_room], False)
+            set_collection_visible(room_cols[rk], True)
+            active_room = rk
+
+        mood = str(sh.get("mood") or "storm").lower().strip()
+        apply_mood(scene, lights, mood, is_wb)
+
+        for rig in char_rigs.values():
+            set_collection_visible(rig["col"], False)
+
+        cast_entries = [m for m in (sh.get("cast") or []) if isinstance(m, dict)]
+        raw_spk = str(sh.get("speaker") or "NARRATOR").strip()
+        speaker = resolve_char_id(raw_spk) if raw_spk.upper() != "NARRATOR" else "NARRATOR"
+
+        active_rigs, focus_pts = [], []
+        speaker_focus = None
+        for c_idx, m in enumerate(cast_entries):
+            cid = resolve_char_id(m.get("id"))
+            var = str(m.get("variant") or "").lower().strip()
+            key = f"{cid}_{var}" if var else cid
+            if key not in char_rigs:
+                char_rigs[key] = build_character_rig(key, cid, var)
+            rig = char_rigs[key]
+            set_collection_visible(rig["col"], True)
+
+            slot = str(m.get("slot") or "center").lower().strip()
+            pos = resolve_slot_pos(rk, slot)
+            if m.get("rot_z") is not None:
+                rot_z = safe_float(m.get("rot_z"), 0.0)
+            elif slot in ("left", "left_seat", "left_stand"):
+                rot_z = 16.0
+            elif slot in ("right", "right_seat", "right_stand"):
+                rot_z = -16.0
+            else:
+                rot_z = 0.0
+
+            act = str(m.get("action") or m.get("pose") or "idle").lower().strip()
+            face_z = pos[2] + (1.72 if act == "sit" else 1.98) * rig["scale"]
+            if cid == "TITAN":
+                face_z = clamp(pos[2] + 1.98 * rig["scale"], 2.2, 4.4)
+            fpt = (pos[0], pos[1], face_z)
+            focus_pts.append(fpt)
+            if cid == speaker:
+                speaker_focus = fpt
+            active_rigs.append((c_idx, rig, m, pos, rot_z, act))
+
+        if focus_pts:
+            group_pt = (
+                sum(p[0] for p in focus_pts) / len(focus_pts),
+                sum(p[1] for p in focus_pts) / len(focus_pts),
+                sum(p[2] for p in focus_pts) / len(focus_pts),
             )
-        raise RuntimeError(
-            f"Blender exited with code {rc}.{hint}\nLast output lines:\n" + "\n".join(tail_lines[-20:])
-        )
+            focus_pt = speaker_focus or focus_pts[0]
+        else:
+            group_pt = focus_pt = (0.0, 1.5, 2.0)
 
-    missing = [i for i, p in enumerate(shot_mp4s) if p is None]
-    if missing:
-        raise RuntimeError(f"Blender finished without rendering shots: {missing}")
+        n_frames = _shot_frame_count(sh)
+        raw_mf = sh.get("mouth_flags")
+        raw_en = sh.get("energy")
+        if isinstance(raw_mf, list) and raw_mf:
+            mouth_flags = raw_mf
+            energy_vals = raw_en if isinstance(raw_en, list) else []
+        else:
+            mouth_flags, energy_vals = _synth_mouth_flags(str(sh.get("text") or ""), speaker, n_frames, render_fps)
 
-    if not keep_temp:
-        worker_py.unlink(missing_ok=True)
-        job_json.unlink(missing_ok=True)
+        per_shot_dir = Path(str(sh["frames_dir"])) if sh.get("frames_dir") else None
+        if per_shot_dir is not None:
+            per_shot_dir.mkdir(parents=True, exist_ok=True)
+        frame_cursor = safe_int(sh.get("start_frame"), next_flat_idx, 1)
+        cam_preset = str(sh.get("camera") or "wide_push").lower().strip()
 
-    return shot_mp4s
+        for f_idx in range(n_frames):
+            t = f_idx / float(render_fps)
+            u = f_idx / float(max(1, n_frames - 1))
+            mf = bool(mouth_flags[f_idx]) if f_idx < len(mouth_flags) else False
+            ev = safe_float(energy_vals[f_idx], 0.0, 0.0, 2.0) if f_idx < len(energy_vals) else (0.7 if mf else 0.0)
 
+            for c_idx, rig, m, pos, rot_z, act_base in active_rigs:
+                is_spk = rig["char_id"] == speaker
+                act = "talk" if (act_base == "idle" and is_spk and mf) else act_base
+                eyes = str(m.get("eyes") or "open").lower().strip()
+                blink = (((t + 1.1 + c_idx * 0.95) % 3.5) < 0.14) and (not rig["is_glow"])
+                if is_spk and mf:
+                    ms = "shock" if eyes == "shock" else "open"
+                elif eyes == "happy":
+                    ms = "smile"
+                elif eyes == "shock":
+                    ms = "shock"
+                else:
+                    ms = "closed"
+                pose_character(rig, pos, rot_z, act, eyes, ms, t + s_idx * 0.3, ev if is_spk else 0.0, blink)
 
-def concat_shots(shot_paths: list[Path], out_mp4: Path):
-    list_file = BUILD_DIR / "concat.txt"
-    lines = []
-    for p in shot_paths:
-        safe = p.name.replace("'", "'\\''")
-        lines.append(f"file '{safe}'")
-    list_file.write_text("\n".join(lines), encoding="utf-8")
-    subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "concat.txt", "-c", "copy", str(out_mp4)],
-        cwd=str(BUILD_DIR),
-        check=True,
-    )
+            cpos, ctgt, clens, croll = get_camera_pose(cam_preset, u, focus_pt, group_pt, rk)
+            cam_data.lens = clamp(safe_float(clens, 28.0), 10.0, 200.0)
+            point_camera_at(cam_obj, cpos, ctgt, roll_deg=croll)
 
+            out_path = (per_shot_dir / f"{f_idx + 1:04d}.{ext}") if per_shot_dir else (base_frames_dir / f"{frame_cursor:06d}.{ext}")
+            is_wb = _render_frame_with_fallback(scene, lights, mood, is_wb, out_path)
+            if not out_path.is_file() or out_path.stat().st_size == 0:
+                raise RuntimeError(f"Rendered frame is missing or empty: {out_path}")
+            frame_cursor += 1
+            total_frames += 1
 
-def main():
-    parser = argparse.ArgumentParser(description="Automated True 3D (Blender) long-form video builder.")
-    parser.add_argument("--mode", choices=["voice_test", "demo", "file", "auto"], default="demo")
-    parser.add_argument("--tts", choices=["edge", "kokoro", "gtts", "espeak"], default="edge")
-    parser.add_argument("--narrator-voice", type=str, default="", help="Optional Kokoro narrator voice override")
-    parser.add_argument("--no-music", action="store_true", help="Disable background music bed")
-    parser.add_argument("--story", type=str, help="Path to story.json (for --mode file)")
-    parser.add_argument("--topic", type=str, default="The Mystery Note Left in Room 7")
-    parser.add_argument("--target-min", type=float, default=10.0)
-    parser.add_argument("--target-max", type=float, default=12.0)
-    parser.add_argument("--engine", type=str, default="workbench", help="workbench, eevee, or cycles")
-    parser.add_argument("--render-fps", type=int, default=None, help="Alias for --fps (workflow compatibility)")
-    parser.add_argument("--fps", type=int, default=24, help="Frames per second (12 doubled to 24, or 24)")
-    parser.add_argument("--scale", type=float, default=None, help="Render scale %% (1-100) or multiplier (0.5-1.0)")
-    parser.add_argument("--render-scale", type=float, default=1.0, help="3D scale vs 1280x720 (0.5-1.0)")
-    parser.add_argument("--test", action="store_true", help="Quick 4-shot smoke test run")
-    parser.add_argument("--out", type=str, default=str(OUT_DIR / "episode.mp4"))
-    parser.add_argument("--keep-temp", action="store_true")
-    args = parser.parse_args()
+        if per_shot_dir is None:
+            next_flat_idx = max(next_flat_idx, frame_cursor)
+        log(f"  Shot {s_idx + 1}/{len(shots)} [{rk}/{cam_preset}] -> {n_frames} frames in {time.time() - st0:.1f}s")
 
-    t_start = time.time()
-    BUILD_DIR.mkdir(parents=True, exist_ok=True)
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-
-    narrator_voice = args.narrator_voice.strip()
-
-    if args.mode == "voice_test":
-        check_deps(need_blender=False)
-        run_voice_test(narrator_voice)
-        return
-
-    check_deps(need_blender=True)
-
-    eng_raw = args.engine.strip().lower()
-    if "cycle" in eng_raw:
-        engine = "cycles"
-    elif "eevee" in eng_raw:
-        engine = "eevee"
-    else:
-        engine = "workbench"
-
-    fps = max(8, min(60, int(args.render_fps if args.render_fps is not None else args.fps)))
-    if args.scale is not None:
-        scale = float(args.scale) / 100.0 if float(args.scale) > 2.0 else float(args.scale)
-    else:
-        scale = float(args.render_scale)
-    scale = max(0.5, min(1.0, scale))
-    rw = max(320, int(round(W * scale / 2)) * 2)
-    rh = max(180, int(round(H * scale / 2)) * 2)
-
-    if args.mode == "file":
-        if not args.story:
-            sys.exit("ERROR: Pass --story path/to/story.json with --mode file.")
-        story_path = Path(args.story)
-        if not story_path.exists():
-            sys.exit(f"ERROR: Story file not found: {story_path}")
-        story = json.loads(story_path.read_text(encoding="utf-8-sig"))
-    elif args.mode == "auto":
-        story = generate_long_story_with_gemini(args.topic, args.target_min, args.target_max)
-    else:
-        story = build_demo_story(args.test)
-
-    shots = [normalize_shot(s) for s in story["shots"] if isinstance(s, dict) and str(s.get("text", "")).strip()]
-    if not shots:
-        sys.exit("ERROR: Story JSON contained no valid shots with non-empty text.")
-
-    log(f"Synthesizing audio for {len(shots)} shots using {args.tts}...")
-    wavs, durs = [], []
-    for i, shot in enumerate(shots):
-        wp = BUILD_DIR / f"shot_{i:03d}.wav"
-        dur = synthesize_line(shot["text"], shot["speaker"], wp, args.tts, narrator_voice=narrator_voice)
-        wavs.append(wp)
-        durs.append(dur)
-        log(f"  Audio {i + 1}/{len(shots)} ({shot['speaker']}): {dur:.1f}s")
-        if args.tts == "edge" and i < len(shots) - 1:
-            time.sleep(random.uniform(0.25, 0.55))
-
-    total_sec = sum(durs)
-    log(f"Total audio length: {total_sec / 60:.2f} minutes ({total_sec:.1f}s) | Blender ({engine}): {rw}x{rh} -> {W}x{H} @ {fps}fps")
-    if args.mode != "demo" and not args.test and total_sec < args.target_min * 60:
-        log(f"WARNING: Under {args.target_min} min! Add more shots (about ~150 words/min) to hit {args.target_min}-{args.target_max} min.")
-    elif args.mode != "demo" and not args.test and total_sec > args.target_max * 60:
-        log(f"WARNING: Over {args.target_max} min! Trim a few shots if you want to stay under {args.target_max} min.")
-
-    shot_mp4s = render_with_blender(shots, wavs, durs, rw, rh, fps, engine, args.keep_temp)
-
-    out_path = Path(args.out).resolve()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    raw_mp4 = BUILD_DIR / "_joined_no_music.mp4"
-    log("Joining all 3D shots into final MP4...")
-    concat_shots(shot_mp4s, raw_mp4)
-
-    if not args.no_music and mix_background_music(raw_mp4, out_path, total_sec):
-        raw_mp4.unlink(missing_ok=True)
-    else:
-        shutil.move(str(raw_mp4), str(out_path))
-
-    if not out_path.exists() or out_path.stat().st_size == 0:
-        raise RuntimeError(f"Output video missing or empty: {out_path}")
-
-    log(f"DONE -> {out_path} ({total_sec / 60:.2f} min) | elapsed {time.time() - t_start:.1f}s")
-
-    if not args.keep_temp:
-        for p in wavs + shot_mp4s + [BUILD_DIR / "concat.txt"]:
-            p.unlink(missing_ok=True)
+    if total_frames == 0:
+        raise SystemExit("ERROR: Zero frames rendered across all shots.")
+    log(f"DONE: {len(shots)} shots ({total_frames} frames) in {time.time() - t0:.1f}s")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception:
+        log("FATAL: Unhandled exception during Blender render:")
+        traceback.print_exc()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        sys.exit(1)
