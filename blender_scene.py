@@ -378,193 +378,6 @@ def _load_or_make_image(tex_name: str | None, hex_color: str, alpha: float = 1.0
     return img
 
 
-# ---------------------------------------------------------------------------
-# CARTOON FACE DECALS (2D PNG layers on the blocky head)
-# ---------------------------------------------------------------------------
-_FACES_DIR: Path | None = None
-_FACE_DECALS = True
-_FACE_IMG_CACHE: dict[tuple[str, str], "bpy.types.Image | None"] = {}
-
-FACE_EYE_MAP = {
-    "neutral": "eyes_neutral", "open": "eyes_neutral", "happy": "eyes_happy",
-    "worried": "eyes_worried", "sad": "eyes_worried", "shock": "eyes_shocked",
-    "shocked": "eyes_shocked", "angry": "eyes_angry", "smug": "eyes_smug",
-    "blink": "eyes_blink", "closed": "eyes_blink",
-}
-
-
-def _resolve_faces_dir() -> Path | None:
-    cands = []
-    if _FACES_DIR is not None:
-        cands.append(_FACES_DIR)
-    here = Path(__file__).resolve().parent
-    cands += [here / "assets" / "faces", Path.cwd() / "assets" / "faces"]
-    for c in cands:
-        try:
-            if c.is_dir() and any(c.glob("*.png")):
-                return c
-        except OSError:
-            continue
-    return None
-
-
-def _face_image(stem: str, skin_hex: str):
-    """Load a decal PNG and composite it over the character's skin colour.
-
-    Workbench's TEXTURE colour mode ignores image alpha, so a transparent PNG
-    would render as a dark plate. Flattening each layer onto the exact skin
-    colour makes the plate blend into the head with no visible seam.
-
-    Uses only the standard library (Blender ships without numpy) and returns
-    None on any problem so the caller falls back to the 3D face.
-    """
-    if not _FACE_DECALS:
-        return None
-    key = (stem, skin_hex)
-    if key in _FACE_IMG_CACHE:
-        return _FACE_IMG_CACHE[key]
-
-    img = None
-    d = _resolve_faces_dir()
-    fp = (d / f"{stem}.png") if d is not None else None
-    if fp is not None and fp.is_file():
-        src = None
-        try:
-            src = bpy.data.images.load(str(fp), check_existing=False)
-            try:
-                src.alpha_mode = "STRAIGHT"
-            except Exception:
-                pass
-            w, h = int(src.size[0]), int(src.size[1])
-            if w < 2 or h < 2:
-                raise ValueError(f"bad decal size {w}x{h}")
-
-            norm, _ = _normalize_hex(skin_hex)
-            skin = (
-                int(norm[0:2], 16) / 255.0,
-                int(norm[2:4], 16) / 255.0,
-                int(norm[4:6], 16) / 255.0,
-            )
-            buf = array.array("f", bytes(4 * w * h * 4))
-            src.pixels.foreach_get(buf)
-            for i in range(0, len(buf), 4):
-                a = buf[i + 3]
-                if a < 0.999:
-                    ia = 1.0 - a
-                    buf[i] = buf[i] * a + skin[0] * ia
-                    buf[i + 1] = buf[i + 1] * a + skin[1] * ia
-                    buf[i + 2] = buf[i + 2] * a + skin[2] * ia
-                    buf[i + 3] = 1.0
-            img = bpy.data.images.new(f"face_{stem}_{norm}", width=w, height=h, alpha=False)
-            img.pixels.foreach_set(buf)
-            try:
-                img.pack()
-            except Exception:
-                pass
-        except Exception as exc:
-            log(f"WARN: Could not build face decal {stem} ({exc}); using the 3D face")
-            img = None
-        finally:
-            if src is not None:
-                try:
-                    bpy.data.images.remove(src)
-                except Exception:
-                    pass
-    _FACE_IMG_CACHE[key] = img
-    return img
-
-
-def make_decal_mat(name: str, stem: str, skin_hex: str):
-    """Material for one decal layer: image texture, no alpha needed."""
-    img = _face_image(stem, skin_hex)
-    if img is None:
-        return None
-    mat = bpy.data.materials.new(name=name)
-    try:
-        mat.diffuse_color = hex_to_rgba(f"#{_normalize_hex(skin_hex)[0]}", linear=True)
-    except Exception:
-        pass
-    try:
-        mat.roughness = 0.9
-        mat.metallic = 0.0
-    except Exception:
-        pass
-    if hasattr(mat, "use_nodes"):
-        try:
-            mat.use_nodes = True
-        except Exception:
-            pass
-    nt = getattr(mat, "node_tree", None)
-    if nt is not None:
-        nodes, links = nt.nodes, nt.links
-        bsdf = next((n for n in nodes if getattr(n, "type", None) == "BSDF_PRINCIPLED"), None)
-        if bsdf is None:
-            bsdf = nodes.new("ShaderNodeBsdfPrincipled")
-            out = next((n for n in nodes if getattr(n, "type", None) == "OUTPUT_MATERIAL"), None)
-            if out is not None:
-                links.new(bsdf.outputs[0], out.inputs[0])
-        tex = nodes.new("ShaderNodeTexImage")
-        tex.image = img
-        tex.location = (-380, 260)
-        tex.extension = "EXTEND"
-        if "Base Color" in bsdf.inputs:
-            links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
-        set_bsdf_input(bsdf, ["Roughness"], 0.9)
-        set_bsdf_input(bsdf, ["Specular IOR Level", "Specular"], 0.05)
-        nodes.active = tex
-    return mat
-
-
-def set_decal_stem(mat, stem: str, skin_hex: str) -> bool:
-    """Swap the image on an existing decal material."""
-    if mat is None:
-        return False
-    img = _face_image(stem, skin_hex)
-    if img is None:
-        return False
-    nt = getattr(mat, "node_tree", None)
-    if nt is None:
-        return False
-    tex = next((n for n in nt.nodes if getattr(n, "type", None) == "TEX_IMAGE"), None)
-    if tex is None:
-        return False
-    if tex.image is not img:
-        tex.image = img
-    return True
-
-
-def create_decal_quad(name, w, h, loc, mat, col, parent=None):
-    """Flat quad facing -Y with clean UVs (used for the face decal layers)."""
-    mesh = bpy.data.meshes.new(f"{name}_mesh")
-    hw, hh = w / 2.0, h / 2.0
-    mesh.from_pydata(
-        [(-hw, -hh, 0.0), (hw, -hh, 0.0), (hw, hh, 0.0), (-hw, hh, 0.0)],
-        [], [(0, 1, 2, 3)],
-    )
-    mesh.update()
-    try:
-        uvl = mesh.uv_layers.new(name="UVMap")
-        for i, uv in enumerate([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]):
-            uvl.data[i].uv = uv
-    except Exception as exc:
-        log(f"WARN: UV create failed for {name}: {exc}")
-    obj = bpy.data.objects.new(name, mesh)
-    obj.location = loc
-    obj.rotation_euler = (math.pi / 2.0, 0.0, 0.0)
-    if mat is not None:
-        try:
-            obj.data.materials.append(mat)
-        except Exception:
-            pass
-    try:
-        obj.visible_shadow = False
-    except Exception:
-        pass
-    if parent is not None:
-        obj.parent = parent
-    return link_obj(obj, col)
-
-
 def make_mat(
     name: str,
     hex_color: str,
@@ -1085,7 +898,18 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
     m_black = make_mat(f"{name}_black", "#11131A", roughness=0.20)
     m_eye = make_mat(f"{name}_eye", base_def["eye_color"], roughness=0.12, emission=em_accent if is_glow_char else 0.25)
     m_brow = make_mat(f"{name}_brow", base_def["brow_color"], roughness=0.35, emission=em_accent * 0.6)
-    m_mouth = make_mat(f"{name}_mouth", "#301218", roughness=0.45)
+    m_mouth = make_mat(f"{name}_mouth", "#3A1218", roughness=0.45)
+    # Lips take a darkened, warmed version of the skin tone so the mouth reads
+    # as a 3D form on every character instead of a painted line.
+    try:
+        _sk = str(base_def.get("skin") or "#F2C3A0").lstrip("#")
+        _r, _g, _b = (int(_sk[i:i + 2], 16) for i in (0, 2, 4))
+        _lip = "#%02X%02X%02X" % (
+            int(min(255, _r * 0.78 + 26)), int(min(255, _g * 0.58 + 10)), int(min(255, _b * 0.62 + 14))
+        )
+    except Exception:
+        _lip = "#C4736B"
+    m_lip = make_mat(f"{name}_lip", _lip, roughness=0.38)
     m_tongue = make_mat(f"{name}_tongue", "#E85B6B", roughness=0.45)
     m_blush = make_mat(f"{name}_blush", "#F28B95", roughness=0.55)
 
@@ -1264,7 +1088,17 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
             hh = 0.28 if i == 1 else 0.19
             create_box(f"{name}_crn_{i}", (0.11, 0.09, hh), (cx, -0.06, 0.68), m_emblem, col, bevel=0.02, parent=head_p)
 
-    # Expressive 3D glossy face (works crisply in BOTH Workbench and Eevee)
+    # ------------------------------------------------------------------
+    # FULLY 3D FACE
+    # Every feature is real geometry parented to the head pivot, so it
+    # rotates with the head, catches the studio light, casts contact
+    # shadows and reads as a solid object from any camera angle.
+    #   eyes  : bold dark rim + white sclera + iris + pupil + glint
+    #   brows : beveled 3D bars that tilt per expression
+    #   nose  : beveled wedge so the face has a silhouette break
+    #   mouth : a rigged cavity with lips, teeth and tongue that opens on
+    #           the narration envelope instead of swapping flat pictures
+    # ------------------------------------------------------------------
     eye_parts = []
     blink_bars = []
     brows = {}
@@ -1277,71 +1111,64 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
             bl.hide_viewport = True
             blink_bars.append(bl)
         else:
-            sc = create_sphere(f"{name}_sclera_{side}", 0.092, (ex, -0.296, 0.32), m_white, col, scale=(1.0, 0.35, 1.05), segs=14, rings=8, parent=head_p)
-            ir = create_sphere(f"{name}_iris_{side}", 0.065, (ex, -0.312, 0.32), m_eye, col, scale=(1.0, 0.35, 1.05), segs=14, rings=8, parent=head_p)
-            pu = create_sphere(f"{name}_pupil_{side}", 0.036, (ex, -0.324, 0.32), m_black, col, scale=(1.0, 0.35, 1.0), segs=12, rings=8, parent=head_p)
-            gl = create_sphere(f"{name}_glint_{side}", 0.018, (ex + 0.024, -0.334, 0.348), m_white, col, scale=(1.0, 0.35, 1.0), segs=10, rings=6, parent=head_p)
-            eye_parts.extend([sc, ir, pu, gl])
-            bl = create_box(f"{name}_blink_{side}", (0.18, 0.03, 0.028), (ex, -0.318, 0.315), m_brow, col, bevel=0.008, parent=head_p)
+            # Dark rim sits a hair behind the sclera and reads as a bold
+            # cartoon outline in 3D instead of a painted edge.
+            rim = create_sphere(f"{name}_rim_{side}", 0.112, (ex, -0.288, 0.325), m_black, col,
+                                scale=(1.0, 0.30, 1.0), segs=16, rings=10, parent=head_p)
+            sc = create_sphere(f"{name}_sclera_{side}", 0.100, (ex, -0.298, 0.325), m_white, col,
+                               scale=(1.0, 0.32, 1.02), segs=16, rings=10, parent=head_p)
+            ir = create_sphere(f"{name}_iris_{side}", 0.070, (ex, -0.316, 0.322), m_eye, col,
+                               scale=(1.0, 0.34, 1.04), segs=14, rings=9, parent=head_p)
+            pu = create_sphere(f"{name}_pupil_{side}", 0.040, (ex, -0.330, 0.322), m_black, col,
+                               scale=(1.0, 0.34, 1.0), segs=12, rings=8, parent=head_p)
+            gl = create_sphere(f"{name}_glint_{side}", 0.020, (ex + 0.026, -0.342, 0.352), m_white, col,
+                               scale=(1.0, 0.30, 1.0), segs=10, rings=6, parent=head_p)
+            eye_parts.extend([rim, sc, ir, pu, gl])
+            bl = create_box(f"{name}_blink_{side}", (0.20, 0.045, 0.030), (ex, -0.322, 0.318), m_brow, col,
+                            bevel=0.014, bevel_segs=2, parent=head_p)
             bl.hide_render = True
             bl.hide_viewport = True
             blink_bars.append(bl)
-            create_sphere(f"{name}_blush_{side}", 0.055, (ex * 1.48, -0.295, 0.23), m_blush, col, scale=(1.1, 0.28, 0.65), segs=10, rings=6, parent=head_p)
+            create_sphere(f"{name}_blush_{side}", 0.055, (ex * 1.48, -0.295, 0.225), m_blush, col,
+                          scale=(1.1, 0.28, 0.65), segs=10, rings=6, parent=head_p)
 
-        br = create_box(f"{name}_brow_{side}", (0.17, 0.035, 0.036), (ex, -0.305, 0.44), m_brow, col, bevel=0.008, parent=head_p)
+        br = create_box(f"{name}_brow_{side}", (0.17, 0.045, 0.040), (ex, -0.302, 0.44), m_brow, col,
+                        bevel=0.012, bevel_segs=2, parent=head_p)
         brows[side] = br
 
+    # 3D nose: a small beveled wedge, the cheapest big win for depth.
+    nose = None
+    if not is_glow_char:
+        nose = create_box(f"{name}_nose", (0.070, 0.060, 0.065), (0.0, -0.300, 0.275), m_skin, col,
+                          bevel=0.022, bevel_segs=3, parent=head_p)
+
+    # ---- rigged 3D mouth ------------------------------------------------
+    # A real cavity with solid lips, teeth and tongue. Nothing here is a
+    # painted plane: the lips physically part and the cavity opens, so the
+    # mouth reads as a 3D form from any angle.
     mouths = {}
+    mouth_rig = lips = mouth_cavity = teeth = tongue = None
+    smile_corners = {}
     mouth_rest_z = 0.0
     if not is_glow_char:
-        mouths["closed"] = create_box(f"{name}_m_closed", (0.13, 0.03, 0.028), (0.0, -0.302, 0.165), m_mouth, col, bevel=0.01, parent=head_p)
-        m_open = create_sphere(f"{name}_m_open", 0.075, (0.0, -0.298, 0.162), m_mouth, col, scale=(1.15, 0.35, 0.92), segs=14, rings=8, parent=head_p)
-        create_sphere(f"{name}_m_tongue", 0.044, (0.0, -0.312, 0.135), m_tongue, col, scale=(1.0, 0.35, 0.55), segs=10, rings=6, parent=m_open)
-        mouths["open"] = m_open
-        mouth_rest_z = 0.162
-        mouths["shock"] = create_sphere(f"{name}_m_shock", 0.072, (0.0, -0.298, 0.160), m_mouth, col, scale=(0.82, 0.35, 1.25), segs=14, rings=8, parent=head_p)
-        mouths["smile"] = create_box(f"{name}_m_smile", (0.19, 0.03, 0.042), (0.0, -0.302, 0.165), m_mouth, col, bevel=0.018, parent=head_p)
-        for k, mobj in mouths.items():
-            vis = (k == "closed")
-            mobj.hide_render = not vis
-            mobj.hide_viewport = not vis
-
-    # ---- Cartoon 2D face decals (eyes layer + mouth layer) ----
-    # When the PNGs are present the 3D eye/brow/mouth primitives are hidden and
-    # the blocky head carries a bold outlined cartoon face instead, which is the
-    # look the channel needs. Missing PNGs fall back to the 3D face silently.
-    decal_eyes = decal_mouth = None
-    if not is_glow_char:
-        skin_hex = str(base_def.get("skin") or "#F2C3A0")
-        m_eye_decal = make_decal_mat(f"{name}_face_eyes", "eyes_neutral", skin_hex)
-        m_mouth_decal = make_decal_mat(f"{name}_face_mouth", "mouth_closed", skin_hex)
-        if m_eye_decal is not None:
-            decal_eyes = create_decal_quad(
-                f"{name}_decal_eyes", 0.62, 0.32, (0.0, -0.3025, 0.365), m_eye_decal, col, parent=head_p
+        mouth_rest_z = 0.170
+        mouth_rig = create_empty(f"{name}_mouth_rig", (0.0, -0.292, mouth_rest_z), col=col, parent=head_p)
+        mouth_cavity = create_box(f"{name}_m_cavity", (0.235, 0.070, 0.100), (0.0, 0.028, 0.0), m_mouth,
+                                  col, bevel=0.028, bevel_segs=3, parent=mouth_rig)
+        teeth = create_box(f"{name}_m_teeth", (0.190, 0.055, 0.038), (0.0, 0.012, 0.030), m_white,
+                           col, bevel=0.012, bevel_segs=2, parent=mouth_rig)
+        tongue = create_sphere(f"{name}_m_tongue", 0.052, (0.0, 0.020, -0.026), m_tongue,
+                               col, scale=(1.25, 0.42, 0.55), segs=12, rings=8, parent=mouth_rig)
+        lip_u = create_box(f"{name}_lip_u", (0.275, 0.060, 0.030), (0.0, 0.002, 0.058), m_lip,
+                           col, bevel=0.013, bevel_segs=3, parent=mouth_rig)
+        lip_l = create_box(f"{name}_lip_l", (0.275, 0.060, 0.034), (0.0, 0.002, -0.052), m_lip,
+                           col, bevel=0.015, bevel_segs=3, parent=mouth_rig)
+        lips = {"U": lip_u, "L": lip_l}
+        for side_s, sx in (("L", -1.0), ("R", 1.0)):
+            smile_corners[side_s] = create_box(
+                f"{name}_mcorner_{side_s}", (0.050, 0.055, 0.050), (sx * 0.132, 0.002, 0.0),
+                m_lip, col, bevel=0.016, bevel_segs=3, parent=mouth_rig,
             )
-            for obj in list(eye_parts) + list(brows.values()) + list(blink_bars):
-                try:
-                    obj.hide_render = True
-                    obj.hide_viewport = True
-                except Exception:
-                    pass
-            for obj in list(bpy.data.objects):
-                if obj.name.startswith(f"{name}_blush_"):
-                    try:
-                        obj.hide_render = True
-                        obj.hide_viewport = True
-                    except Exception:
-                        pass
-        if m_mouth_decal is not None:
-            decal_mouth = create_decal_quad(
-                f"{name}_decal_mouth", 0.30, 0.20, (0.0, -0.3045, 0.170), m_mouth_decal, col, parent=head_p
-            )
-            for mobj in mouths.values():
-                try:
-                    mobj.hide_render = True
-                    mobj.hide_viewport = True
-                except Exception:
-                    pass
 
     return {
         "name": name,
@@ -1357,15 +1184,17 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
         "blink_bars": blink_bars,
         "brows": brows,
         "mouths": mouths,
-        "mouth_rest_z": mouth_rest_z,
         "blink_seed": float(sum((i + 1) * ord(c) for i, c in enumerate(str(char_id))) % 997) / 97.0,
         "scale": s,
         "is_glow": is_glow_char,
-        "decal_eyes": decal_eyes,
-        "decal_mouth": decal_mouth,
-        "face_eyes_stem": "eyes_neutral" if decal_eyes is not None else "",
-        "face_mouth_stem": "mouth_closed" if decal_mouth is not None else "",
-        "skin_hex": str(base_def.get("skin") or "#F2C3A0"),
+        "nose": nose,
+        "mouth_rig": mouth_rig,
+        "lips": lips,
+        "mouth_cavity": mouth_cavity,
+        "teeth": teeth,
+        "tongue": tongue,
+        "smile_corners": smile_corners,
+        "mouth_rest_z": mouth_rest_z,
     }
 
 
@@ -1525,47 +1354,65 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
         bL.location.z, bR.location.z = 0.44, 0.44
         bL.rotation_euler = (0.0, 0.0, 0.0)
 
-    if rig["mouths"]:
+    # ---- 3D mouth: lips part, cavity opens, teeth and tongue appear ----
+    mr = rig.get("mouth_rig")
+    if mr is not None:
         openness = clamp(safe_float(mouth_open, 0.0), 0.0, 1.0)
         wideness = clamp(safe_float(mouth_wide, 0.5), 0.0, 1.0)
-        if openness < 0.05:
-            ms = mouth_state if mouth_state in ("closed", "smile") else "closed"
-        else:
-            ms = "open"
-        for k, mobj in rig["mouths"].items():
-            vis = (k == ms)
-            mobj.hide_render = not vis
-            mobj.hide_viewport = not vis
-            if k == "open" and vis:
-                # Jaw drops with the syllable envelope, mouth widens on 'ee'
-                # sounds and stays round on 'oh'/'oo'.
-                h = 0.28 + 1.20 * openness
-                w = 0.88 + 0.42 * wideness
-                mobj.scale = (1.05 * w, 1.0, 0.92 * h)
-                mobj.location.z = rig.get("mouth_rest_z", 0.162) - 0.028 * (h - 0.6)
+        ms = str(mouth_state or "").lower().strip()
+        shock = ms == "shock"
+        smiling = ms == "smile" or ey == "happy"
 
-    # ---- drive the 2D cartoon decal layers from the same expression state ----
-    if rig.get("decal_eyes") is not None:
-        want = "eyes_blink" if blink else FACE_EYE_MAP.get(ey, "eyes_neutral")
-        if want != rig.get("face_eyes_stem"):
-            mats = rig["decal_eyes"].data.materials
-            if set_decal_stem(mats[0] if mats else None, want, rig.get("skin_hex", "#F2C3A0")):
-                rig["face_eyes_stem"] = want
-    if rig.get("decal_mouth") is not None:
-        openness_d = clamp(safe_float(mouth_open, 0.0), 0.0, 1.0)
-        ms_d = str(mouth_state or "").lower().strip()
-        if ms_d == "shock":
-            want_m = "mouth_shock"
-        elif openness_d < 0.12:
-            want_m = "mouth_smile" if ms_d == "smile" else "mouth_closed"
-        elif openness_d < 0.55:
-            want_m = "mouth_half"
-        else:
-            want_m = "mouth_open"
-        if want_m != rig.get("face_mouth_stem"):
-            mats = rig["decal_mouth"].data.materials
-            if set_decal_stem(mats[0] if mats else None, want_m, rig.get("skin_hex", "#F2C3A0")):
-                rig["face_mouth_stem"] = want_m
+        if shock:
+            openness = max(openness, 0.55)
+        # Mouth width follows the vowel (wide on 'ee', round on 'oh'/'oo').
+        width = 0.86 + 0.46 * wideness
+        if smiling and openness < 0.25:
+            width = max(width, 1.10)
+        mr.scale = (width, 1.0, 1.0)
+
+        lips = rig.get("lips") or {}
+        lip_u, lip_l = lips.get("U"), lips.get("L")
+        cav = rig.get("mouth_cavity")
+        teeth = rig.get("teeth")
+        tongue = rig.get("tongue")
+        corners = rig.get("smile_corners") or {}
+
+        # Jaw drop is continuous, so the mouth tracks the syllable envelope
+        # instead of snapping between a handful of pictures.
+        # A jaw drop of ~7% of the head height keeps the chin on the face at
+        # full shout while still reading as a wide open mouth.
+        gap = 0.004 + 0.070 * openness
+        if lip_l is not None:
+            lip_l.location.z = -0.012 - gap
+        if lip_u is not None:
+            lip_u.location.z = 0.014 + (0.010 if smiling else 0.0)
+        if cav is not None:
+            cav.scale = (1.0, 1.0, 0.30 + 1.45 * openness)
+            cav.location.z = -0.012 - gap * 0.45
+        if teeth is not None:
+            t_on = openness > 0.10 or smiling
+            teeth.hide_render = not t_on
+            teeth.hide_viewport = not t_on
+            teeth.location.z = 0.030 - gap * 0.15
+        if tongue is not None:
+            g_on = openness > 0.22
+            tongue.hide_render = not g_on
+            tongue.hide_viewport = not g_on
+            tongue.location.z = -0.026 - gap * 0.55
+
+        # Smile pulls the corners up and rounds the lip ends.
+        for side_s, cobj in corners.items():
+            up = 0.052 if smiling else 0.012
+            cobj.location.z = (0.010 + up) if not smiling else (0.020 + up)
+            cobj.location.z -= gap * 0.35
+            cobj.scale = (1.0, 1.0, 1.0 if not smiling else 1.15)
+            cobj.hide_render = False
+            cobj.hide_viewport = False
+
+        # Shock stretches the whole mouth taller and rounder.
+        if shock:
+            mr.scale = (0.80, 1.0, 1.0 + 0.35 * openness)
 
 
 # ---------------------------------------------------------------------------
@@ -2664,8 +2511,6 @@ def parse_cli_args(argv: list[str]):
     parser.add_argument("--fast", action="store_true")
     parser.add_argument("--jpeg-quality", type=int, default=None)
     parser.add_argument("--textures-dir", default=None)
-    parser.add_argument("--faces-dir", default=None, help="Folder with the cartoon face decal PNGs")
-    parser.add_argument("--no-face-decals", action="store_true", help="Disable 2D face decals (use the 3D face)")
     parser.add_argument("--use-textures", action="store_true")
     parser.add_argument("--no-textures", action="store_true")
     args, unknown = parser.parse_known_args(raw_args)
@@ -2720,7 +2565,7 @@ def _render_frame_with_fallback(
 # MAIN MANIFEST EXECUTION
 # ---------------------------------------------------------------------------
 def main():
-    global _TEX_DIR, _USE_TEXTURES, _FACES_DIR, _FACE_DECALS
+    global _TEX_DIR, _USE_TEXTURES
 
     args = parse_cli_args(sys.argv)
     manifest_path = Path(args.manifest).resolve()
@@ -2752,21 +2597,7 @@ def main():
     else:
         _USE_TEXTURES = not fast_mode
 
-    # cartoon face decals: CLI wins, then the manifest, then auto-detect
-    if getattr(args, "no_face_decals", False):
-        _FACE_DECALS = False
-    else:
-        _FACE_DECALS = True
-    fd = getattr(args, "faces_dir", None) or manifest.get("faces_dir")
-    if fd:
-        cand = Path(str(fd))
-        if not cand.is_absolute():
-            cand = (manifest_path.parent / cand)
-        if cand.is_dir():
-            _FACES_DIR = cand
-        else:
-            log(f"WARN: faces_dir not found: {fd}")
-    log(f"Face decals: {_FACE_DECALS} | dir={_FACES_DIR or _resolve_faces_dir()}")
+    log("Face: fully 3D geometry (rims, brows, nose, rigged mouth)")
 
     t0 = time.time()
     clear_scene()

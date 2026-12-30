@@ -1166,8 +1166,6 @@ def write_blender_manifest(
     }
     if use_textures is not None:
         manifest["use_textures"] = bool(use_textures)
-    faces_dir = os.getenv("FACES_DIR", "").strip() or str(BASE_DIR / "assets" / "faces")
-    manifest["faces_dir"] = faces_dir
     manifest["title"] = str(story.get("title") or "")
     _atomic_write_json(manifest_path, manifest)
     return render_ranges
@@ -1177,7 +1175,6 @@ def build_blender_cmd(
     manifest_path: Path,
     extra_args: list[str] | None = None,
     use_textures: bool | None = None,
-    faces_dir: str | Path | None = None,
 ) -> list[str]:
     extra = extra_args if extra_args is not None else os.getenv("BLENDER_EXTRA_ARGS", "").split()
     flags: list[str] = []
@@ -1185,8 +1182,6 @@ def build_blender_cmd(
         flags.append("--use-textures")
     elif use_textures is False:
         flags.append("--no-textures")
-    if faces_dir:
-        flags += ["--faces-dir", str(faces_dir)]
     return [
         "blender", "--background", "--python-exit-code", "1",
         "--python", str(BLENDER_SCRIPT), "--", str(manifest_path), *flags, *extra,
@@ -1215,7 +1210,6 @@ def run_blender_render(
     manifest_path: Path,
     frames_dir: Path,
     use_textures: bool | None = None,
-    faces_dir: str | Path | None = None,
 ) -> list[str]:
     if not BLENDER_SCRIPT.is_file() or BLENDER_SCRIPT.stat().st_size == 0:
         sys.exit(f"ERROR: Missing or empty Blender script: {BLENDER_SCRIPT}")
@@ -1223,7 +1217,7 @@ def run_blender_render(
     for old in frames_dir.rglob("*"):
         if old.is_file() and old.suffix.lower() in IMAGE_EXTS:
             old.unlink(missing_ok=True)
-    cmd = build_blender_cmd(manifest_path, use_textures=use_textures, faces_dir=faces_dir)
+    cmd = build_blender_cmd(manifest_path, use_textures=use_textures)
     log(f"Running Blender: {' '.join(cmd)}")
     tail_lines: list[str] = []
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
@@ -2086,11 +2080,7 @@ def main(argv: list[str] | None = None) -> None:
         fast=cfg["fast"], aa=cfg["aa"],
         preset=cfg["preset"], jpeg_quality=cfg["jpeg_quality"], use_textures=cfg["use_textures"],
     )
-    tail = run_blender_render(
-        manifest_path, frames_dir,
-        use_textures=cfg["use_textures"],
-        faces_dir=os.getenv("FACES_DIR", "").strip() or str(BASE_DIR / "assets" / "faces"),
-    )
+    tail = run_blender_render(manifest_path, frames_dir, use_textures=cfg["use_textures"])
     rendered_frames = collect_rendered_frames(frames_dir, manifest_path, tail)
     composite_and_encode(
         story, shot_spans, render_ranges, rendered_frames, mixed_wav, Path(args.out),

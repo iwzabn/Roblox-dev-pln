@@ -55,23 +55,21 @@ old names still work as aliases so existing episodes pick up the new cast.
 prompt tells Gemini to use exactly these ids in every story, so new videos keep the
 same cast and the same voices.
 
-## Cartoon look (faces, framing, captions)
+## Cartoon look (3D faces, framing, captions)
 
-- **2D cartoon faces**: `assets/faces/*.png` hold bold, thick-outlined eye sheets
-  (`eyes_neutral|happy|worried|shocked|angry|smug|blink`) and mouth shapes
-  (`mouth_closed|half|open|smile|shock`). `build_character_rig()` puts two flat
-  decal quads just in front of the head and hides the 3D eye/brow/mouth
-  primitives. `pose_character()` swaps the layer images from the same
-  expression state that already drives lip sync, so mouths still follow the
-  narration audio.
-  - Workbench's TEXTURE mode ignores PNG alpha, so each layer is flattened onto
-    the character's own skin colour before it is used. That is why the decals
-    blend into the head with no dark plate and no visible seam.
-  - Missing PNGs fall back to the old 3D face; `--no-face-decals` forces that.
-  - Regenerate the art with `python3 tools_make_faces.py`.
+- **Fully 3D faces**: every feature is real geometry parented to the head pivot,
+  so it rotates with the head, catches the studio light, casts contact shadows
+  and holds up from any camera angle.
+  - Eyes: dark rim disc + white sclera + iris + pupil + glint (5 solids per eye).
+  - Brows: beveled 3D bars that tilt for worried, angry, smug and happy.
+  - Nose: a small beveled wedge, which gives the face a silhouette break.
+  - Mouth: a rigged cavity with solid upper/lower lips, teeth and a tongue.
+    The lips physically part and the cavity opens on the narration envelope, so
+    lip sync is continuous rather than a swap between flat pictures.
+  - There are no face PNGs any more: `assets/faces/` and `tools_make_faces.py`
+    were removed with the 2D decal system.
 - **Chest-up framing**: `closeup_face`, `over_shoulder`, `dutch_twist` and
-  `montage_snap` now aim at the character's face height (`focus_pt` z is already
-  the face), so faces fill the frame instead of being cropped.
+  `montage_snap` aim at the character's face height, so faces fill the frame.
 - **Captions**: bold white text with a thick black outline and soft drop shadow,
   no backing box, one keyword popped in yellow (`#FFD83B`), plus a small
   coloured speaker name. A yellow top hook banner (from the JSON `hook` field,
