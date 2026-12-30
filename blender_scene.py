@@ -23,10 +23,14 @@ from mathutils import Matrix, Vector
 # ---------------------------------------------------------------------------
 
 _TEX_DIR: Path | None = None
-_USE_TEXTURES = False
+_USE_TEXTURES = True
 _MAT_CACHE: dict = {}
 _IMG_CACHE: dict = {}
 _HEX_CHARS = frozenset("0123456789ABCDEF")
+_VALID_PROC_PATTERNS = frozenset({
+    "solid", "planks", "brick", "asphalt", "tile", "concrete",
+    "metal", "chalkboard", "fabric", "scanlines", "hazard", "window_grid",
+})
 
 
 def log(msg: str):
@@ -141,8 +145,185 @@ def set_bsdf_input(bsdf, names, value):
     return False
 
 
-def _load_or_make_image(tex_name: str | None, hex_color: str, alpha: float = 1.0):
-    """Returns a bpy.types.Image for Workbench TEXTURE mode (zero white-outs)."""
+def _hash2d(x: int, y: int, seed: int = 17) -> float:
+    """Deterministic integer hash returning [0.0, 1.0) for seamless tile textures."""
+    n = (x * 374761393 + y * 668265263 + seed * 1442695041) & 0xFFFFFFFF
+    n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
+    return ((n ^ (n >> 16)) & 0xFFFF) / 65536.0
+
+
+def _infer_texture_pattern(name: str, emission: float = 0.0, alpha: float = 1.0) -> str:
+    """Auto-assigns stylized procedural surface pattern for room/prop materials."""
+    nm = str(name or "").lower().strip()
+    if alpha < 0.85:
+        return "solid"
+    # Keep character rig materials clean and graphic (Roblox-inspired).
+    char_suffixes = (
+        "_skin", "_hair", "_torso", "_acc", "_slv", "_emb", "_pants",
+        "_shoe", "_trim", "_white", "_black", "_eye", "_brow", "_mouth",
+        "_tongue", "_blush", "_gframe", "_glens", "_clip",
+    )
+    if nm.endswith(char_suffixes):
+        return "solid"
+    if any(k in nm for k in ("hazard", "safety", "caution")):
+        return "hazard"
+    if any(k in nm for k in ("bwin", "tw_win", "win_grid")):
+        return "window_grid"
+    if any(k in nm for k in ("mon", "scr", "sign", "alarm_face", "map_scr")):
+        return "scanlines"
+    if emission >= 2.0 and not any(k in nm for k in ("win", "bwin")):
+        return "solid"
+    if "brick" in nm:
+        return "brick"
+    if "board" in nm:
+        return "chalkboard"
+    if any(k in nm for k in ("blanket", "pillow", "rug", "curt", "fabric", "banner")):
+        return "fabric"
+    if any(k in nm for k in ("plank", "wood", "br_floor", "cl_floor", "desk", "crate", "rf_wt", "frame", "door", "podium", "bench_w", "ties")):
+        return "planks"
+    if any(k in nm for k in ("road", "asph", "rf_deck", "deck")):
+        return "asphalt"
+    if any(k in nm for k in ("tile", "hl_floor", "lb_floor", "sb_plat", "sb_wall")):
+        return "tile"
+    if any(k in nm for k in ("metal", "lock", "pole", "srv", "hvac", "ant", "train", "dump", "fire", "rail", "pipe", "can", "leg", "duct", "vent", "dish")):
+        return "metal"
+    if any(k in nm for k in ("wall", "walk", "para", "ceil", "_bw", "_lw", "_rw", "bldg", "col", "conc", "stair", "sb_curb")):
+        return "concrete"
+    return "solid"
+
+
+def _generate_procedural_pixels(pattern: str, hex_color: str, alpha: float = 1.0, size: int = 64) -> tuple[int, int, list[float]]:
+    """Generates flat RGBA float pixels in sRGB [0, 1] for seamless tileable patterns."""
+    pat = pattern if pattern in _VALID_PROC_PATTERNS else "solid"
+    r0, g0, b0, a0 = hex_to_rgba(f"#{_normalize_hex(hex_color)[0]}", alpha=alpha, linear=False)
+    if pat == "solid":
+        return 2, 2, [r0, g0, b0, a0] * 4
+
+    out: list[float] = [0.0] * (size * size * 4)
+    idx = 0
+    for y in range(size):
+        ym = y % size
+        for x in range(size):
+            xm = x % size
+            rr, gg, bb = r0, g0, b0
+            if pat == "planks":
+                plank_h = 16
+                row = ym // plank_h
+                ry = ym % plank_h
+                joint_x = (xm + row * 29) % size
+                if ry == 0 or joint_x == 0:
+                    mult = 0.56
+                elif ry == 1 or joint_x == 1:
+                    mult = 0.80
+                else:
+                    grain = (math.sin((ym + _hash2d(0, row, 5) * 9.0) * 1.35 + math.sin(xm * 0.22) * 1.6) * 0.045)
+                    tone = (_hash2d(row, (xm + row * 29) // size, 11) - 0.5) * 0.14
+                    noise = (_hash2d(xm // 2, ym, 3) - 0.5) * 0.04
+                    mult = 1.0 + grain + tone + noise
+                rr, gg, bb = r0 * mult, g0 * mult, b0 * mult
+            elif pat == "brick":
+                bh, bw = 16, 32
+                row = ym // bh
+                ry = ym % bh
+                sx = (xm + (row % 2) * (bw // 2)) % size
+                col_i = sx // bw
+                rx = sx % bw
+                if ry <= 1 or rx <= 1:
+                    # Mortar seam (slightly cooler gray tint).
+                    rr = r0 * 0.45 + 0.14
+                    gg = g0 * 0.45 + 0.15
+                    bb = b0 * 0.45 + 0.17
+                else:
+                    brick_var = (_hash2d(col_i, row, 23) - 0.5) * 0.24
+                    speck = (_hash2d(xm // 2, ym // 2, 29) - 0.5) * 0.09
+                    bevel = 0.07 if ry == 2 else (-0.08 if ry == bh - 1 else 0.0)
+                    mult = 1.0 + brick_var + speck + bevel
+                    rr, gg, bb = r0 * mult, g0 * mult, b0 * mult
+            elif pat == "asphalt":
+                n1 = (_hash2d(xm, ym, 31) - 0.5) * 0.18
+                n2 = (_hash2d(xm // 4, ym // 4, 37) - 0.5) * 0.12
+                speck = 0.16 if _hash2d(xm, ym, 41) > 0.96 else 0.0
+                # Subtle diagonal wear band.
+                band = math.sin((xm + ym) * (2.0 * math.pi / size)) * 0.03
+                mult = 1.0 + n1 + n2 + speck + band
+                rr, gg, bb = r0 * mult, g0 * mult, b0 * mult
+            elif pat == "tile":
+                ts = 32
+                tx, ty = xm % ts, ym % ts
+                ti, tj = xm // ts, ym // ts
+                if tx <= 1 or ty <= 1:
+                    mult = 0.62
+                else:
+                    checker = 0.05 if (ti + tj) % 2 == 0 else -0.04
+                    edge = 0.04 if (tx == 2 or ty == 2) else 0.0
+                    grit = (_hash2d(xm // 2, ym // 2, 43) - 0.5) * 0.04
+                    mult = 1.0 + checker + edge + grit
+                rr, gg, bb = r0 * mult, g0 * mult, b0 * mult
+            elif pat == "concrete":
+                # Subtle panel seam + plaster grain.
+                panel = 0.78 if (xm == 0 or ym == 0) else 1.0
+                blotch = (_hash2d(xm // 8, ym // 8, 47) - 0.5) * 0.10
+                fine = (_hash2d(xm // 2, ym // 2, 53) - 0.5) * 0.06
+                mult = panel * (1.0 + blotch + fine)
+                rr, gg, bb = r0 * mult, g0 * mult, b0 * mult
+            elif pat == "metal":
+                streak = (_hash2d(xm // 8, ym, 59) - 0.5) * 0.08
+                sheen = math.sin(ym * (2.0 * math.pi / size) + 0.6) * 0.06
+                seam = 0.72 if (xm == 0 or ym == 0) else 1.0
+                rivet = 0.74 if (xm in (4, size - 5) and ym in (4, size - 5)) else 1.0
+                mult = seam * rivet * (1.0 + streak + sheen)
+                rr, gg, bb = r0 * mult, g0 * mult, b0 * mult
+            elif pat == "chalkboard":
+                smudge = math.sin(xm * 0.22 + math.cos(ym * 0.17) * 2.0) * 0.045
+                dust = (_hash2d(xm // 4, ym // 4, 61) - 0.5) * 0.08
+                chalk = 0.0
+                if (ym in (18, 19, 34, 48) and 6 < xm < size - 8 and _hash2d(xm // 2, ym // 2, 67) > 0.35):
+                    chalk = 0.28
+                elif (10 < xm < 26 and 12 < ym < 24 and abs((xm - 18) ** 2 + (ym - 18) ** 2 - 22) < 5):
+                    chalk = 0.24
+                rr = r0 * (1.0 + smudge + dust) + chalk * 0.85
+                gg = g0 * (1.0 + smudge + dust) + chalk * 0.90
+                bb = b0 * (1.0 + smudge + dust) + chalk * 0.86
+            elif pat == "fabric":
+                warp = 0.06 if (xm // 2) % 2 == 0 else -0.05
+                weft = 0.05 if (ym // 2) % 2 == 0 else -0.04
+                checker = 0.04 if ((xm // 4) + (ym // 4)) % 2 == 0 else -0.03
+                mult = 1.0 + warp + weft + checker
+                rr, gg, bb = r0 * mult, g0 * mult, b0 * mult
+            elif pat == "scanlines":
+                scan = 0.78 if (ym % 4 == 0) else (1.08 if (ym % 4 == 2) else 1.0)
+                grid = 0.88 if (xm % 16 == 0) else 1.0
+                bar = 0.16 if ((ym // 6) in (2, 5, 7) and 6 < xm < 48 and _hash2d(xm // 4, ym // 6, 71) > 0.32) else 0.0
+                rr = r0 * scan * grid + bar
+                gg = g0 * scan * grid + bar
+                bb = b0 * scan * grid + bar
+            elif pat == "hazard":
+                stripe = ((xm + ym) // 12) % 2
+                if stripe == 0:
+                    rr, gg, bb = r0, g0, b0
+                else:
+                    rr, gg, bb = 0.08, 0.09, 0.11
+                wear = 1.0 + (_hash2d(xm // 2, ym // 2, 73) - 0.5) * 0.10
+                rr, gg, bb = rr * wear, gg * wear, bb * wear
+            elif pat == "window_grid":
+                px, py = xm % 16, ym % 16
+                if px <= 1 or py <= 1:
+                    rr, gg, bb = r0 * 0.16, g0 * 0.18, b0 * 0.24
+                else:
+                    lit = _hash2d(xm // 16, ym // 16, 79)
+                    mult = 1.12 if lit > 0.45 else (0.65 if lit > 0.2 else 0.24)
+                    rr, gg, bb = r0 * mult, g0 * mult, b0 * mult
+
+            out[idx] = clamp(rr, 0.0, 1.0)
+            out[idx + 1] = clamp(gg, 0.0, 1.0)
+            out[idx + 2] = clamp(bb, 0.0, 1.0)
+            out[idx + 3] = a0
+            idx += 4
+    return size, size, out
+
+
+def _load_or_make_image(tex_name: str | None, hex_color: str, alpha: float = 1.0, pattern: str = "solid"):
+    """Returns a bpy.types.Image for Workbench TEXTURE mode (external PNG or procedural tile)."""
     if tex_name and _TEX_DIR is not None:
         key = ("file", tex_name)
         if key in _IMG_CACHE:
@@ -164,14 +345,16 @@ def _load_or_make_image(tex_name: str | None, hex_color: str, alpha: float = 1.0
 
     norm_hex, hex_alpha = _normalize_hex(hex_color)
     eff_alpha = clamp(alpha if hex_alpha is None else alpha * hex_alpha, 0.0, 1.0)
-    key = ("solid", norm_hex, round(eff_alpha, 2))
+    pat = pattern if pattern in _VALID_PROC_PATTERNS else "solid"
+    key = (pat, norm_hex, round(eff_alpha, 2))
     if key in _IMG_CACHE:
         return _IMG_CACHE[key]
-    r, g, b, a = hex_to_rgba(f"#{norm_hex}", alpha=eff_alpha, linear=False)
+
+    w, h, pixels = _generate_procedural_pixels(pat, f"#{norm_hex}", alpha=eff_alpha, size=64)
     img = bpy.data.images.new(
-        name=f"solid_{norm_hex}_{int(round(a * 100))}",
-        width=2,
-        height=2,
+        name=f"proc_{pat}_{norm_hex}_{int(round(eff_alpha * 100))}",
+        width=w,
+        height=h,
         alpha=True,
         float_buffer=False,
     )
@@ -180,10 +363,10 @@ def _load_or_make_image(tex_name: str | None, hex_color: str, alpha: float = 1.0
     except Exception:
         pass
     try:
-        img.pixels.foreach_set([r, g, b, a] * 4)
+        img.pixels.foreach_set(pixels)
     except Exception:
         try:
-            img.pixels[:] = [r, g, b, a] * 4
+            img.pixels[:] = pixels
         except Exception:
             pass
     try:
@@ -202,9 +385,11 @@ def make_mat(
     emission: float = 0.0,
     alpha: float = 1.0,
     tex_name: str | None = None,
+    pattern: str | None = None,
 ) -> bpy.types.Material:
     norm_hex, hex_alpha = _normalize_hex(hex_color)
     eff_alpha = clamp(alpha if hex_alpha is None else alpha * hex_alpha, 0.0, 1.0)
+    eff_pattern = pattern if (pattern in _VALID_PROC_PATTERNS) else _infer_texture_pattern(name, emission=emission, alpha=eff_alpha)
     key = (
         name,
         norm_hex,
@@ -213,6 +398,7 @@ def make_mat(
         round(emission, 2),
         round(eff_alpha, 2),
         tex_name or "",
+        eff_pattern,
         _USE_TEXTURES,
     )
     if key in _MAT_CACHE:
@@ -251,7 +437,7 @@ def make_mat(
                 set_bsdf_input(bsdf, ["Emission Strength"], emission)
 
             if _USE_TEXTURES:
-                img = _load_or_make_image(tex_name, f"#{norm_hex}", alpha=eff_alpha)
+                img = _load_or_make_image(tex_name, f"#{norm_hex}", alpha=eff_alpha, pattern=eff_pattern)
                 if img is not None:
                     try:
                         tex_node = nt.nodes.new("ShaderNodeTexImage")
@@ -261,7 +447,7 @@ def make_mat(
                             nt.links.new(tex_node.outputs["Color"], bsdf.inputs["Base Color"])
                         if tex_name and eff_alpha < 0.99 and "Alpha" in bsdf.inputs:
                             nt.links.new(tex_node.outputs["Alpha"], bsdf.inputs["Alpha"])
-                        if emission > 0.0 and tex_name:
+                        if emission > 0.0 and (tex_name or eff_pattern in ("scanlines", "window_grid")):
                             em_sock = bsdf.inputs.get("Emission Color") or bsdf.inputs.get("Emission")
                             if em_sock is not None:
                                 nt.links.new(tex_node.outputs["Color"], em_sock)
@@ -1014,7 +1200,7 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
 
 
 # ---------------------------------------------------------------------------
-# 6 REUSABLE 3D ROOMS / SETS
+# 8 REUSABLE 3D ROOMS / SETS
 # ---------------------------------------------------------------------------
 
 def _add_skyline(col, prefix: str, y_min: float, y_max: float, x_span: float, count: int, seed: int = 7):
@@ -1081,6 +1267,22 @@ def build_bedroom_window():
     create_cylinder("br_lbase", 0.18, 0.08, (4.35, 2.5, 1.15), m_trim, col, segs=12)
     create_cylinder("br_lpole", 0.04, 0.42, (4.35, 2.5, 1.38), m_trim, col, segs=10)
     create_sphere("br_lbulb", 0.20, (4.35, 2.5, 1.62), m_lamp, col, segs=12, rings=8)
+    # Lightweight dressing: curtains, rug, framed poster, baseboard, bedside alarm clock
+    m_curt = make_mat("br_curt", "#283856", roughness=0.72, pattern="fabric")
+    m_rug = make_mat("br_rug", "#2D6A8A", roughness=0.75, pattern="fabric")
+    m_poster = make_mat("br_poster", "#FF7B54", roughness=0.4, pattern="scanlines")
+    m_clock = make_mat("br_mon_clk", "#4AE8FF", roughness=0.15, emission=3.2, pattern="scanlines")
+    for sx in (-3.05, 3.05):
+        create_box(f"br_curt_{sx}", (0.58, 0.22, 4.15), (sx, 3.55, 2.95), m_curt, col, bevel=0.05)
+    create_box("br_curt_rod", (6.8, 0.08, 0.08), (0.0, 3.52, 5.05), m_trim, col, bevel=0.02)
+    create_box("br_rug", (4.0, 2.6, 0.03), (0.0, 0.65, 0.015), m_rug, col, bevel=0.01)
+    create_box("br_poster_fr", (0.08, 1.5, 2.0), (-5.32, 1.4, 3.2), m_trim, col, bevel=0.01)
+    create_box("br_poster_art", (0.04, 1.32, 1.82), (-5.27, 1.4, 3.2), m_poster, col, bevel=0.0)
+    create_box("br_nstand", (0.85, 0.85, 0.72), (-2.1, 2.75, 0.36), m_wood, col, bevel=0.03)
+    create_box("br_clk_body", (0.34, 0.20, 0.18), (-2.1, 2.68, 0.81), m_wall, col, bevel=0.02)
+    create_box("br_clk_scr", (0.28, 0.03, 0.12), (-2.1, 2.57, 0.81), m_clock, col, bevel=0.0)
+    create_box("br_base_l", (0.08, 11.8, 0.18), (-5.32, 0.5, 0.09), m_trim, col, bevel=0.01)
+    create_box("br_base_r", (0.08, 11.8, 0.18), (5.32, 0.5, 0.09), m_trim, col, bevel=0.01)
     create_sphere("br_moon", 2.3, (-4.2, 26.0, 9.2), m_moon, col, segs=20, rings=12)
     _add_skyline(col, "br_sky", 15.0, 26.0, 14.0, 12, seed=11)
     return col
@@ -1130,6 +1332,20 @@ def build_city_street():
     for obj in list(col.objects):
         if obj.name.startswith("st_right"):
             obj.location.x += 11.2
+    # Lightweight dressing: blocky stylized trees, fire hydrant, street sign, glowing awning trims
+    m_bark = make_mat("st_bark", "#5C402C", roughness=0.72, pattern="planks")
+    m_leaf = make_mat("st_leaf", "#2D7D57", roughness=0.58, pattern="fabric")
+    m_hyd = make_mat("st_hyd", "#D93848", roughness=0.30, metallic=0.3, pattern="metal")
+    m_sign = make_mat("st_sign_c", "#3CE8FF", roughness=0.18, emission=2.8, pattern="scanlines")
+    for sx in (-6.2, 6.2):
+        for ty in (6.0, 15.5, 25.0):
+            create_cylinder(f"st_trk_{sx}_{ty}", 0.22, 1.85, (sx, ty, 1.05), m_bark, col, segs=8)
+            create_box(f"st_lf1_{sx}_{ty}", (1.55, 1.55, 1.15), (sx, ty, 2.35), m_leaf, col, bevel=0.12)
+            create_box(f"st_lf2_{sx}_{ty}", (1.05, 1.05, 0.85), (sx, ty, 3.10), m_leaf, col, bevel=0.10)
+    create_cylinder("st_hyd", 0.16, 0.72, (4.85, 4.4, 0.56), m_hyd, col, segs=10)
+    create_cylinder("st_hyd_cap", 0.19, 0.14, (4.85, 4.4, 0.94), m_hyd, col, segs=10)
+    create_cylinder("st_sg_pole", 0.05, 2.5, (-4.9, 4.6, 1.45), m_pole, col, segs=8)
+    create_box("st_sg_box", (0.95, 0.10, 0.42), (-4.9, 4.6, 2.75), m_sign, col, bevel=0.02)
     _add_skyline(col, "st_far", 38.0, 48.0, 20.0, 10, seed=29)
     create_sphere("st_sun_orb", 3.6, (7.0, 46.0, 15.0), m_orb, col, segs=20, rings=12)
     return col
@@ -1163,6 +1379,14 @@ def build_lab_interior():
             create_box(f"lb_srv_{sx}_{ry}", (0.85, 1.35, 3.8), (sx, ry, 1.9), m_metal, col, bevel=0.04)
             for iz, mled in enumerate((m_cyan, m_amber, m_red, m_cyan)):
                 create_box(f"lb_led_{sx}_{ry}_{iz}", (0.08, 0.65, 0.09), (sx - (0.44 if sx > 0 else -0.44), ry, 0.9 + iz * 0.78), mled, col, bevel=0.01)
+    # Lightweight dressing: hazard caution ring, core energy rings, overhead beacons & conduit pipes
+    m_haz = make_mat("lb_hazard", "#F2C12E", roughness=0.45, pattern="hazard")
+    create_ring("lb_haz_ring", 2.02, 0.14, (0.0, 3.4, 0.04), m_haz, col, rotation=(math.pi / 2.0, 0.0, 0.0))
+    create_ring("lb_core_r1", 0.72, 0.05, (0.0, 3.4, 1.55), m_cyan, col, rotation=(math.pi / 2.0, 0.0, 0.0))
+    create_ring("lb_core_r2", 0.92, 0.04, (0.0, 3.4, 2.45), m_amber, col, rotation=(math.pi / 2.0 + 0.35, 0.22, 0.0))
+    for sx in (-4.8, 4.8):
+        create_cylinder(f"lb_pipe_{sx}", 0.14, 5.6, (sx, 5.8, 2.9), m_metal, col, segs=10)
+        create_sphere(f"lb_bcn_{sx}", 0.20, (sx * 0.72, 5.6, 5.42), m_red, col, segs=10, rings=6)
     for ly in (-0.8, 1.6, 4.0):
         create_box(f"lb_cl_{ly}", (6.5, 0.28, 0.10), (0.0, ly, 5.88), m_cyan, col, bevel=0.02)
     return col
@@ -1197,6 +1421,19 @@ def build_classroom():
                 create_box(f"cl_dleg_{dx}_{dy}_{lx}", (0.07, 0.65, 1.02), (dx + lx, dy - 0.58, 0.52), m_leg, col, bevel=0.01)
             create_box(f"cl_ch_{dx}_{dy}", (0.72, 0.65, 0.10), (dx, dy + 0.08, 0.44), m_leg, col, bevel=0.025)
             create_box(f"cl_cb_{dx}_{dy}", (0.72, 0.09, 0.62), (dx, dy + 0.36, 0.78), m_leg, col, bevel=0.02)
+    # Lightweight dressing: wall clock, chalk tray, podium, pennant strip & desk book stacks
+    m_clock = make_mat("cl_clock", "#F8FAFC", roughness=0.25, emission=0.35)
+    m_book1 = make_mat("cl_book1", "#D94B5A", roughness=0.5, pattern="fabric")
+    m_book2 = make_mat("cl_book2", "#2F7DC4", roughness=0.5, pattern="fabric")
+    create_cylinder("cl_clk_rim", 0.38, 0.10, (0.0, 5.02, 4.45), m_leg, col, segs=16, rotation=(math.pi / 2.0, 0.0, 0.0))
+    create_cylinder("cl_clk_face", 0.32, 0.11, (0.0, 5.01, 4.45), m_clock, col, segs=16, rotation=(math.pi / 2.0, 0.0, 0.0))
+    create_box("cl_clk_h1", (0.04, 0.03, 0.20), (0.0, 4.94, 4.53), m_leg, col, bevel=0.0)
+    create_box("cl_clk_h2", (0.16, 0.03, 0.04), (0.07, 4.94, 4.45), m_leg, col, bevel=0.0)
+    create_box("cl_tray", (5.5, 0.22, 0.07), (0.0, 4.88, 1.88), m_frame, col, bevel=0.01)
+    create_box("cl_pod", (1.25, 0.72, 1.15), (-3.85, 3.95, 0.575), m_desk, col, bevel=0.03)
+    create_box("cl_book_a", (0.42, 0.30, 0.09), (-1.85, -0.52, 1.16), m_book1, col, bevel=0.01)
+    create_box("cl_book_b", (0.38, 0.28, 0.08), (1.80, 1.82, 1.15), m_book2, col, bevel=0.01)
+    create_box("cl_banner", (3.2, 0.05, 0.42), (-3.5, 5.02, 4.35), m_book2, col, bevel=0.01)
     return col
 
 
@@ -1223,6 +1460,13 @@ def build_hallway():
     create_box("hl_door", (2.6, 0.16, 3.1), (0.0, 14.8, 1.55), m_door, col, bevel=0.03)
     for gx in (-0.58, 0.58):
         create_box(f"hl_dg_{gx}", (0.72, 0.08, 1.25), (gx, 14.70, 2.15), m_glass, col, bevel=0.02)
+    # Lightweight dressing: glowing EXIT sign, ceiling ribs, door mat & wall banner
+    m_exit = make_mat("hl_exit_sign", "#2CE88A", roughness=0.18, emission=3.8, pattern="scanlines")
+    m_mat_f = make_mat("hl_mat", "#2B3646", roughness=0.75, pattern="fabric")
+    create_box("hl_exit_box", (0.95, 0.18, 0.36), (0.0, 14.62, 3.55), m_exit, col, bevel=0.02)
+    create_box("hl_dmat", (2.8, 1.1, 0.025), (0.0, 13.9, 0.012), m_mat_f, col, bevel=0.005)
+    for ry in (1.2, 5.8, 10.2):
+        create_box(f"hl_rib_{ry}", (7.2, 0.24, 0.22), (0.0, ry, 4.52), m_tile, col, bevel=0.02)
     for cy in (-1.0, 3.5, 8.0, 12.5):
         create_box(f"hl_lt_{cy}", (2.4, 0.65, 0.10), (0.0, cy, 4.56), m_light, col, bevel=0.02)
     return col
@@ -1246,8 +1490,158 @@ def build_rooftop():
             create_cylinder(f"rf_wtl_{lx}_{ly}", 0.12, 2.6, (lx, ly, 1.3), m_metal, col, segs=8)
     create_cylinder("rf_wt", 1.35, 2.4, (-4.8, 4.0, 3.65), m_wood, col, segs=18)
     create_cylinder("rf_ant", 0.08, 5.2, (5.5, 5.8, 2.6), m_metal, col, segs=8)
+    # Lightweight dressing: AC vents, stairwell bulkhead, caution edge, string lights & dish
+    m_bulb = make_mat("rf_bulb", "#FFE88A", roughness=0.12, emission=4.2)
+    m_haz = make_mat("rf_hazard", "#F2C12E", roughness=0.45, pattern="hazard")
+    m_conc = make_mat("rf_conc", "#586274", roughness=0.62, pattern="concrete")
+    create_box("rf_hvac2", (1.6, 1.2, 0.95), (2.2, 5.2, 0.475), m_metal, col, bevel=0.05)
+    create_box("rf_duct", (2.6, 0.42, 0.36), (3.4, 4.8, 0.88), m_metal, col, bevel=0.03)
+    create_box("rf_stair", (2.6, 3.0, 2.5), (-6.0, 0.2, 1.25), m_conc, col, bevel=0.04)
+    create_box("rf_haz_b", (15.4, 0.36, 0.04), (0.0, 7.15, 0.02), m_haz, col, bevel=0.0)
+    create_cylinder("rf_dish_p", 0.07, 1.4, (-2.6, 6.6, 1.1), m_metal, col, segs=8)
+    create_cylinder("rf_dish", 0.72, 0.14, (-2.6, 6.6, 1.9), m_metal, col, segs=14, rotation=(0.9, 0.2, 0.0))
+    for i in range(9):
+        t = i / 8.0
+        bx = -5.2 + 10.6 * t
+        by = 4.2 + 1.6 * t
+        bz = 4.05 - 0.55 * math.sin(t * math.pi)
+        create_sphere(f"rf_str_b_{i}", 0.11, (bx, by, bz), m_bulb, col, segs=8, rings=6)
     create_sphere("rf_beacon", 0.18, (5.5, 5.8, 5.3), m_red, col, segs=12, rings=8)
     _add_skyline(col, "rf_sky", 14.0, 34.0, 22.0, 14, seed=23)
+    return col
+
+
+
+
+def build_alleyway():
+    """Narrow brick urban alley with puddles, fire escape, dumpster, crates & neon signs."""
+    col = make_collection("room_alleyway")
+    m_road = make_mat("al_road", "#222938", roughness=0.45, pattern="asphalt")
+    m_puddle = make_mat("al_puddle", "#3C6E9C", roughness=0.06, metallic=0.25, emission=0.22)
+    m_curb = make_mat("al_curb", "#4A5468", roughness=0.60, pattern="concrete")
+    m_brick_l = make_mat("al_brick_l", "#683C3A", roughness=0.72, pattern="brick")
+    m_brick_r = make_mat("al_brick_r", "#3B4254", roughness=0.72, pattern="brick")
+    m_metal = make_mat("al_metal", "#4A566B", roughness=0.35, metallic=0.60, pattern="metal")
+    m_dump = make_mat("al_dump_m", "#2B5B4A", roughness=0.45, metallic=0.35, pattern="metal")
+    m_lid = make_mat("al_lid_m", "#1E2530", roughness=0.55, pattern="metal")
+    m_crate = make_mat("al_crate_w", "#8A623F", roughness=0.58, pattern="planks")
+    m_cyan = make_mat("al_sign_c", "#32F0FF", roughness=0.12, emission=4.2, pattern="scanlines")
+    m_pink = make_mat("al_sign_p", "#FF4E8C", roughness=0.12, emission=4.0, pattern="scanlines")
+    m_amber = make_mat("al_sign_a", "#FFD15C", roughness=0.15, emission=3.8)
+    m_win = make_mat("al_win", "#6FB8FF", roughness=0.15, emission=1.1, pattern="window_grid")
+
+    # Ground + curbs + glossy puddle patches
+    create_box("al_road", (10.0, 34.0, 0.2), (0.0, 10.0, -0.1), m_road, col, bevel=0.01)
+    for sx in (-3.6, 3.6):
+        create_box(f"al_curb_{sx}", (1.6, 34.0, 0.26), (sx, 10.0, 0.08), m_curb, col, bevel=0.03)
+    create_box("al_puddle_1", (2.6, 3.2, 0.015), (-0.4, 3.2, 0.008), m_puddle, col, bevel=0.01)
+    create_box("al_puddle_2", (1.9, 2.6, 0.015), (0.8, 10.2, 0.008), m_puddle, col, bevel=0.01)
+
+    # Tall canyon brick walls
+    create_box("al_wall_l", (0.8, 34.0, 14.0), (-4.6, 10.0, 7.0), m_brick_l, col, bevel=0.03)
+    create_box("al_wall_r", (0.8, 34.0, 14.0), (4.6, 10.0, 7.0), m_brick_r, col, bevel=0.03)
+    # Recessed lit apartment windows on upper walls
+    for wy in (2.5, 7.0, 11.5, 16.0):
+        for wz in (3.6, 6.8):
+            create_box(f"al_wl_{wy}_{wz}", (0.14, 1.3, 1.65), (-4.18, wy, wz), m_win, col, bevel=0.02)
+            create_box(f"al_wr_{wy}_{wz}", (0.14, 1.3, 1.65), (4.18, wy, wz), m_win, col, bevel=0.02)
+
+    # Fire escape landings + railings along left brick wall
+    for fz in (3.0, 6.2):
+        create_box(f"al_fe_pl_{fz}", (1.15, 4.8, 0.14), (-3.65, 5.2, fz), m_metal, col, bevel=0.02)
+        create_box(f"al_fe_rail_{fz}", (0.08, 4.8, 0.08), (-3.12, 5.2, fz + 0.85), m_metal, col, bevel=0.01)
+        for py in (2.9, 5.2, 7.5):
+            create_box(f"al_fe_p_{fz}_{py}", (0.08, 0.08, 0.88), (-3.12, py, fz + 0.44), m_metal, col, bevel=0.01)
+    create_box("al_fe_stair", (0.12, 3.6, 0.14), (-3.28, 8.6, 4.6), m_metal, col, bevel=0.01, rotation=(0.82, 0.0, 0.0))
+
+    # Dumpster + stacked crates + trash cans + wall conduit pipes
+    create_box("al_dump", (1.65, 2.8, 1.35), (3.1, 6.6, 0.88), m_dump, col, bevel=0.05)
+    create_box("al_dump_lid", (1.72, 2.88, 0.14), (3.1, 6.6, 1.60), m_lid, col, bevel=0.03)
+    create_box("al_crate_1", (1.05, 1.05, 1.05), (-3.15, 2.0, 0.72), m_crate, col, bevel=0.04)
+    create_box("al_crate_2", (0.92, 0.92, 0.88), (-3.15, 3.25, 0.64), m_crate, col, bevel=0.04)
+    create_box("al_crate_3", (0.78, 0.78, 0.74), (-3.12, 2.15, 1.60), m_crate, col, bevel=0.04)
+    create_cylinder("al_can_1", 0.34, 0.92, (3.25, 2.2, 0.66), m_metal, col, segs=12)
+    create_cylinder("al_can_2", 0.34, 0.92, (3.18, 3.1, 0.66), m_metal, col, segs=12)
+    create_cylinder("al_pipe_r", 0.11, 13.0, (4.05, 10.5, 6.5), m_metal, col, segs=8)
+
+    # Neon signs + overhead string bulbs
+    create_box("al_sign_1", (0.18, 1.85, 0.72), (4.02, 5.2, 3.65), m_cyan, col, bevel=0.03)
+    create_box("al_sign_2", (0.18, 1.45, 1.10), (-3.98, 9.5, 4.45), m_pink, col, bevel=0.03)
+    create_box("al_sign_3", (0.16, 1.60, 0.65), (4.02, 13.2, 4.10), m_pink, col, bevel=0.03)
+    for by in (1.5, 6.0, 10.5, 15.0):
+        for i in range(5):
+            t = i / 4.0
+            bx = -3.8 + 7.6 * t
+            bz = 5.45 - 0.50 * math.sin(t * math.pi)
+            create_sphere(f"al_bulb_{by}_{i}", 0.12, (bx, by, bz), m_amber, col, segs=8, rings=6)
+
+    # Distant alley gate + skyline silhouettes peeking above far end
+    create_box("al_back_l", (2.4, 0.6, 8.0), (-3.2, 23.5, 4.0), m_brick_r, col, bevel=0.02)
+    create_box("al_back_r", (2.4, 0.6, 8.0), (3.2, 23.5, 4.0), m_brick_l, col, bevel=0.02)
+    _add_skyline(col, "al_sky", 26.0, 38.0, 12.0, 8, seed=37)
+    return col
+
+
+def build_subway_platform():
+    """Underground metro platform with tiled walls, yellow hazard edge, rails & glowing train."""
+    col = make_collection("room_subway_platform")
+    m_plat = make_mat("sb_plat", "#6D788A", roughness=0.45, pattern="tile")
+    m_wall = make_mat("sb_wall", "#3A4961", roughness=0.52, pattern="tile")
+    m_ceil = make_mat("sb_ceil", "#232B3A", roughness=0.60, pattern="concrete")
+    m_haz = make_mat("sb_hazard", "#F5C428", roughness=0.45, pattern="hazard")
+    m_pit = make_mat("sb_pit", "#1A202C", roughness=0.72, pattern="asphalt")
+    m_metal = make_mat("sb_metal", "#5C6B82", roughness=0.30, metallic=0.65, pattern="metal")
+    m_tie = make_mat("sb_tie_w", "#523B2B", roughness=0.65, pattern="planks")
+    m_train = make_mat("sb_train", "#2B69A8", roughness=0.25, metallic=0.40, pattern="metal")
+    m_stripe = make_mat("sb_stripe", "#FF5447", roughness=0.25)
+    m_win = make_mat("sb_twin", "#FFF0B3", roughness=0.14, emission=3.4, pattern="scanlines")
+    m_light = make_mat("sb_light", "#E0F4FF", roughness=0.15, emission=3.8)
+    m_sign = make_mat("sb_sign", "#38E8FF", roughness=0.15, emission=3.2, pattern="scanlines")
+    m_wood = make_mat("sb_bench_w", "#8C623B", roughness=0.50, pattern="planks")
+
+    # Platform floor + yellow hazard edge strip along back edge
+    create_box("sb_plat", (20.0, 10.6, 0.4), (0.0, -0.7, -0.2), m_plat, col, bevel=0.02)
+    create_box("sb_hazard", (20.0, 0.58, 0.03), (0.0, 4.30, 0.015), m_haz, col, bevel=0.005)
+    create_box("sb_curb_wall", (20.0, 0.25, 1.3), (0.0, 4.55, -0.65), m_ceil, col, bevel=0.02)
+
+    # Recessed track pit + steel rails + wooden ties
+    create_box("sb_pit", (20.0, 5.2, 0.2), (0.0, 7.1, -1.2), m_pit, col, bevel=0.0)
+    for ry in (5.65, 7.45):
+        create_box(f"sb_rail_{ry}", (20.0, 0.14, 0.16), (0.0, ry, -0.98), m_metal, col, bevel=0.01)
+    for tx in range(-9, 10, 1):
+        create_box(f"sb_tie_{tx}", (0.28, 2.35, 0.10), (tx * 1.0, 6.55, -1.07), m_tie, col, bevel=0.01)
+
+    # Parked subway train spanning behind platform edge
+    create_box("sb_train_body", (16.5, 2.65, 3.35), (0.5, 6.65, 0.85), m_train, col, bevel=0.14)
+    create_box("sb_train_stripe", (16.56, 2.70, 0.28), (0.5, 6.65, 0.42), m_stripe, col, bevel=0.02)
+    for wx in (-5.8, -3.5, -1.2, 1.1, 3.4, 5.7, 7.8):
+        create_box(f"sb_tw_{wx}", (1.65, 0.12, 1.05), (wx, 5.31, 1.35), m_win, col, bevel=0.03)
+    for dx in (-2.35, 2.25, 6.8):
+        create_box(f"sb_td_{dx}", (0.95, 0.10, 2.25), (dx, 5.31, 0.72), m_metal, col, bevel=0.02)
+    create_sphere("sb_headlight", 0.24, (-7.78, 6.1, 0.22), m_light, col, segs=10, rings=8)
+
+    # Station back/side walls, ceiling & structural columns (kept wide of center framing)
+    create_box("sb_bw", (20.0, 0.4, 6.8), (0.0, 9.6, 2.4), m_wall, col, bevel=0.02)
+    create_box("sb_lw", (0.4, 16.0, 6.8), (-9.8, 2.0, 2.4), m_wall, col, bevel=0.02)
+    create_box("sb_rw", (0.4, 16.0, 6.8), (9.8, 2.0, 2.4), m_wall, col, bevel=0.02)
+    create_box("sb_ceil", (20.0, 16.0, 0.35), (0.0, 2.0, 5.75), m_ceil, col, bevel=0.02)
+    for cx in (-5.2, 5.2):
+        create_box(f"sb_col_{cx}", (0.78, 0.78, 5.8), (cx, 3.2, 2.9), m_wall, col, bevel=0.04)
+        create_box(f"sb_col_b_{cx}", (0.86, 0.86, 0.38), (cx, 3.2, 0.19), m_metal, col, bevel=0.02)
+    # Ceiling beams + light troughs + hanging station sign
+    for by in (-2.0, 1.4, 4.8):
+        create_box(f"sb_beam_{by}", (20.0, 0.38, 0.42), (0.0, by, 5.45), m_ceil, col, bevel=0.02)
+    for lx in (-4.8, 0.0, 4.8):
+        create_box(f"sb_lt_{lx}", (3.2, 0.55, 0.12), (lx, 1.2, 5.52), m_light, col, bevel=0.02)
+    create_box("sb_sign_h", (3.6, 0.16, 0.65), (0.0, 3.2, 4.45), m_sign, col, bevel=0.02)
+    for sx in (-1.35, 1.35):
+        create_cylinder(f"sb_sr_{sx}", 0.04, 1.1, (sx, 3.2, 5.2), m_metal, col, segs=8)
+
+    # Platform benches on outer sides
+    for bx in (-4.2, 4.2):
+        create_box(f"sb_bn_top_{bx}", (2.2, 0.68, 0.12), (bx, 0.2, 0.52), m_wood, col, bevel=0.03)
+        for lx in (-0.85, 0.85):
+            create_box(f"sb_bn_l_{bx}_{lx}", (0.12, 0.58, 0.48), (bx + lx, 0.2, 0.24), m_metal, col, bevel=0.02)
     return col
 
 
@@ -1259,6 +1653,8 @@ ROOM_BUILDERS = {
     "classroom_wide": build_classroom,
     "hallway": build_hallway,
     "rooftop": build_rooftop,
+    "alleyway": build_alleyway,
+    "subway_platform": build_subway_platform,
 }
 
 SLOT_POS = {
@@ -1307,6 +1703,24 @@ SLOT_POS = {
         "right": (1.85, 0.6, 0.0),
         "back_center": (0.0, 5.2, 0.0),
         "titan_far": (0.0, 11.5, -2.0),
+    },
+    "alleyway": {
+        "center": (0.0, 1.4, 0.0),
+        "left": (-1.45, 1.6, 0.0),
+        "right": (1.45, 1.6, 0.0),
+        "back_center": (0.0, 8.8, 0.0),
+        "titan_far": (0.0, 15.0, 0.0),
+        "left_line": (-1.9, 4.4, 0.0),
+        "right_line": (1.9, 4.4, 0.0),
+    },
+    "subway_platform": {
+        "center": (0.0, 1.2, 0.0),
+        "left": (-1.85, 1.3, 0.0),
+        "right": (1.85, 1.3, 0.0),
+        "back_center": (0.0, 3.6, 0.0),
+        "titan_far": (0.0, 8.2, -1.0),
+        "left_line": (-2.6, 2.8, 0.0),
+        "right_line": (2.6, 2.8, 0.0),
     },
 }
 
@@ -1542,16 +1956,25 @@ def get_camera_pose(preset, u: float, focus_pt: tuple, group_pt: tuple, room_key
         return pos, tgt, 30.0 + 8.0 * e, 8.5
     if p == "orbit_left":
         ang = math.radians(-26.0 + 52.0 * e)
-        rad = 4.6
-        pos = (gx + math.sin(ang) * rad, gy - math.cos(ang) * rad, gz + 0.35)
+        rad = 4.6 if room_key != "alleyway" else 4.2
+        px = gx + math.sin(ang) * rad
+        if room_key == "alleyway":
+            px = clamp(px, -3.2, 3.2)
+        pos = (px, gy - math.cos(ang) * rad, gz + 0.35)
         return pos, (gx, gy, gz - 0.08), 32.0, 0.0
     if p == "orbit_right":
         ang = math.radians(26.0 - 52.0 * e)
-        rad = 4.6
-        pos = (gx + math.sin(ang) * rad, gy - math.cos(ang) * rad, gz + 0.35)
+        rad = 4.6 if room_key != "alleyway" else 4.2
+        px = gx + math.sin(ang) * rad
+        if room_key == "alleyway":
+            px = clamp(px, -3.2, 3.2)
+        pos = (px, gy - math.cos(ang) * rad, gz + 0.35)
         return pos, (gx, gy, gz - 0.08), 32.0, 0.0
     if p == "whip_pan":
-        pos = (gx - 2.4 + 4.8 * e, gy - 4.8, gz + 0.25)
+        px = gx - 2.4 + 4.8 * e
+        if room_key == "alleyway":
+            px = clamp(px, -3.1, 3.1)
+        pos = (px, gy - 4.8, gz + 0.25)
         tgt = (gx - 1.2 + 2.4 * e, gy + 0.5, gz)
         return pos, tgt, 30.0, 0.0
     if p == "title_wide":
@@ -1589,6 +2012,10 @@ def _apply_workbench_shading(scene, scale_pct: int, fast_mode: bool = False, aa_
         ("show_shadows", not fast_mode),
         ("show_cavity", not fast_mode),
         ("cavity_type", "BOTH"),
+        ("cavity_ridge_factor", 1.15),
+        ("cavity_valley_factor", 1.05),
+        ("curvature_ridge_factor", 0.90),
+        ("curvature_valley_factor", 0.80),
         ("show_specular_highlight", not fast_mode),
     )
     for attr, val in settings:
@@ -1619,6 +2046,7 @@ def configure_render(
     img_format: str = "PNG",
     fast_mode: bool = False,
     aa_override: str | None = None,
+    jpeg_quality: int | None = None,
 ):
     w = max(64, int(width))
     h = max(64, int(height))
@@ -1663,7 +2091,8 @@ def configure_render(
         pass
     try:
         if fmt == "JPEG" and hasattr(img_settings, "quality"):
-            img_settings.quality = 85 if fast_mode else 90
+            eff_q = safe_int(jpeg_quality, 85 if fast_mode else 92, 50, 100) if jpeg_quality is not None else (85 if fast_mode else 92)
+            img_settings.quality = eff_q
         elif fmt == "PNG" and hasattr(img_settings, "compression"):
             img_settings.compression = 0
     except Exception:
@@ -1716,9 +2145,10 @@ def configure_render(
                 pass
 
     aa_logged = getattr(scene.display, "render_aa", "N/A") if (is_workbench and hasattr(scene, "display")) else "N/A"
+    jq_logged = getattr(img_settings, "quality", "N/A") if fmt == "JPEG" else "N/A"
     log(
-        f"Engine={scene.render.engine} | Res={w}x{h}@{pct}% | Format={fmt} | "
-        f"AA={aa_logged} | Fast={fast_mode} | Available={sorted(avail_engines)}"
+        f"Engine={scene.render.engine} | Res={w}x{h}@{pct}% | Format={fmt}(q={jq_logged}) | "
+        f"AA={aa_logged} | Fast={fast_mode} | Tex={_USE_TEXTURES} | Available={sorted(avail_engines)}"
     )
     return is_workbench, out_ext
 
@@ -1735,8 +2165,10 @@ def parse_cli_args(argv: list[str]):
     parser.add_argument("--format", dest="img_format", default=None)
     parser.add_argument("--aa", default=None)
     parser.add_argument("--fast", action="store_true")
+    parser.add_argument("--jpeg-quality", type=int, default=None)
     parser.add_argument("--textures-dir", default=None)
     parser.add_argument("--use-textures", action="store_true")
+    parser.add_argument("--no-textures", action="store_true")
     args, unknown = parser.parse_known_args(raw_args)
     if unknown:
         log(f"WARN: Ignoring unrecognized CLI options: {unknown}")
@@ -1804,13 +2236,22 @@ def main():
     if not isinstance(shots, list) or not shots:
         raise SystemExit(f"ERROR: Manifest {manifest_path} contains zero shots.")
 
+    fast_mode = bool(args.fast or manifest.get("fast", False))
     tex_dir_raw = args.textures_dir or manifest.get("textures_dir")
     if tex_dir_raw:
         cand = Path(str(tex_dir_raw))
         _TEX_DIR = cand if cand.exists() else None
     else:
         _TEX_DIR = None
-    _USE_TEXTURES = bool(args.use_textures or manifest.get("use_textures", False)) and (_TEX_DIR is not None)
+    # Built-in procedural tile textures are ON by default unless --no-textures or legacy --fast.
+    if args.no_textures:
+        _USE_TEXTURES = False
+    elif args.use_textures:
+        _USE_TEXTURES = True
+    elif isinstance(manifest.get("use_textures"), bool):
+        _USE_TEXTURES = manifest["use_textures"]
+    else:
+        _USE_TEXTURES = not fast_mode
 
     t0 = time.time()
     clear_scene()
@@ -1827,8 +2268,8 @@ def main():
     else:
         scale_pct = safe_int(manifest.get("scale", 100), 100, 25, 100)
     img_format = args.img_format or manifest.get("format", "PNG")
-    fast_mode = bool(args.fast or manifest.get("fast", False))
     aa_override = args.aa or manifest.get("aa")
+    jpeg_quality = args.jpeg_quality if args.jpeg_quality is not None else manifest.get("jpeg_quality")
 
     is_wb, out_ext = configure_render(
         scene,
@@ -1839,6 +2280,7 @@ def main():
         img_format=img_format,
         fast_mode=fast_mode,
         aa_override=aa_override,
+        jpeg_quality=jpeg_quality,
     )
 
     cam_data = bpy.data.cameras.new("MainCam")
