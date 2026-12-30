@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+from array import array
 import sys
 import time
 import traceback
@@ -413,6 +414,9 @@ def _face_image(stem: str, skin_hex: str):
     Workbench's TEXTURE colour mode ignores image alpha, so a transparent PNG
     would render as a dark plate. Flattening each layer onto the exact skin
     colour makes the plate blend into the head with no visible seam.
+
+    Uses only the standard library (Blender ships without numpy) and returns
+    None on any problem so the caller falls back to the 3D face.
     """
     if not _FACE_DECALS:
         return None
@@ -424,6 +428,7 @@ def _face_image(stem: str, skin_hex: str):
     d = _resolve_faces_dir()
     fp = (d / f"{stem}.png") if d is not None else None
     if fp is not None and fp.is_file():
+        src = None
         try:
             src = bpy.data.images.load(str(fp), check_existing=False)
             try:
@@ -431,36 +436,40 @@ def _face_image(stem: str, skin_hex: str):
             except Exception:
                 pass
             w, h = int(src.size[0]), int(src.size[1])
-            try:
-                import numpy as np
+            if w < 2 or h < 2:
+                raise ValueError(f"bad decal size {w}x{h}")
 
-                buf = np.empty(w * h * 4, dtype=np.float32)
-                src.pixels.foreach_get(buf)
-                px = buf.reshape(h, w, 4)
-                norm, _ = _normalize_hex(skin_hex)
-                skin = np.array(
-                    [int(norm[0:2], 16) / 255.0, int(norm[2:4], 16) / 255.0, int(norm[4:6], 16) / 255.0],
-                    dtype=np.float32,
-                )
-                a = px[..., 3:4]
-                px[..., 0:3] = px[..., 0:3] * a + skin * (1.0 - a)
-                px[..., 3] = 1.0
-                img = bpy.data.images.new(f"face_{stem}_{norm}", width=w, height=h, alpha=False)
-                img.pixels.foreach_set(px.reshape(-1))
-                try:
-                    img.pack()
-                except Exception:
-                    pass
-            except Exception as exc:
-                log(f"WARN: Could not flatten face decal {stem}: {exc}")
-                img = src
+            norm, _ = _normalize_hex(skin_hex)
+            skin = (
+                int(norm[0:2], 16) / 255.0,
+                int(norm[2:4], 16) / 255.0,
+                int(norm[4:6], 16) / 255.0,
+            )
+            buf = array.array("f", bytes(4 * w * h * 4))
+            src.pixels.foreach_get(buf)
+            for i in range(0, len(buf), 4):
+                a = buf[i + 3]
+                if a < 0.999:
+                    ia = 1.0 - a
+                    buf[i] = buf[i] * a + skin[0] * ia
+                    buf[i + 1] = buf[i + 1] * a + skin[1] * ia
+                    buf[i + 2] = buf[i + 2] * a + skin[2] * ia
+                    buf[i + 3] = 1.0
+            img = bpy.data.images.new(f"face_{stem}_{norm}", width=w, height=h, alpha=False)
+            img.pixels.foreach_set(buf)
             try:
-                bpy.data.images.remove(src)
+                img.pack()
             except Exception:
                 pass
         except Exception as exc:
-            log(f"WARN: Could not load face decal {stem}: {exc}")
+            log(f"WARN: Could not build face decal {stem} ({exc}); using the 3D face")
             img = None
+        finally:
+            if src is not None:
+                try:
+                    bpy.data.images.remove(src)
+                except Exception:
+                    pass
     _FACE_IMG_CACHE[key] = img
     return img
 
