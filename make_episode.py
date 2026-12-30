@@ -1679,6 +1679,58 @@ def set_episode_hook(story: dict) -> None:
     _EPISODE_HOOK = hook
 
 
+# --- CPU render budget ------------------------------------------------------
+# Calibrated on ubuntu-latest + Blender 5.0 Workbench: 1280x720 at 5x MSAA
+# renders ~1.15 s per frame. Everything scales with pixel count and AA cost.
+SECONDS_PER_FRAME_720P = 1.15
+_AA_COST = {"OFF": 0.62, "FXAA": 0.85, "5": 1.0, "8": 1.25, "11": 1.5, "16": 1.85}
+RENDER_BUDGET_SEC = int(os.getenv("RENDER_BUDGET_SEC", "2400"))  # 40 min of a 60 min job
+
+
+def estimate_render_seconds(total_frames: int, scale: int, aa: str) -> float:
+    px = (int(scale) / 100.0) ** 2
+    return float(total_frames) * SECONDS_PER_FRAME_720P * px * _AA_COST.get(str(aa).upper(), 1.0)
+
+
+def fit_render_budget(cfg: dict, total_frames: int, budget: int = RENDER_BUDGET_SEC) -> dict:
+    """Step the preset down until the estimated render fits the CPU budget.
+
+    Long-form episodes must never run for hours on a GitHub CPU runner, so this
+    trades frames and resolution before it trades the job timing out.
+    """
+    if total_frames <= 0 or budget <= 0:
+        return cfg
+    out_fps = max(1, int(OUT_FPS))
+    steps = [
+        (None, None),
+        (max(6, cfg["render_fps"] - 2), None),
+        (8, min(cfg["scale"], 85)),
+        (8, min(cfg["scale"], 70)),
+        (6, min(cfg["scale"], 60)),
+    ]
+    for fps, scale in steps:
+        trial = dict(cfg)
+        if fps is not None:
+            trial["render_fps"] = fps
+        if scale is not None:
+            trial["scale"] = scale
+        if trial["render_fps"] == cfg["render_fps"] and trial["scale"] == cfg["scale"] and fps is not None:
+            continue
+        render_frames = int(round(total_frames * trial["render_fps"] / float(out_fps)))
+        est = estimate_render_seconds(render_frames, trial["scale"], trial["aa"])
+        if est <= budget:
+            if trial["render_fps"] != cfg["render_fps"] or trial["scale"] != cfg["scale"]:
+                base_frames = int(round(total_frames * cfg["render_fps"] / float(out_fps)))
+                base_est = estimate_render_seconds(base_frames, cfg["scale"], cfg["aa"])
+                log(
+                    f"Render budget: {total_frames} output frames would need ~{base_est / 60:.0f} min at "
+                    f"{cfg['render_fps']} fps / {cfg['scale']}%; stepping down to {trial['render_fps']} fps / "
+                    f"{trial['scale']}% (~{est / 60:.0f} min) to stay inside {budget // 60} min."
+                )
+            return trial
+    return trial
+
+
 def composite_frame(raw_frame: Image.Image, shot: dict, gf: int, lf: int, scale: int = 100) -> Image.Image:
     local_t = lf / float(OUT_FPS)
     mood = shot["mood"]
@@ -2022,6 +2074,11 @@ def main(argv: list[str] | None = None) -> None:
 
     set_episode_hook(story)
     shot_spans = mix_episode_audio(story, shot_samples, not args.no_music, mixed_wav, SR)
+
+    # Long episodes must still finish inside the CPU job budget.
+    total_out_frames = int(shot_spans[-1]["end_frame"]) if shot_spans else 0
+    if not os.getenv("SKIP_RENDER_BUDGET"):
+        cfg = fit_render_budget(cfg, total_out_frames)
     render_ranges = write_blender_manifest(
         story, shot_spans, shot_samples,
         cfg["engine"], cfg["render_fps"], cfg["scale"], cfg["img_format"],
