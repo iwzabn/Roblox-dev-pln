@@ -257,7 +257,15 @@ jobs:
         env:
           POLY_PIZZA_KEY: ${{ secrets.POLY_PIZZA_KEY }}
         run: |
-          python3 fetch_backgrounds.py --per-room 4
+          # The Poly Pizza set for the main rooms is committed, so a render uses
+          # exactly those models. Only fetch when the manifest is missing, and
+          # never let the CDN's Cloudflare challenge block a render.
+          if [ -f assets/backgrounds/manifest.json ]; then
+            echo "Committed background props present, skipping download."
+            python3 backgrounds.py | head -20
+          else
+            python3 fetch_backgrounds.py --per-room 4
+          fi
 
       - name: Activate Python virtualenv
         run: |
