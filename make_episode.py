@@ -1323,6 +1323,7 @@ def mix_episode_audio(story: dict, shot_samples: list[np.ndarray], enable_music:
             "start_sec": sec_cursor,
             "end_sec": sec_cursor + target_n / float(sr),
             "duration": target_n / float(sr),
+            "speech_sec": raw_len / float(sr),
             "start_frame": out_cursor,
             "end_frame": out_cursor + out_frames - 1,
             "frames": out_frames,
@@ -2090,6 +2091,48 @@ def _draw_subtitle(overlay: Image.Image, text: str, speaker: str) -> None:
         y += lh
 
 
+def _word_chunks(text: str) -> list[str]:
+    """Split a line into one-word pops; short words ride with the next word."""
+    chunks, held = [], []
+    for word in (text or "").split():
+        held.append(word)
+        if len(word.strip(".,!?;:'\"")) > 3 or word[-1] in ".,!?;:" or len(held) == 2:
+            chunks.append(" ".join(held))
+            held = []
+    if held:
+        chunks.append(" ".join(held))
+    return chunks
+
+
+def _chunk_at(chunks: list[str], t: float, speech_sec: float, lead: float = 0.05) -> int:
+    """Which chunk is on screen at time t, sharing the line by letter count."""
+    weights = [len(c) + 2 for c in chunks]
+    pos = max(0.0, t - lead) / max(0.01, speech_sec) * sum(weights)
+    acc = 0
+    for i, w in enumerate(weights):
+        acc += w
+        if pos < acc:
+            return i
+    return len(chunks) - 1
+
+
+def _draw_word(overlay: Image.Image, chunk: str, keyword: str) -> None:
+    """One large caption pop in the lower third."""
+    d = ImageDraw.Draw(overlay)
+    size = int(overlay.width * 0.075)
+    while True:
+        font = load_font(size, heavy=True)
+        bb = d.textbbox((0, 0), chunk, font=font, stroke_width=10)
+        if bb[2] - bb[0] <= overlay.width * 0.9 or size <= 24:
+            break
+        size -= 4
+    x = (overlay.width - (bb[2] - bb[0])) // 2 - bb[0]
+    y = int(overlay.height * 0.80) - (bb[3] - bb[1]) // 2 - bb[1]
+    words = [w.lower().strip(".,!?;:'\"") for w in chunk.split()]
+    colour = CAPTION_YELLOW if keyword and keyword.lower() in words else CAPTION_WHITE
+    _draw_outlined_text(d, (x, y), chunk, font, colour, stroke=10)
+
+
 def _draw_hook(overlay: Image.Image, text: str) -> None:
     """Bold yellow hook banner near the top of the frame."""
     if not text:
@@ -2314,9 +2357,21 @@ def composite_and_encode(
                 badge_layer = _new_overlay()
                 _draw_badge(badge_layer, badge_text)
                 badge_layer = _fit_overlay(badge_layer, (W, H))
-            sub_layer = _new_overlay()
-            _draw_subtitle(sub_layer, shot["text"], shot["speaker"])
-            sub_layer = _fit_overlay(sub_layer, (W, H))
+            # CAPTION_STYLE=full brings back the whole-sentence captions.
+            full_captions = os.getenv("CAPTION_STYLE", "word").strip().lower() == "full"
+            chunks = [] if full_captions else _word_chunks(shot["text"])
+            keyword = _pick_keyword(shot["text"])
+            sub_layers: dict[int, Image.Image] = {}
+
+            def _caption(i: int) -> Image.Image:
+                if i not in sub_layers:
+                    layer = _new_overlay()
+                    if chunks:
+                        _draw_word(layer, chunks[i], keyword)
+                    else:
+                        _draw_subtitle(layer, shot["text"], shot["speaker"])
+                    sub_layers[i] = _fit_overlay(layer, (W, H))
+                return sub_layers[i]
             title_settled = _build_title_layers((W, H), title_card, ease_out_back(1.0, overshoot=1.18)) if title_card else None
 
             for lf in range(out_n):
@@ -2345,7 +2400,8 @@ def composite_and_encode(
                 flash_active = has_flash and local_t < 0.22
                 title_animating = bool(title_card) and local_t < 0.28
                 is_static = not (has_rain or shake_active or flash_active or title_animating)
-                static_key = (s_idx, gi0, gi1, round(frac, 4))
+                word_i = _chunk_at(chunks, local_t, sp.get("speech_sec", sp["duration"])) if chunks else 0
+                static_key = (s_idx, gi0, gi1, round(frac, 4), word_i)
 
                 if is_static and last_static_key == static_key and last_static_bytes is not None:
                     proc.stdin.write(last_static_bytes)
@@ -2371,7 +2427,7 @@ def composite_and_encode(
                         if tl is not None:
                             shadow, glow, layer = tl
                             rgba = _blit_overlay(_blit_overlay(_blit_overlay(rgba, shadow), glow), layer)
-                    frame_bytes = _blit_overlay(rgba, sub_layer).convert("RGB").tobytes()
+                    frame_bytes = _blit_overlay(rgba, _caption(word_i)).convert("RGB").tobytes()
                     if is_static:
                         last_static_key = static_key
                         last_static_bytes = frame_bytes
