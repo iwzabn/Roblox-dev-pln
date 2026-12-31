@@ -571,7 +571,9 @@ def set_collection_visible(col, visible: bool):
     objs = getattr(col, "all_objects", None)
     if objs is None:
         objs = col.objects
-    for obj in objs:
+    # Snapshot first: toggling visibility while iterating a live collection
+    # invalidates the iterator and can take Blender down mid-render.
+    for obj in list(objs):
         try:
             obj.hide_render = not visible
             obj.hide_viewport = not visible
@@ -1709,9 +1711,22 @@ def import_background_props(room_key: str, col, seed: str = "", limit=None, fast
     """
     if _backgrounds is None or fast:
         return 0
+    # Measure the set before dressing it: the planner needs the real footprint so
+    # a prop cannot land behind a back wall or off the edge of frame.
+    room_min = room_max = None
+    try:
+        room_min, room_max = _prop_bbox(list(getattr(col, "all_objects", [])))
+        if room_min and room_max:
+            room_min = (room_min[0], room_min[1])
+            room_max = (room_max[0], room_max[1])
+    except Exception:
+        room_min = room_max = None
     try:
         manifest = _backgrounds.load_manifest()
-        placements = _backgrounds.plan(room_key, manifest, limit=limit, seed=seed or room_key)
+        placements = _backgrounds.plan(
+            room_key, manifest, limit=limit, seed=seed or room_key,
+            room_min=room_min, room_max=room_max,
+        )
     except Exception as exc:
         log(f"props: planning failed for {room_key}: {exc}")
         return 0

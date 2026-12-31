@@ -54,6 +54,48 @@ ANCHORS: dict[str, tuple[float, float]] = {
     "near_right": (3.6, 2.8),
 }
 
+# Rooms are film sets, not open worlds: the stage box below is the area that is
+# both inside the set and inside the camera's field of view. Anchors are derived
+# from it, so a prop never lands behind a back wall or off the edge of frame.
+STAGE_HALF_WIDTH = 4.8
+STAGE_MIN_Y = 1.0
+STAGE_MAX_Y = 9.4
+STAGE_MARGIN = 1.1
+
+
+def stage_bounds(room_min: tuple[float, float] | None = None,
+                 room_max: tuple[float, float] | None = None) -> tuple[float, float, float]:
+    """(left, right, back_y) for a room, clipped to the visible stage box."""
+    left, right = -STAGE_HALF_WIDTH, STAGE_HALF_WIDTH
+    back = STAGE_MAX_Y
+    if room_min and room_max:
+        try:
+            left = max(left, float(room_min[0]) + 0.9)
+            right = min(right, float(room_max[0]) - 0.9)
+            back = min(back, float(room_max[1]) - STAGE_MARGIN)
+        except (TypeError, ValueError, IndexError):
+            pass
+    if right - left < 2.0:            # tiny or unknown room: keep a sane band
+        left, right = -2.2, 2.2
+    back = max(back, STAGE_MIN_Y + 2.5)
+    return left, right, back
+
+
+def anchors_for(room_min=None, room_max=None) -> dict[str, tuple[float, float]]:
+    left, right, back = stage_bounds(room_min, room_max)
+    return {
+        "back_center": (0.0, back),
+        "back_left": (left + 1.0, back - 1.2),
+        "back_right": (right - 1.0, back - 1.2),
+        "far_left": (left + 0.9, back - 0.4),
+        "far_right": (right - 0.9, back - 0.4),
+        "mid_left": (left + 1.3, back - 3.6),
+        "mid_right": (right - 1.3, back - 3.6),
+        "near_left": (left + 2.1, back - 5.2),
+        "near_right": (right - 2.1, back - 5.2),
+    }
+
+
 # Filled in this order, so the first props downloaded get the readable spots.
 ANCHOR_ORDER = (
     "back_center", "back_left", "back_right",
@@ -126,6 +168,8 @@ def plan(
     seed: str = "",
     prop_dir: str | Path | None = None,
     extra: list[dict] | None = None,
+    room_min: tuple[float, float] | None = None,
+    room_max: tuple[float, float] | None = None,
 ) -> list[dict]:
     """Where each downloaded prop goes for one room.
 
@@ -137,6 +181,7 @@ def plan(
     placements: list[dict] = []
     used_anchors: set[str] = set()
     free_anchors = list(ANCHOR_ORDER)
+    anchors = anchors_for(room_min, room_max)
 
     for index, entry in enumerate(entries):
         if limit is not None and len(placements) >= int(limit):
@@ -146,13 +191,13 @@ def plan(
             continue
 
         anchor = str(entry.get("anchor") or "").strip().lower()
-        if anchor not in ANCHORS:
+        if anchor not in anchors:
             anchor = next((a for a in free_anchors if a not in used_anchors), "")
             if not anchor:
                 # Stage is full: stack the rest behind the back row.
                 anchor = "back_center"
         used_anchors.add(anchor)
-        ax, ay = ANCHORS[anchor]
+        ax, ay = anchors[anchor]
 
         # Spread props that share an anchor so they never sit inside each other.
         spread = 0.0
