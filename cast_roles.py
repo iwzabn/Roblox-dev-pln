@@ -146,6 +146,60 @@ def library_index(library: dict[str, dict] | None = None) -> dict[str, str]:
     return index
 
 
+# --------------------------------------------------------------- voices ----
+# Every published character needs a voice of their own, otherwise the whole
+# library collapses onto the narrator. Kokoro ships these US English voices.
+KOKORO_FEMALE = (
+    "af_heart", "af_bella", "af_nicole", "af_aoede", "af_kore", "af_sarah",
+    "af_nova", "af_sky", "af_jessica", "af_river", "af_alloy",
+)
+KOKORO_MALE = (
+    "am_fenrir", "am_puck", "am_michael", "am_echo", "am_eric", "am_liam",
+    "am_onyx", "am_adam", "am_santa",
+)
+EDGE_FEMALE = (
+    "en-US-AriaNeural", "en-US-AvaNeural", "en-US-JennyNeural",
+    "en-US-EmmaNeural", "en-US-MichelleNeural", "en-US-AnaNeural",
+)
+EDGE_MALE = (
+    "en-US-BrianNeural", "en-US-AndrewNeural", "en-US-GuyNeural",
+    "en-US-EricNeural", "en-US-ChristopherNeural", "en-US-RogerNeural",
+)
+
+
+def _voice_hash(character_id: str, salt: str) -> int:
+    return int(hashlib.sha256(f"{character_id}|{salt}".encode("utf-8")).hexdigest()[:8], 16)
+
+
+def voice_for(character_id: str, entry: dict | None = None) -> dict:
+    """A stable voice for any character, derived from their id and build.
+
+    Two characters can share a Kokoro voice once the pool runs out, but the
+    speed offset keeps them from sounding identical, and the choice never
+    changes between runs.
+    """
+    cid = str(character_id or "").strip()
+    entry = entry if isinstance(entry, dict) else {}
+    build = character_build(entry).lower()
+    female = build == "female"
+    if not build:
+        # No build on the record: split the library roughly 50/50 by hash.
+        female = _voice_hash(cid, "gender") % 2 == 0
+    kokoro = KOKORO_FEMALE if female else KOKORO_MALE
+    edge = EDGE_FEMALE if female else EDGE_MALE
+    ki = _voice_hash(cid, "kokoro") % len(kokoro)
+    ei = _voice_hash(cid, "edge") % len(edge)
+    # -4% .. +6% around the voice's own pace, in 2% steps.
+    speed = round(0.96 + (_voice_hash(cid, "speed") % 6) * 0.02, 3)
+    return {
+        "kokoro_voice": kokoro[ki],
+        "kokoro_speed": speed,
+        "edge_voices": [edge[ei], *[v for v in edge if v != edge[ei]]],
+        "prosody": ("+0%", "+0Hz"),
+        "build": build or "unknown",
+    }
+
+
 def character_build(entry: dict) -> str:
     """'female' / 'male' / '' from a registry entry, whichever field carries it."""
     render = entry.get("render") or {}

@@ -242,6 +242,262 @@
         "target_height": 1.0,
         "yaw": null
       }
+    ],
+    "alleyway": [
+      {
+        "file": "alleyway/dumpster-qmykhtunxb.glb",
+        "title": "Dumpster",
+        "source": "poly.pizza",
+        "id": "QmYKHtUnxb",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.35,
+        "yaw": null
+      },
+      {
+        "file": "alleyway/fruit-crate-axulvwhoev.glb",
+        "title": "Fruit Crate",
+        "source": "poly.pizza",
+        "id": "aXulVWHOeV",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 0.85,
+        "yaw": null
+      },
+      {
+        "file": "alleyway/trashcan-small-i7hduydlkx.glb",
+        "title": "Trashcan Small",
+        "source": "poly.pizza",
+        "id": "i7HDuYDLkx",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.05,
+        "yaw": null
+      }
+    ],
+    "bedroom_window": [
+      {
+        "file": "bedroom_window/bed-single-sn8az3odmr.glb",
+        "title": "Bed Single",
+        "source": "poly.pizza",
+        "id": "sn8az3odMR",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 0.75,
+        "yaw": null
+      },
+      {
+        "file": "bedroom_window/night-stand-08s1j15jcx.glb",
+        "title": "Night Stand",
+        "source": "poly.pizza",
+        "id": "08S1j15Jcx",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 0.6,
+        "yaw": null
+      },
+      {
+        "file": "bedroom_window/light-bulb-kdo0sbqw9y.glb",
+        "title": "Light bulb",
+        "source": "poly.pizza",
+        "id": "kDo0SbQW9Y",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.5,
+        "yaw": null
+      }
+    ],
+    "hallway": [
+      {
+        "file": "hallway/padlock-2zshgkvr3f.glb",
+        "title": "Padlock",
+        "source": "poly.pizza",
+        "id": "2ZSHgKVr3F",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.95,
+        "yaw": null
+      },
+      {
+        "file": "hallway/houseplant-bfloqiv5up.glb",
+        "title": "Houseplant",
+        "source": "poly.pizza",
+        "id": "bfLOqIV5uP",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.3,
+        "yaw": null
+      },
+      {
+        "file": "hallway/fountain-whc7dwttlk.glb",
+        "title": "Fountain",
+        "source": "poly.pizza",
+        "id": "WHc7dwttlk",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.15,
+        "yaw": null
+      }
+    ],
+    "hospital": [
+      {
+        "file": "hospital/bedroll-efwd5fjumu.glb",
+        "title": "Bedroll",
+        "source": "poly.pizza",
+        "id": "efwd5fjuMU",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 0.95,
+        "yaw": null
+      },
+      {
+        "file": "hospital/stool-fqj3bkszdw.glb",
+        "title": "Stool",
+        "source": "poly.pizza",
+        "id": "FQj3bKSzdw",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.05,
+        "yaw": null
+      },
+      {
+        "file": "hospital/kitchen-cabinet-twyolyyhpw.glb",
+        "title": "Kitchen Cabinet",
+        "source": "poly.pizza",
+        "id": "tWyOLYYHPw",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.5,
+        "yaw": null
+      }
+    ],
+    "lab_interior": [
+      {
+        "file": "lab_interior/shelf-tall-tdgviuorcx.glb",
+        "title": "Shelf Tall",
+        "source": "poly.pizza",
+        "id": "TDgvIuorcX",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 2.0,
+        "yaw": null
+      },
+      {
+        "file": "lab_interior/monitor-pvsjebz11k.glb",
+        "title": "Monitor",
+        "source": "poly.pizza",
+        "id": "PvSjEbz11k",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.5,
+        "yaw": null
+      },
+      {
+        "file": "lab_interior/computer-screen-v5qo141ocb.glb",
+        "title": "Computer Screen",
+        "source": "poly.pizza",
+        "id": "V5Qo141OcB",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 0.5,
+        "yaw": null
+      }
+    ],
+    "police_station": [
+      {
+        "file": "police_station/desk-yjyjam67hj.glb",
+        "title": "Desk",
+        "source": "poly.pizza",
+        "id": "YJyJam67hJ",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 0.8,
+        "yaw": null
+      },
+      {
+        "file": "police_station/books-dxt7detay9.glb",
+        "title": "Books",
+        "source": "poly.pizza",
+        "id": "dxt7dETAy9",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.45,
+        "yaw": null
+      },
+      {
+        "file": "police_station/desk-chair-cksz6pb1vo.glb",
+        "title": "Desk Chair",
+        "source": "poly.pizza",
+        "id": "CKSz6PB1vO",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.1,
+        "yaw": null
+      }
+    ],
+    "rooftop": [
+      {
+        "file": "rooftop/air-conditioner-amfuye3if6.glb",
+        "title": "Air Conditioner",
+        "source": "poly.pizza",
+        "id": "amFuyE3IF6",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.2,
+        "yaw": null
+      },
+      {
+        "file": "rooftop/antenna-l5oc9swvkk.glb",
+        "title": "Antenna",
+        "source": "poly.pizza",
+        "id": "l5Oc9swvKk",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 2.6,
+        "yaw": null
+      },
+      {
+        "file": "rooftop/propane-tank-3revwbhxdc.glb",
+        "title": "Propane Tank",
+        "source": "poly.pizza",
+        "id": "3revwBHxDC",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 2.3,
+        "yaw": null
+      }
+    ],
+    "subway_platform": [
+      {
+        "file": "subway_platform/bench-jlxjfxfrpw.glb",
+        "title": "Bench",
+        "source": "poly.pizza",
+        "id": "jLxjFxFRpw",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 0.95,
+        "yaw": null
+      },
+      {
+        "file": "subway_platform/arrow-sign-dwmvphhcdq.glb",
+        "title": "Arrow Sign",
+        "source": "poly.pizza",
+        "id": "dwmvPHHCdq",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 2.2,
+        "yaw": null
+      },
+      {
+        "file": "subway_platform/trashcan-small-i7hduydlkx.glb",
+        "title": "Trashcan Small",
+        "source": "poly.pizza",
+        "id": "i7HDuYDLkx",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.05,
+        "yaw": null
+      }
     ]
   },
   "provider": "poly_pizza"

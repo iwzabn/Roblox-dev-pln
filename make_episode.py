@@ -76,6 +76,17 @@ QUALITY_PRESETS = {
         "ffmpeg_preset": "medium",
         "ffmpeg_crf": 16,
     },
+    "long": {
+        "desc": "13-17 min episodes: 1280x720 native FXAA @ 8 fps -> 24 fps, JPEG 92",
+        "engine": "workbench",
+        "render_fps": 8,
+        "scale": 100,
+        "img_format": "JPEG",
+        "aa": "FXAA",
+        "jpeg_quality": 92,
+        "ffmpeg_preset": "veryfast",
+        "ffmpeg_crf": 18,
+    },
     "youtube": {
         "desc": "Upload grade: 1080p native, PNG frames, 8x MSAA @ 12 fps -> smooth 24 fps",
         "engine": "workbench",
@@ -284,16 +295,72 @@ def check_kokoro_installed() -> None:
         )
 
 
+_LIBRARY_INDEX: dict[str, str] | None = None
+_LIBRARY: dict[str, dict] | None = None
+
+
+def character_library() -> tuple[dict[str, dict], dict[str, str]]:
+    """The published characters and a case-insensitive name -> id index."""
+    global _LIBRARY, _LIBRARY_INDEX
+    if _LIBRARY is None:
+        try:
+            import cast_roles as _cr
+            _LIBRARY = _cr.load_library()
+            _LIBRARY_INDEX = _cr.library_index(_LIBRARY)
+        except Exception as exc:
+            log(f"[voice] character library unavailable ({exc}); built-in voices only")
+            _LIBRARY, _LIBRARY_INDEX = {}, {}
+    return _LIBRARY, (_LIBRARY_INDEX or {})
+
+
+def library_character(raw: str) -> str:
+    """Resolve a speaker token to a published character id, or ''."""
+    token = str(raw or "").strip()
+    if not token:
+        return ""
+    library, index = character_library()
+    if not library:
+        return ""
+    return index.get(token.upper()) or index.get(" ".join(token.replace("_", " ").split()).upper()) or ""
+
+
 def resolve_speaker(raw: str) -> str:
     sp = str(raw or "NARRATOR").upper().strip()
     sp = SPEAKER_ALIASES.get(sp, sp)
-    return sp if sp in VOICE_PROFILES else "NARRATOR"
+    if sp in VOICE_PROFILES:
+        return sp
+    cid = library_character(raw)
+    return cid or "NARRATOR"
 
 
 def get_voice_settings(speaker: str, beat: str, narrator_voice: str = "") -> dict:
     sp = resolve_speaker(speaker)
-    profile = VOICE_PROFILES[sp]
     b = str(beat or "normal").lower().strip()
+    if sp not in VOICE_PROFILES:
+        # A published character speaks with their own voice, never the narrator's.
+        library, _index = character_library()
+        try:
+            import cast_roles as _cr
+            voice = _cr.voice_for(sp, library.get(sp))
+        except Exception:
+            voice = {"kokoro_voice": "am_puck", "kokoro_speed": 1.05,
+                     "edge_voices": ["en-US-GuyNeural"], "prosody": ("+0%", "+0Hz")}
+        speed = float(voice.get("kokoro_speed") or 1.0)
+        beat_speed = {
+            "dramatic": speed - 0.05, "shock": speed + 0.07, "hype": speed + 0.06,
+            "twist": speed - 0.04, "punchline": speed + 0.02, "list": speed + 0.05,
+            "fast": speed + 0.07, "title": speed, "normal": speed,
+        }
+        return {
+            "speaker": sp,
+            "beat": b if b in VALID_BEATS else "normal",
+            "kokoro_voice": str(voice.get("kokoro_voice") or "am_puck"),
+            "kokoro_speed": round(beat_speed.get(b, speed), 3),
+            "edge_voices": list(voice.get("edge_voices") or ["en-US-GuyNeural"]),
+            "prosody": tuple(voice.get("prosody") or ("+0%", "+0Hz")),
+            "character_id": sp,
+        }
+    profile = VOICE_PROFILES[sp]
     k_voice = profile["kokoro_voice"]
     override = str(narrator_voice or "").strip()
     if sp == "NARRATOR" and override:
@@ -395,9 +462,25 @@ try:
             if not _cid or not _render:
                 continue
             _foundry_ids.add(_cid)
-            _voice = "MAYA" if str(_render.get("build", "")).lower() == "female" else "JAKE"
-            if _voice in VOICE_PROFILES:
-                VOICE_PROFILES.setdefault(_cid, dict(VOICE_PROFILES[_voice]))
+            # Every character gets their own voice, not a MAYA/JAKE clone.
+            try:
+                import cast_roles as _cr_voice
+                _v = _cr_voice.voice_for(_cid, _entry)
+            except Exception:
+                _v = {}
+            _base = float(_v.get("kokoro_speed") or 1.04)
+            _beat_delta = {
+                "normal": 0.0, "dramatic": -0.05, "hype": 0.06, "title": 0.0,
+                "list": 0.05, "twist": -0.04, "punchline": 0.02, "fast": 0.07,
+                "shock": 0.07,
+            }
+            VOICE_PROFILES.setdefault(_cid, {
+                "edge_voices": list(_v.get("edge_voices") or ["en-US-GuyNeural"]),
+                "kokoro_voice": str(_v.get("kokoro_voice") or "am_puck"),
+                "kokoro_speed": {b: round(_base + d, 3) for b, d in _beat_delta.items()},
+                "prosody": {b: tuple(_v.get("prosody") or ("+0%", "+0Hz")) for b in _beat_delta},
+                "character_id": _cid,
+            })
             SPEAKER_ALIASES.setdefault(_cid, _cid)
         VALID_CAST_IDS = frozenset(VALID_CAST_IDS | _foundry_ids)
         print("[foundry] " + str(len(_foundry_ids)) + " published characters are valid cast ids")
@@ -1193,13 +1276,12 @@ def _mouth_target_for_shot(shot: dict) -> str:
     raw_cast = shot.get("cast")
     cast = [m for m in raw_cast if isinstance(m, dict)] if isinstance(raw_cast, list) else []
     ids = [str(m.get("id") or "").strip() for m in cast]
-    if speaker.upper() != "NARRATOR":
-        for cid in ids:
-            if cid.upper() == speaker.upper():
-                return cid
+    if speaker.upper() == "NARRATOR":
+        # Narration is the narrator's line: nobody on screen mouths it.
         return ""
-    if len(ids) == 1 and ids[0]:
-        return ids[0]
+    for cid in ids:
+        if cid.upper() == speaker.upper():
+            return cid
     return ""
 
 
@@ -1405,6 +1487,7 @@ def run_blender_render(
     use_textures: bool | None = None,
     profile: str | None = None,
     lighting: str | None = None,
+    jobs: int = 1,
 ) -> list[str]:
     if not BLENDER_SCRIPT.is_file() or BLENDER_SCRIPT.stat().st_size == 0:
         sys.exit(f"ERROR: Missing or empty Blender script: {BLENDER_SCRIPT}")
@@ -1412,23 +1495,61 @@ def run_blender_render(
     for old in frames_dir.rglob("*"):
         if old.is_file() and old.suffix.lower() in IMAGE_EXTS:
             old.unlink(missing_ok=True)
-    cmd = build_blender_cmd(manifest_path, use_textures=use_textures, profile=profile, lighting=lighting)
-    log(f"Running Blender: {' '.join(cmd)}")
+
+    jobs = max(1, int(jobs or 1))
+    base_cmd = build_blender_cmd(manifest_path, use_textures=use_textures, profile=profile, lighting=lighting)
     tail_lines: list[str] = []
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
-    assert proc.stdout is not None
-    for raw_line in proc.stdout:
-        line = raw_line.rstrip()
-        if line:
-            tail_lines.append(line)
-            if len(tail_lines) > 80:
-                tail_lines.pop(0)
-            if line.startswith("[BLENDER]") or "ERROR" in line or "WARN" in line or "Traceback" in line:
-                log(line)
-    rc = proc.wait()
-    if rc != 0:
+    t_start = time.time()
+
+    def _keep(line: str, prefix: str = "") -> None:
+        if not line:
+            return
+        tail_lines.append(f"{prefix}{line}")
+        if len(tail_lines) > 120:
+            del tail_lines[:40]
+        if line.startswith("[BLENDER]") or "ERROR" in line or "WARN" in line or "Traceback" in line:
+            log(f"{prefix}{line}" if prefix else line)
+
+    if jobs == 1:
+        log(f"Running Blender: {' '.join(base_cmd)}")
+        proc = subprocess.Popen(base_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            _keep(raw_line.rstrip())
+        rc = proc.wait()
+        if rc != 0:
+            log(_dump_blender_diagnostics(frames_dir, manifest_path, tail_lines))
+            sys.exit(f"ERROR: Blender render failed with exit code {rc}.")
+        return tail_lines
+
+    # Parallel shards: every process renders a slice of the shot list, and each
+    # shot writes its own frame folder, so the shards never touch the same file.
+    log(f"Running {jobs} Blender shards in parallel (each renders every {jobs}th shot)")
+    procs: list[tuple[int, subprocess.Popen]] = []
+    for i in range(1, jobs + 1):
+        cmd = [*base_cmd, "--shard", f"{i}/{jobs}"]
+        procs.append((i, subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)))
+
+    import threading
+    lock = threading.Lock()
+
+    def _drain(idx: int, proc: subprocess.Popen) -> None:
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            with lock:
+                _keep(raw_line.rstrip(), prefix=f"[shard {idx}] ")
+
+    threads = [threading.Thread(target=_drain, args=(i, proc), daemon=True) for i, proc in procs]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    failed = [(i, proc.returncode) for i, proc in procs if proc.returncode != 0]
+    if failed:
         log(_dump_blender_diagnostics(frames_dir, manifest_path, tail_lines))
-        sys.exit(f"ERROR: Blender render failed with exit code {rc}.")
+        detail = ", ".join(f"shard {i} exit {rc}" for i, rc in failed)
+        sys.exit(f"ERROR: Blender render failed ({detail}).")
+    log(f"All {jobs} shards finished in {time.time() - t_start:.1f}s")
     return tail_lines
 
 
@@ -2181,9 +2302,12 @@ def resolve_render_config(args: argparse.Namespace) -> dict:
     # ---- render profile bundle (engine + sampling + resolution + output size) ----
     profile = getattr(args, "profile", None) or os.getenv("RENDER_PROFILE", "").strip() or None
     lighting = getattr(args, "lighting", None) or os.getenv("RENDER_LIGHTING", "").strip() or None
+    # 8x MSAA costs ~3x the render time of FXAA on a software-GL runner and this
+    # flat-shaded art style barely shows the difference, so standard renders at
+    # native resolution with FXAA instead of 75% scale with 8x MSAA.
     _PROFILE_BUNDLES = {
-        "preview": {"engine": "workbench", "scale": 50, "aa": "5", "out_res": "720p"},
-        "standard": {"engine": "workbench", "scale": 75, "aa": "8", "out_res": "720p"},
+        "preview": {"engine": "workbench", "scale": 50, "aa": "FXAA", "out_res": "720p"},
+        "standard": {"engine": "workbench", "scale": 100, "aa": "FXAA", "out_res": "720p"},
         "cinematic": {"engine": "eevee", "scale": 100, "aa": "16", "out_res": "1080p"},
     }
     if profile in _PROFILE_BUNDLES:
@@ -2261,6 +2385,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="Skip the downloaded Poly Pizza / Poly Haven background props")
     p.add_argument("--props-per-room", type=int, default=None,
                    help="Max background props per room (default 5)")
+    p.add_argument("--render-jobs", type=int, default=None, metavar="N",
+                   help="Blender processes to run in parallel (default: RENDER_JOBS env, "
+                        "else the CPU count capped at 4)")
     p.add_argument("--out", default=str(OUT_DIR / "episode.mp4"))
     return p.parse_args(argv)
 
@@ -2367,10 +2494,17 @@ def main(argv: list[str] | None = None) -> None:
             "per_room": int(args.props_per_room) if args.props_per_room is not None else 5,
         },
     )
+    render_jobs = args.render_jobs
+    if render_jobs is None:
+        env_jobs = os.getenv("RENDER_JOBS", "").strip()
+        render_jobs = int(env_jobs) if env_jobs.isdigit() else min(4, os.cpu_count() or 1)
+    render_jobs = max(1, min(16, int(render_jobs)))
+    log(f"Render jobs: {render_jobs} Blender process(es)")
     tail = run_blender_render(
         manifest_path, frames_dir,
         use_textures=cfg["use_textures"],
         profile=cfg.get("profile"), lighting=cfg.get("lighting"),
+        jobs=render_jobs,
     )
     rendered_frames = collect_rendered_frames(frames_dir, manifest_path, tail)
     composite_and_encode(

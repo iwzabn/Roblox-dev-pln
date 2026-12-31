@@ -3581,6 +3581,9 @@ def parse_cli_args(argv: list[str]):
                         help="Skip the downloaded background props (sets render as before)")
     parser.add_argument("--props-per-room", type=int, default=None,
                         help="Max background props per room (default: manifest or 5)")
+    parser.add_argument("--shard", default=None, metavar="I/N",
+                        help="Render only shard I of N (1-based), so N Blender processes can "
+                             "share the shot list and cut wall time on a multi-core machine")
     args, unknown = parser.parse_known_args(raw_args)
     if unknown:
         log(f"WARN: Ignoring unrecognized CLI options: {unknown}")
@@ -3647,6 +3650,19 @@ def main():
     shots = manifest.get("shots")
     if not isinstance(shots, list) or not shots:
         raise SystemExit(f"ERROR: Manifest {manifest_path} contains zero shots.")
+
+    shard_index, shard_count = 1, 1
+    raw_shard = getattr(args, "shard", None)
+    if raw_shard:
+        try:
+            i_txt, n_txt = str(raw_shard).split("/", 1)
+            shard_index, shard_count = int(i_txt), int(n_txt)
+        except (ValueError, TypeError):
+            raise SystemExit(f"ERROR: --shard expects I/N (e.g. 2/4), got {raw_shard!r}")
+        if shard_count < 1 or not (1 <= shard_index <= shard_count):
+            raise SystemExit(f"ERROR: --shard out of range: {raw_shard!r}")
+        if shard_count > 1:
+            log(f"Shard {shard_index}/{shard_count}: rendering every {shard_count}th shot")
 
     fast_mode = bool(args.fast or manifest.get("fast", False))
     tex_dir_raw = args.textures_dir or manifest.get("textures_dir")
@@ -3749,7 +3765,12 @@ def main():
 
     lights = setup_lights_and_world(scene)
 
-    needed_rooms = {resolve_room_key(sh.get("room", "bedroom_window")) for sh in shots if isinstance(sh, dict)}
+    # Only build the sets this process will actually render.
+    shard_shots = [
+        sh for idx, sh in enumerate(shots)
+        if isinstance(sh, dict) and (shard_count <= 1 or (idx % shard_count) == (shard_index - 1))
+    ] or [sh for sh in shots if isinstance(sh, dict)]
+    needed_rooms = {resolve_room_key(sh.get("room", "bedroom_window")) for sh in shard_shots}
     if not needed_rooms:
         needed_rooms = {"city_street"}
 
@@ -3796,6 +3817,8 @@ def main():
     total_frames = 0
 
     for s_idx, sh in enumerate(shots):
+        if shard_count > 1 and (s_idx % shard_count) != (shard_index - 1):
+            continue
         if not isinstance(sh, dict):
             log(f"WARN: Skipping non-dict shot entry at index {s_idx}")
             continue
