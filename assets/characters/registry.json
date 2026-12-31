@@ -4,7 +4,7 @@
   "up_axis": "Y",
   "forward_axis": "+Z",
   "feet_at": "Y=0",
-  "count": 255,
+  "count": 256,
   "characters": [
     {
       "id": "aria_brooks",
@@ -10076,6 +10076,70 @@
         "hat_color": "#1F5C4B"
       },
       "updated_at": "2026-12-31T11:05:26.620Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "mr_pixel",
+      "name": "Mr Pixel",
+      "glb": "assets/characters/mr_pixel.glb",
+      "preview": "assets/characters/mr_pixel_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#9FE3B8",
+      "palette_id": "mint",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "solid",
+          "color": "#8A7BF0",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "solid",
+          "color": "#1B1C22"
+        }
+      },
+      "face": {
+        "preset": "surprised",
+        "sunglasses": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#9FE3B8",
+        "hair": "#2B2118",
+        "hair_style": "bob_clip",
+        "torso": "#8A7BF0",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#8A7BF0",
+        "emblem": "#FFF6EC",
+        "pants": "#1B1C22",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#2B2118",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#8A7BF0",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#8A7BF0",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "surprised",
+        "hat": "none",
+        "hat_color": null
+      },
+      "updated_at": "2026-12-31T11:17:34.961Z",
       "contract_version": "1.0"
     },
     {
