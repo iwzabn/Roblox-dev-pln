@@ -4,7 +4,7 @@
   "up_axis": "Y",
   "forward_axis": "+Z",
   "feet_at": "Y=0",
-  "count": 54,
+  "count": 62,
   "characters": [
     {
       "id": "hank_frost",
@@ -156,6 +156,614 @@
         "hat_color": "#4FB7E8"
       },
       "updated_at": "2026-12-31T11:04:13.337Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "ian_brooks",
+      "name": "Ian Brooks",
+      "glb": "assets/characters/ian_brooks.glb",
+      "preview": "assets/characters/ian_brooks_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "varsity",
+          "color": "#4FB7E8",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "tracksuit",
+          "color": "#3D2E28"
+        },
+        "accessories": {
+          "hair": "spiky",
+          "hair_color": "#8A3FBF",
+          "hat": "none",
+          "hat_color": "#5BC98F",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "sad",
+        "sunglasses": true,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#8A3FBF",
+        "hair_style": "curly",
+        "torso": "#4FB7E8",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#4FB7E8",
+        "emblem": "#FFF6EC",
+        "pants": "#3D2E28",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#8A3FBF",
+        "accessory": "varsity",
+        "cuff": null,
+        "shades": "#0E0E12",
+        "clip_color": "#4FB7E8",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#4FB7E8",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "sad",
+        "hat": "none",
+        "hat_color": "#5BC98F"
+      },
+      "updated_at": "2026-12-31T11:04:38.020Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "ian_frost",
+      "name": "Ian Frost",
+      "glb": "assets/characters/ian_frost.glb",
+      "preview": "assets/characters/ian_frost_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#8A5230",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "armor",
+          "color": "#8A7BF0",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "galaxy",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "long",
+          "hair_color": "#3B2416",
+          "hat": "none",
+          "hat_color": "#2E3A4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "evil",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#8A5230",
+        "hair": "#3B2416",
+        "hair_style": "long_clips",
+        "torso": "#8A7BF0",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#8A7BF0",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#3B2416",
+        "accessory": "bomber",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#8A7BF0",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#8A7BF0",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "evil",
+        "hat": "none",
+        "hat_color": "#2E3A4B"
+      },
+      "updated_at": "2026-12-31T11:04:38.020Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "ian_reyes",
+      "name": "Ian Reyes",
+      "glb": "assets/characters/ian_reyes.glb",
+      "preview": "assets/characters/ian_reyes_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#B9763F",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "stripes",
+          "color": "#F2E3D5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "galaxy",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "long",
+          "hair_color": "#8A3FBF",
+          "hat": "none",
+          "hat_color": "#C8202B",
+          "wings": false,
+          "headphones": true
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "sad",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#B9763F",
+        "hair": "#8A3FBF",
+        "hair_style": "long_clips",
+        "torso": "#F2E3D5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2E3D5",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#8A3FBF",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2E3D5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2E3D5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "sad",
+        "hat": "none",
+        "hat_color": "#C8202B"
+      },
+      "updated_at": "2026-12-31T11:04:38.020Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "ian_stone",
+      "name": "Ian Stone",
+      "glb": "assets/characters/ian_stone.glb",
+      "preview": "assets/characters/ian_stone_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#B9763F",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "vneck",
+          "color": "#F2E3D5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "ripped",
+          "color": "#8C6A4A"
+        },
+        "accessories": {
+          "hair": "none",
+          "hair_color": "#C9772E",
+          "hat": "crown",
+          "hat_color": "#4FB7E8",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "silly",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#B9763F",
+        "hair": "#C9772E",
+        "hair_style": "none",
+        "torso": "#F2E3D5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2E3D5",
+        "emblem": "#FFF6EC",
+        "pants": "#8C6A4A",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#C9772E",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2E3D5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2E3D5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "silly",
+        "hat": "crown",
+        "hat_color": "#4FB7E8"
+      },
+      "updated_at": "2026-12-31T11:04:38.020Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "ian_vale",
+      "name": "Ian Vale",
+      "glb": "assets/characters/ian_vale.glb",
+      "preview": "assets/characters/ian_vale_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#8A5230",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "stripes",
+          "color": "#FFB03B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "pinstripe",
+          "color": "#3D2E28"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#3B2416",
+          "hat": "none",
+          "hat_color": "#2E3A4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "surprised",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#8A5230",
+        "hair": "#3B2416",
+        "hair_style": "bob_clip",
+        "torso": "#FFB03B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FFB03B",
+        "emblem": "#FFF6EC",
+        "pants": "#3D2E28",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#3B2416",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FFB03B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FFB03B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "surprised",
+        "hat": "none",
+        "hat_color": "#2E3A4B"
+      },
+      "updated_at": "2026-12-31T11:04:38.020Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "jude_brooks",
+      "name": "Jude Brooks",
+      "glb": "assets/characters/jude_brooks.glb",
+      "preview": "assets/characters/jude_brooks_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#8A5230",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "leather",
+          "color": "#F2543D",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "solid",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "mohawk",
+          "hair_color": "#B3261E",
+          "hat": "none",
+          "hat_color": "#FF6FA5",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "sleepy",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#8A5230",
+        "hair": "#B3261E",
+        "hair_style": "curly",
+        "torso": "#F2543D",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2543D",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#B3261E",
+        "accessory": "bomber",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2543D",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2543D",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "sleepy",
+        "hat": "none",
+        "hat_color": "#FF6FA5"
+      },
+      "updated_at": "2026-12-31T11:04:38.020Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "jude_stone",
+      "name": "Jude Stone",
+      "glb": "assets/characters/jude_stone.glb",
+      "preview": "assets/characters/jude_stone_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#F6D7C0",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "galaxy",
+          "color": "#FF6FA5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "cargo",
+          "color": "#1B1C22"
+        },
+        "accessories": {
+          "hair": "long",
+          "hair_color": "#141318",
+          "hat": "none",
+          "hat_color": "#F2543D",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "kiss",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#F6D7C0",
+        "hair": "#141318",
+        "hair_style": "long_clips",
+        "torso": "#FF6FA5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FF6FA5",
+        "emblem": "#FFF6EC",
+        "pants": "#1B1C22",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#141318",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FF6FA5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FF6FA5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "kiss",
+        "hat": "none",
+        "hat_color": "#F2543D"
+      },
+      "updated_at": "2026-12-31T11:04:38.020Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "jude_vale",
+      "name": "Jude Vale",
+      "glb": "assets/characters/jude_vale.glb",
+      "preview": "assets/characters/jude_vale_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#F6D7C0",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "plaid",
+          "color": "#2E3A4B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "shorts",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "mohawk",
+          "hair_color": "#8A3FBF",
+          "hat": "none",
+          "hat_color": "#F2543D",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "laughing",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#F6D7C0",
+        "hair": "#8A3FBF",
+        "hair_style": "curly",
+        "torso": "#2E3A4B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#2E3A4B",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#8A3FBF",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#2E3A4B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#2E3A4B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "laughing",
+        "hat": "none",
+        "hat_color": "#F2543D"
+      },
+      "updated_at": "2026-12-31T11:04:38.020Z",
       "contract_version": "1.0"
     },
     {
