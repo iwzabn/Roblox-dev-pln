@@ -4,7 +4,7 @@
   "up_axis": "Y",
   "forward_axis": "+Z",
   "feet_at": "Y=0",
-  "count": 8,
+  "count": 16,
   "characters": [
     {
       "id": "new_character_292",
@@ -78,6 +78,386 @@
       "contract_version": "1.0"
     },
     {
+      "id": "pax_brooks",
+      "name": "Pax Brooks",
+      "glb": "assets/characters/pax_brooks.glb",
+      "preview": "assets/characters/pax_brooks_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#B9763F",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "stripes",
+          "color": "#FF6FA5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "jeans",
+          "color": "#2F5D8C"
+        },
+        "accessories": {
+          "hair": "mohawk",
+          "hair_color": "#141318",
+          "hat": "none",
+          "hat_color": "#5BC98F",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "dizzy",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#B9763F",
+        "hair": "#141318",
+        "hair_style": "curly",
+        "torso": "#FF6FA5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FF6FA5",
+        "emblem": "#FFF6EC",
+        "pants": "#2F5D8C",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#141318",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FF6FA5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FF6FA5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "dizzy",
+        "hat": "none",
+        "hat_color": "#5BC98F"
+      },
+      "updated_at": "2026-12-31T08:36:23.073Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "pax_frost",
+      "name": "Pax Frost",
+      "glb": "assets/characters/pax_frost.glb",
+      "preview": "assets/characters/pax_frost_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "galaxy",
+          "color": "#4FB7E8",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "jeans",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#C9772E",
+          "hat": "crown",
+          "hat_color": "#1F5C4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "shocked",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#C9772E",
+        "hair_style": "bob_clip",
+        "torso": "#4FB7E8",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#4FB7E8",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#C9772E",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#4FB7E8",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#4FB7E8",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "shocked",
+        "hat": "crown",
+        "hat_color": "#1F5C4B"
+      },
+      "updated_at": "2026-12-31T08:36:23.073Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "pax_reyes",
+      "name": "Pax Reyes",
+      "glb": "assets/characters/pax_reyes.glb",
+      "preview": "assets/characters/pax_reyes_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#D79A62",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "tiedye",
+          "color": "#5BC98F",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "pinstripe",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#7A3B1E",
+          "hat": "cap",
+          "hat_color": "#1F5C4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "angry",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#D79A62",
+        "hair": "#7A3B1E",
+        "hair_style": "bob_clip",
+        "torso": "#5BC98F",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#5BC98F",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#7A3B1E",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#5BC98F",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#5BC98F",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "angry",
+        "hat": "cap",
+        "hat_color": "#1F5C4B"
+      },
+      "updated_at": "2026-12-31T08:36:23.073Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "pax_stone",
+      "name": "Pax Stone",
+      "glb": "assets/characters/pax_stone.glb",
+      "preview": "assets/characters/pax_stone_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#D79A62",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "hoodie",
+          "color": "#5BC98F",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "solid",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "afro",
+          "hair_color": "#7A3B1E",
+          "hat": "cap",
+          "hat_color": "#1F5C4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "love",
+        "sunglasses": true,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#D79A62",
+        "hair": "#7A3B1E",
+        "hair_style": "curly",
+        "torso": "#5BC98F",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#5BC98F",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#7A3B1E",
+        "accessory": "hoodie",
+        "cuff": null,
+        "shades": "#0E0E12",
+        "clip_color": "#5BC98F",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#5BC98F",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "love",
+        "hat": "cap",
+        "hat_color": "#1F5C4B"
+      },
+      "updated_at": "2026-12-31T08:36:23.073Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "pax_vale",
+      "name": "Pax Vale",
+      "glb": "assets/characters/pax_vale.glb",
+      "preview": "assets/characters/pax_vale_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#B9763F",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "suit",
+          "color": "#F2E3D5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "ripped",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "spiky",
+          "hair_color": "#4FB7E8",
+          "hat": "tophat",
+          "hat_color": "#2E3A4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "sleepy",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#B9763F",
+        "hair": "#4FB7E8",
+        "hair_style": "curly",
+        "torso": "#F2E3D5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2E3D5",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#4FB7E8",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2E3D5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2E3D5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "sleepy",
+        "hat": "tophat",
+        "hat_color": "#2E3A4B"
+      },
+      "updated_at": "2026-12-31T08:36:23.073Z",
+      "contract_version": "1.0"
+    },
+    {
       "id": "queenie",
       "name": "Queenie",
       "glb": "assets/characters/queenie.glb",
@@ -143,6 +523,234 @@
         "hat_color": null
       },
       "updated_at": "2026-12-31T08:35:54.210Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "reed_brooks",
+      "name": "Reed Brooks",
+      "glb": "assets/characters/reed_brooks.glb",
+      "preview": "assets/characters/reed_brooks_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#B9763F",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "varsity",
+          "color": "#FF6FA5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "galaxy",
+          "color": "#2F5D8C"
+        },
+        "accessories": {
+          "hair": "mohawk",
+          "hair_color": "#E3B65B",
+          "hat": "none",
+          "hat_color": "#F2E3D5",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "love",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#B9763F",
+        "hair": "#E3B65B",
+        "hair_style": "curly",
+        "torso": "#FF6FA5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FF6FA5",
+        "emblem": "#FFF6EC",
+        "pants": "#2F5D8C",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#E3B65B",
+        "accessory": "varsity",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FF6FA5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FF6FA5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "love",
+        "hat": "none",
+        "hat_color": "#F2E3D5"
+      },
+      "updated_at": "2026-12-31T08:36:23.073Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "reed_stone",
+      "name": "Reed Stone",
+      "glb": "assets/characters/reed_stone.glb",
+      "preview": "assets/characters/reed_stone_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "hoodie",
+          "color": "#4FB7E8",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "ripped",
+          "color": "#3D2E28"
+        },
+        "accessories": {
+          "hair": "afro",
+          "hair_color": "#7A3B1E",
+          "hat": "none",
+          "hat_color": "#FFB03B",
+          "wings": false,
+          "headphones": true
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "tongue",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#7A3B1E",
+        "hair_style": "curly",
+        "torso": "#4FB7E8",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#4FB7E8",
+        "emblem": "#FFF6EC",
+        "pants": "#3D2E28",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#7A3B1E",
+        "accessory": "hoodie",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#4FB7E8",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#4FB7E8",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "tongue",
+        "hat": "none",
+        "hat_color": "#FFB03B"
+      },
+      "updated_at": "2026-12-31T08:36:23.073Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "reed_vale",
+      "name": "Reed Vale",
+      "glb": "assets/characters/reed_vale.glb",
+      "preview": "assets/characters/reed_vale_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "suit",
+          "color": "#2E3A4B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "ripped",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "afro",
+          "hair_color": "#141318",
+          "hat": "cap",
+          "hat_color": "#5BC98F",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "love",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#141318",
+        "hair_style": "curly",
+        "torso": "#2E3A4B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#2E3A4B",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#141318",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#2E3A4B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#2E3A4B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "love",
+        "hat": "cap",
+        "hat_color": "#5BC98F"
+      },
+      "updated_at": "2026-12-31T08:36:23.073Z",
       "contract_version": "1.0"
     },
     {
