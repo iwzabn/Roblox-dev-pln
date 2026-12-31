@@ -86,8 +86,43 @@ jobs:
           echo "deadline=$(date -u -d @$end +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
           echo "Autopilot window: now -> $(date -u -d @$stop), budget ends $(date -u -d @$end)"
 
+      - name: Prepare the video library publisher
+        run: |
+          cat > "$RUNNER_TEMP/publish.sh" <<'SH'
+          #!/usr/bin/env bash
+          # Usage: publish.sh FILE.mp4  -> release asset + catalog + library page.
+          f="$1"
+          [ -f "$f.published" ] && exit 0
+          gh release view videos >/dev/null 2>&1 || \
+            gh release create videos --title "Video library" \
+              --notes "Every generated episode and short. Newest first: https://iwzabn.github.io/Roblox-dev-pln/"
+          gh release upload videos "$f" --clobber || exit 1
+          # "short_20270101_041500__the_one_locker.mp4" -> "the one locker"
+          title=$(basename "$f" .mp4 | sed -E 's/^short_[0-9]{8}_[0-9]{6}__?//' | tr '_' ' ' | sed -E 's/ +/ /g; s/^ | $//g')
+          hub="$RUNNER_TEMP/hub"
+          for attempt in 1 2 3 4 5; do
+            # Always start from the newest catalog, in a separate folder, so
+            # other runs can't cause merge conflicts.
+            git fetch -q --depth=1 origin main || { sleep 5; continue; }
+            git worktree remove --force "$hub" 2>/dev/null
+            git worktree add -q --detach "$hub" FETCH_HEAD || exit 1
+            python3 "$hub/videos_index.py" add --file "$f" --title "${title:-Short}" --kind short --run "$GITHUB_RUN_ID"
+            git -C "$hub" add videos/catalog.json docs/index.html
+            git -C "$hub" -c user.name=video-bot -c user.email=bot@users.noreply.github.com \
+              commit -q -m "chore(videos): add short ${title}" || exit 1
+            if git push -q origin "$(git -C "$hub" rev-parse HEAD):refs/heads/main"; then
+              touch "$f.published"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::warning::Could not list $f in the library yet"
+          exit 1
+          SH
+
       - name: Generate and render shorts
         env:
+          GH_TOKEN: ${{ github.token }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           STOP_AT: ${{ steps.window.outputs.stop }}
@@ -120,6 +155,7 @@ jobs:
             fi
             echo "=== short $n (${TARGET_SECONDS}s, ${ASPECT}) :: $topic ==="
             rm -rf build
+            out="output/shorts/short_$(date -u +%Y%m%d_%H%M%S)__$(echo "$topic" | tr -cs "a-zA-Z0-9" "_" | cut -c1-60).mp4"
             xvfb-run -a -s "-screen 0 1280x720x24" python3 make_episode.py \
               --mode short \
               --topic "$topic" \
@@ -128,8 +164,10 @@ jobs:
               --preset long \
               --render-jobs 4 \
               --tts kokoro \
-              --out "output/shorts/short_$(date -u +%Y%m%d_%H%M%S)__$(echo "$topic" | tr -cs "a-zA-Z0-9" "_" | cut -c1-60).mp4" || {
+              --out "$out" || {
                 echo "::warning::short $n failed, continuing"; sleep 20; continue; }
+            # Send it to the library now, so a cancelled run loses nothing.
+            bash "$RUNNER_TEMP/publish.sh" "$out" || echo "::warning::will retry $out at the end"
           done
           echo "Rendered $n shorts this run"
           ls -la output/shorts | tail -5
@@ -139,28 +177,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Safety net for anything that did not get through the first time.
           shopt -s nullglob
-          files=(output/shorts/*.mp4)
-          [ ${#files[@]} -eq 0 ] && { echo "nothing to publish"; exit 0; }
-          gh release view videos >/dev/null 2>&1 || \
-            gh release create videos --title "Video library" \
-              --notes "Every generated episode and short. Newest first: https://iwzabn.github.io/Roblox-dev-pln/"
-          for f in "${files[@]}"; do
-            base=$(basename "$f")
-            # "short_20270101_041500__the_one_locker.mp4" -> "The One Locker"
-            title=$(printf '%s' "${base%.mp4}" | sed -E 's/^short_[0-9]{8}_[0-9]{6}__?//' | tr '_' ' ' | sed -E 's/ +/ /g; s/^ | $//g')
-            [ -z "$title" ] && title="Short"
-            gh release upload videos "$f" --clobber
-            python3 videos_index.py add --file "$f" --title "$title" --kind short --aspect 9:16 --run "$GITHUB_RUN_ID"
+          failed=0
+          for f in output/shorts/*.mp4; do
+            bash "$RUNNER_TEMP/publish.sh" "$f" || failed=1
           done
-          git config user.name "video-bot"
-          git config user.email "bot@users.noreply.github.com"
-          for attempt in 1 2 3; do
-            git add videos/catalog.json docs/index.html
-            git commit -q -m "chore(videos): add ${#files[@]} short(s)" || break
-            git pull -q --rebase origin main && git push -q origin main && break
-            sleep 5
-          done
+          exit $failed
 
       - name: Upload shorts
         if: always()
