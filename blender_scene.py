@@ -945,6 +945,20 @@ ENTITY_VARIANTS = {
 }
 
 
+# ---- FOUNDRY_BRIDGE: published characters extend CHARACTER_DEFS by id ----
+# Reads assets/characters/registry.json through scripts/import_foundry_assets.py.
+# No-ops when the registry or the bridge is absent, so nothing else changes.
+try:
+    _foundry_scripts = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts")
+    if _foundry_scripts not in sys.path:
+        sys.path.insert(0, _foundry_scripts)
+    import import_foundry_assets as _foundry
+
+    _foundry.register_characters(sys.modules[__name__])
+except Exception as _foundry_exc:
+    print("[foundry] characters not registered:", _foundry_exc)
+
+
 def resolve_char_id(raw_id) -> str:
     cid = str(raw_id or "ZANE").upper().strip()
     cid = CHAR_ALIASES.get(cid, cid)
