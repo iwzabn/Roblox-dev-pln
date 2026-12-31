@@ -208,7 +208,7 @@ def _best_poly_pizza_model(results: list[dict]) -> dict | None:
         if not item.get("Download"):
             continue
         try:
-            tris = int(item.get("TriangleCount") or 0)
+            tris = int(item.get("TriangleCount") or item.get("Tri Count") or 0)
         except (TypeError, ValueError):
             tris = 0
         if tris and tris > MAX_TRIANGLES:
@@ -248,12 +248,19 @@ def fetch_poly_pizza_room(room: str, key: str, per_room: int, force: bool, dry: 
             log(f"{room}: {filename} already downloaded")
         else:
             room_dir.mkdir(parents=True, exist_ok=True)
-            data = _get(str(model["Download"]))
+            try:
+                data = _get(str(model["Download"]))
+            except Exception as exc:
+                # static.poly.pizza sits behind a Cloudflare challenge that
+                # rejects non-browser clients; do not let one prop kill the run.
+                log(f"{room}: download blocked for '{title}' ({exc})")
+                data = None
             if not data or len(data) < 512:
                 log(f"{room}: download failed for '{title}'")
                 continue
             dest.write_bytes(data)
-            log(f"{room}: {title} ({model.get('Licence')}, {model.get('TriangleCount')} tris) -> {filename}")
+            tris = model.get("Tri Count") or model.get("TriangleCount") or "?"
+            log(f"{room}: {title} ({model.get('Licence')}, {tris} tris) -> {filename}")
 
         creator = model.get("Creator") or {}
         licence = str(model.get("Licence") or "")

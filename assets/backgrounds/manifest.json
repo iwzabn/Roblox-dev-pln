@@ -1,0 +1,248 @@
+{
+  "version": 2,
+  "rooms": {
+    "park": [
+      {
+        "file": "park/pine-79gmllnweb.glb",
+        "title": "Pine",
+        "source": "poly.pizza",
+        "id": "79gmlLnweB",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 4.8,
+        "yaw": null
+      },
+      {
+        "file": "park/bench-jlxjfxfrpw.glb",
+        "title": "Bench",
+        "source": "poly.pizza",
+        "id": "jLxjFxFRpw",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 0.95,
+        "yaw": null
+      },
+      {
+        "file": "park/fountain-whc7dwttlk.glb",
+        "title": "Fountain",
+        "source": "poly.pizza",
+        "id": "WHc7dwttlk",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 2.2,
+        "yaw": null
+      },
+      {
+        "file": "park/table-cross-wkoihi7aze.glb",
+        "title": "Table Cross",
+        "source": "poly.pizza",
+        "id": "wKoIHI7aZE",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 0.95,
+        "yaw": null
+      }
+    ],
+    "city_street": [
+      {
+        "file": "city_street/post-lantern-zsq65s4leu.glb",
+        "title": "Post Lantern",
+        "source": "poly.pizza",
+        "id": "ZSQ65S4lEu",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 4.4,
+        "yaw": null
+      },
+      {
+        "file": "city_street/traffic-light-ayc3t5ymln.glb",
+        "title": "Traffic light",
+        "source": "poly.pizza",
+        "id": "aYC3t5ymln",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 3.2,
+        "yaw": null
+      },
+      {
+        "file": "city_street/police-car-bwwnurwgmv.glb",
+        "title": "Police Car",
+        "source": "poly.pizza",
+        "id": "BwwnUrWGmV",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.55,
+        "yaw": null
+      },
+      {
+        "file": "city_street/pine-79gmllnweb.glb",
+        "title": "Pine",
+        "source": "poly.pizza",
+        "id": "79gmlLnweB",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 4.6,
+        "yaw": null
+      }
+    ],
+    "house": [
+      {
+        "file": "house/lounge-sofa-jmu2icmgxu.glb",
+        "title": "Lounge Sofa",
+        "source": "poly.pizza",
+        "id": "jMu2iCmGxU",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 0.9,
+        "yaw": null
+      },
+      {
+        "file": "house/lamp-square-floor-yhhexkqqcs.glb",
+        "title": "Lamp Square Floor",
+        "source": "poly.pizza",
+        "id": "YhhExKQQCs",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.6,
+        "yaw": null
+      },
+      {
+        "file": "house/television-9trlewobek.glb",
+        "title": "Television",
+        "source": "poly.pizza",
+        "id": "9trLeWoBek",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 0.95,
+        "yaw": null
+      },
+      {
+        "file": "house/coffee-table-qbfnwifqsi.glb",
+        "title": "Coffee Table",
+        "source": "poly.pizza",
+        "id": "QBFNwiFQSi",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 0.75,
+        "yaw": null
+      }
+    ],
+    "office": [
+      {
+        "file": "office/desk-yjyjam67hj.glb",
+        "title": "Desk",
+        "source": "poly.pizza",
+        "id": "YJyJam67hJ",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 0.8,
+        "yaw": null
+      },
+      {
+        "file": "office/desk-chair-cksz6pb1vo.glb",
+        "title": "Desk Chair",
+        "source": "poly.pizza",
+        "id": "CKSz6PB1vO",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.1,
+        "yaw": null
+      },
+      {
+        "file": "office/houseplant-bfloqiv5up.glb",
+        "title": "Houseplant",
+        "source": "poly.pizza",
+        "id": "bfLOqIV5uP",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.35,
+        "yaw": null
+      },
+      {
+        "file": "office/printer-77k2tcl5lz.glb",
+        "title": "Printer",
+        "source": "poly.pizza",
+        "id": "77K2TCL5Lz",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 0.9,
+        "yaw": null
+      }
+    ],
+    "classroom": [
+      {
+        "file": "classroom/desk-6pbvkqpzeu.glb",
+        "title": "Desk",
+        "source": "poly.pizza",
+        "id": "6PbVkqPzEU",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 0.82,
+        "yaw": null
+      },
+      {
+        "file": "classroom/chair-imnqrzpwwe.glb",
+        "title": "Chair",
+        "source": "poly.pizza",
+        "id": "iMNqRzPwwe",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 0.95,
+        "yaw": null
+      },
+      {
+        "file": "classroom/bookshelf-30iealxb0p.glb",
+        "title": "Bookshelf",
+        "source": "poly.pizza",
+        "id": "30Iealxb0p",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.95,
+        "yaw": null
+      },
+      {
+        "file": "classroom/wall-corkboard-u8yqz9l0hz.glb",
+        "title": "Wall Corkboard",
+        "source": "poly.pizza",
+        "id": "U8yQZ9l0HZ",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.25,
+        "yaw": null
+      }
+    ],
+    "shop": [
+      {
+        "file": "shop/shelf-tall-tdgviuorcx.glb",
+        "title": "Shelf Tall",
+        "source": "poly.pizza",
+        "id": "TDgvIuorcX",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.95,
+        "yaw": null
+      },
+      {
+        "file": "shop/refrigirator-g2vcjg4nvk.glb",
+        "title": "Refrigirator",
+        "source": "poly.pizza",
+        "id": "G2vcjG4nvK",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 2.0,
+        "yaw": null
+      },
+      {
+        "file": "shop/counter-straight-zpurb-fzebv.glb",
+        "title": "Counter Straight",
+        "source": "poly.pizza",
+        "id": "zpURbFzEbv",
+        "licence": "CC0 1.0",
+        "attribution": null,
+        "target_height": 1.0,
+        "yaw": null
+      }
+    ]
+  },
+  "provider": "poly_pizza"
+}

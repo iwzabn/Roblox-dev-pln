@@ -4,6 +4,12 @@ __pycache__/
 build/
 output/
 
-# Downloaded background props (re-fetch with: python3 fetch_backgrounds.py)
-assets/backgrounds/*
+# Downloaded background props.
+# The committed Poly Pizza .glb set and the manifest are tracked so CI renders
+# identically; anything else the fetcher pulls down (Poly Haven fallback, extra
+# models) stays local.
+assets/backgrounds/**
 !assets/backgrounds/README.md
+!assets/backgrounds/manifest.json
+!assets/backgrounds/**/
+!assets/backgrounds/**/*.glb
