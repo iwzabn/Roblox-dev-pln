@@ -378,6 +378,33 @@ def _atomic_write_json(path: Path, data: dict) -> None:
         raise
 
 
+# ---- FOUNDRY_BRIDGE: published characters join the cast and the voice table ----
+# Reads assets/characters/registry.json written by the Character Foundry.
+# No-ops when the file is absent, so the script behaves exactly as before.
+try:
+    _foundry_registry = BASE_DIR / "assets" / "characters" / "registry.json"
+    if _foundry_registry.exists():
+        _foundry_data = json.loads(_foundry_registry.read_text(encoding="utf-8"))
+        _foundry_entries = (
+            _foundry_data.get("characters", []) if isinstance(_foundry_data, dict) else _foundry_data
+        )
+        _foundry_ids = set()
+        for _entry in _foundry_entries or []:
+            _cid = str(_entry.get("id") or "").strip().upper()
+            _render = _entry.get("render") or {}
+            if not _cid or not _render:
+                continue
+            _foundry_ids.add(_cid)
+            _voice = "MAYA" if str(_render.get("build", "")).lower() == "female" else "JAKE"
+            if _voice in VOICE_PROFILES:
+                VOICE_PROFILES.setdefault(_cid, dict(VOICE_PROFILES[_voice]))
+            SPEAKER_ALIASES.setdefault(_cid, _cid)
+        VALID_CAST_IDS = frozenset(VALID_CAST_IDS | _foundry_ids)
+        print("[foundry] " + str(len(_foundry_ids)) + " published characters are valid cast ids")
+except Exception as _foundry_exc:
+    print("[foundry] character registry not loaded:", _foundry_exc)
+
+
 def validate_and_normalize_story(story: dict) -> dict:
     if not isinstance(story, dict):
         raise ValueError("Story JSON root must be an object.")
