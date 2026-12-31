@@ -453,7 +453,9 @@ jobs:
           if [ "$MODE" = "voice_test" ]; then
             sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng
           else
-            sudo apt-get install -y --no-install-recommends blender ffmpeg fonts-dejavu-core espeak-ng xvfb libegl1 libgl1 libgl1-mesa-dri
+            # python3-numpy: Ubuntu's blender package does not bundle numpy, and the
+            # bundled glTF importer needs it to read the Poly Pizza .glb props.
+            sudo apt-get install -y --no-install-recommends blender python3-numpy ffmpeg fonts-dejavu-core espeak-ng xvfb libegl1 libgl1 libgl1-mesa-dri
             blender --version | sed -n '1,2p'
           fi
           ffmpeg -version | sed -n '1p'
