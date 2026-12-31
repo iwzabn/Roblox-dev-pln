@@ -4,7 +4,7 @@
   "up_axis": "Y",
   "forward_axis": "+Z",
   "feet_at": "Y=0",
-  "count": 159,
+  "count": 166,
   "characters": [
     {
       "id": "axel_brooks",
@@ -5775,6 +5775,538 @@
         "hat_color": "#FF6FA5"
       },
       "updated_at": "2026-12-31T11:05:48.660Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "nora_brooks",
+      "name": "Nora Brooks",
+      "glb": "assets/characters/nora_brooks.glb",
+      "preview": "assets/characters/nora_brooks_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#8A5230",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "stripes",
+          "color": "#FF6FA5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "cargo",
+          "color": "#8C6A4A"
+        },
+        "accessories": {
+          "hair": "bun",
+          "hair_color": "#7A3B1E",
+          "hat": "none",
+          "hat_color": "#F2543D",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "tongue",
+        "sunglasses": true,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#8A5230",
+        "hair": "#7A3B1E",
+        "hair_style": "bob_clip",
+        "torso": "#FF6FA5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FF6FA5",
+        "emblem": "#FFF6EC",
+        "pants": "#8C6A4A",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#7A3B1E",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": "#0E0E12",
+        "clip_color": "#FF6FA5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FF6FA5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "curved",
+        "face_preset": "tongue",
+        "hat": "none",
+        "hat_color": "#F2543D"
+      },
+      "updated_at": "2026-12-31T11:12:17.035Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "nora_frost",
+      "name": "Nora Frost",
+      "glb": "assets/characters/nora_frost.glb",
+      "preview": "assets/characters/nora_frost_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#D79A62",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "jersey",
+          "color": "#1F5C4B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "jeans",
+          "color": "#3D2E28"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#7A3B1E",
+          "hat": "none",
+          "hat_color": "#4FB7E8",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "dizzy",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#D79A62",
+        "hair": "#7A3B1E",
+        "hair_style": "bob_clip",
+        "torso": "#1F5C4B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#1F5C4B",
+        "emblem": "#FFF6EC",
+        "pants": "#3D2E28",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#7A3B1E",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#1F5C4B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#1F5C4B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "rounded",
+        "face_preset": "dizzy",
+        "hat": "none",
+        "hat_color": "#4FB7E8"
+      },
+      "updated_at": "2026-12-31T11:12:17.035Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "nora_reyes",
+      "name": "Nora Reyes",
+      "glb": "assets/characters/nora_reyes.glb",
+      "preview": "assets/characters/nora_reyes_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#8A5230",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "varsity",
+          "color": "#FFB03B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "ripped",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "bun",
+          "hair_color": "#7A3B1E",
+          "hat": "cap",
+          "hat_color": "#FF6FA5",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "dizzy",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#8A5230",
+        "hair": "#7A3B1E",
+        "hair_style": "bob_clip",
+        "torso": "#FFB03B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FFB03B",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#7A3B1E",
+        "accessory": "varsity",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FFB03B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FFB03B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "blocky",
+        "face_preset": "dizzy",
+        "hat": "cap",
+        "hat_color": "#FF6FA5"
+      },
+      "updated_at": "2026-12-31T11:12:17.035Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "nora_stone",
+      "name": "Nora Stone",
+      "glb": "assets/characters/nora_stone.glb",
+      "preview": "assets/characters/nora_stone_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "leather",
+          "color": "#1F5C4B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "armor",
+          "color": "#3D2E28"
+        },
+        "accessories": {
+          "hair": "bob",
+          "hair_color": "#E3B65B",
+          "hat": "none",
+          "hat_color": "#4FB7E8",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "dizzy",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#E3B65B",
+        "hair_style": "bob_clip",
+        "torso": "#1F5C4B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#1F5C4B",
+        "emblem": "#FFF6EC",
+        "pants": "#3D2E28",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#E3B65B",
+        "accessory": "bomber",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#1F5C4B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#1F5C4B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "rounded",
+        "face_preset": "dizzy",
+        "hat": "none",
+        "hat_color": "#4FB7E8"
+      },
+      "updated_at": "2026-12-31T11:12:17.035Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "nora_vale",
+      "name": "Nora Vale",
+      "glb": "assets/characters/nora_vale.glb",
+      "preview": "assets/characters/nora_vale_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "suit",
+          "color": "#4FB7E8",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "pinstripe",
+          "color": "#3D2E28"
+        },
+        "accessories": {
+          "hair": "afro",
+          "hair_color": "#7A3B1E",
+          "hat": "tophat",
+          "hat_color": "#FFB03B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "shocked",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#7A3B1E",
+        "hair_style": "curly",
+        "torso": "#4FB7E8",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#4FB7E8",
+        "emblem": "#FFF6EC",
+        "pants": "#3D2E28",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#7A3B1E",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#4FB7E8",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#4FB7E8",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "rounded",
+        "face_preset": "shocked",
+        "hat": "tophat",
+        "hat_color": "#FFB03B"
+      },
+      "updated_at": "2026-12-31T11:12:17.035Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "opal_stone",
+      "name": "Opal Stone",
+      "glb": "assets/characters/opal_stone.glb",
+      "preview": "assets/characters/opal_stone_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "suit",
+          "color": "#5BC98F",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "jeans",
+          "color": "#3D2E28"
+        },
+        "accessories": {
+          "hair": "afro",
+          "hair_color": "#C9772E",
+          "hat": "tophat",
+          "hat_color": "#1F5C4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "neutral",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#C9772E",
+        "hair_style": "curly",
+        "torso": "#5BC98F",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#5BC98F",
+        "emblem": "#FFF6EC",
+        "pants": "#3D2E28",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#C9772E",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#5BC98F",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#5BC98F",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "curved",
+        "face_preset": "neutral",
+        "hat": "tophat",
+        "hat_color": "#1F5C4B"
+      },
+      "updated_at": "2026-12-31T11:12:17.035Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "opal_vale",
+      "name": "Opal Vale",
+      "glb": "assets/characters/opal_vale.glb",
+      "preview": "assets/characters/opal_vale_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#D79A62",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "vneck",
+          "color": "#F2E3D5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "camo",
+          "color": "#8C6A4A"
+        },
+        "accessories": {
+          "hair": "bun",
+          "hair_color": "#4FB7E8",
+          "hat": "none",
+          "hat_color": "#5BC98F",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "grin",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#D79A62",
+        "hair": "#4FB7E8",
+        "hair_style": "bob_clip",
+        "torso": "#F2E3D5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2E3D5",
+        "emblem": "#FFF6EC",
+        "pants": "#8C6A4A",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#4FB7E8",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2E3D5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2E3D5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "rounded",
+        "face_preset": "grin",
+        "hat": "none",
+        "hat_color": "#5BC98F"
+      },
+      "updated_at": "2026-12-31T11:12:17.035Z",
       "contract_version": "1.0"
     },
     {
