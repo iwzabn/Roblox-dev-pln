@@ -1,0 +1,78 @@
+{
+  "title": "Role Cast Demo",
+  "hook": "SAME ROLES, ANY CHARACTER",
+  "cast": {
+    "MAIN": "zane_frost",
+    "BESTFRIEND": "pax_brooks",
+    "CRUSH": "queenie",
+    "RIVAL": "reed_vale",
+    "titles": {
+      "MAIN": "Main Character",
+      "BESTFRIEND": "Best Friend",
+      "CRUSH": "Crush",
+      "RIVAL": "Rival"
+    }
+  },
+  "shots": [
+    {
+      "room": "park",
+      "lighting": "bright_day",
+      "camera": "establishing",
+      "speaker": "NARRATOR",
+      "beat": "title",
+      "text": "Three friends, one very strange morning at the park.",
+      "cast": [
+        { "id": "MAIN", "slot": "center", "action": "walk", "eyes": "happy" },
+        { "id": "BESTFRIEND", "slot": "left", "action": "walk", "eyes": "happy" },
+        { "id": "CRUSH", "slot": "right", "action": "walk", "eyes": "happy" }
+      ]
+    },
+    {
+      "room": "park",
+      "lighting": "bright_day",
+      "camera": "medium_dialogue",
+      "speaker": "BESTFRIEND",
+      "beat": "normal",
+      "text": "So you finally talked to her. What did she say?",
+      "cast": [
+        { "id": "BESTFRIEND", "slot": "left", "action": "talk", "eyes": "smug" },
+        { "id": "MAIN", "slot": "right", "action": "idle", "eyes": "worried" }
+      ]
+    },
+    {
+      "room": "park",
+      "lighting": "bright_day",
+      "camera": "closeup_face",
+      "speaker": "MAIN",
+      "beat": "normal",
+      "text": "She said my shoes were loud. That is all she said.",
+      "cast": [
+        { "id": "MAIN", "slot": "center", "action": "talk", "eyes": "sad" }
+      ]
+    },
+    {
+      "room": "office",
+      "lighting": "indoor_warm",
+      "camera": "reaction",
+      "speaker": "CRUSH",
+      "beat": "punchline",
+      "text": "They are loud. I could hear you from the office.",
+      "cast": [
+        { "id": "CRUSH", "slot": "center", "action": "talk", "eyes": "happy" },
+        { "id": "MAIN", "slot": "left", "action": "idle", "eyes": "shock" }
+      ]
+    },
+    {
+      "room": "city_street",
+      "lighting": "suspense",
+      "camera": "low_hero",
+      "speaker": "RIVAL",
+      "beat": "twist",
+      "text": "Cute. But nobody outshines me on this street.",
+      "cast": [
+        { "id": "RIVAL", "slot": "center", "action": "talk", "eyes": "angry" },
+        { "id": "MAIN", "slot": "right", "action": "idle", "eyes": "worried" }
+      ]
+    }
+  ]
+}

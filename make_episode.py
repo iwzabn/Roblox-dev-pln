@@ -405,6 +405,56 @@ except Exception as _foundry_exc:
     print("[foundry] character registry not loaded:", _foundry_exc)
 
 
+# ---- CAST_ROLES: role titles (main character / best friend / crush ...) ----
+# cast_roles.py maps a role onto a character from assets/characters/registry.json
+# and keeps that actor in the role for the whole video.
+try:
+    import cast_roles as _cast_roles
+except Exception as _cast_exc:  # pragma: no cover - casting is optional
+    _cast_roles = None
+    print("[cast] role casting unavailable:", _cast_exc)
+
+
+def parse_cast_overrides(values: list[str] | None) -> dict:
+    """--cast MAIN=zane_frost,CRUSH=queenie -> {'MAIN': 'zane_frost', ...}"""
+    overrides: dict = {}
+    for raw in values or []:
+        for chunk in str(raw).split(","):
+            if "=" not in chunk:
+                continue
+            role, cid = chunk.split("=", 1)
+            role = role.strip()
+            cid = cid.strip()
+            if role and cid:
+                overrides[role] = cid
+    return overrides
+
+
+def cast_story_roles(
+    story: dict,
+    cast_file: str | None = None,
+    overrides: dict | None = None,
+    auto: bool = False,
+) -> dict:
+    """Resolve every role in a story to a real character. Safe no-op without the module."""
+    if _cast_roles is None or not isinstance(story, dict):
+        return story
+    try:
+        book = _cast_roles.build_book(story, cast_file=cast_file, overrides=overrides)
+        if auto:
+            book.auto()
+        story = _cast_roles.apply_roles_to_story(story, book)
+        if book.roles:
+            log(f"Cast ({len(book.library)} characters available):")
+            for line in book.describe().splitlines():
+                log(line)
+        else:
+            log("Cast: no roles assigned, using the locked built-in trio")
+    except Exception as exc:
+        log(f"WARN: role casting skipped: {exc}")
+    return story
+
+
 def validate_and_normalize_story(story: dict) -> dict:
     if not isinstance(story, dict):
         raise ValueError("Story JSON root must be an object.")
@@ -472,6 +522,12 @@ def validate_and_normalize_story(story: dict) -> dict:
             if eyes not in VALID_EYES:
                 eyes = "open"
             member: dict = {"id": cid, "slot": slot, "action": action, "eyes": eyes}
+            # Keep the role the cast book resolved, so the manifest says who is
+            # playing the main character / best friend / crush in this shot.
+            if m.get("role"):
+                member["role"] = str(m["role"]).strip().upper()
+            if m.get("role_title"):
+                member["role_title"] = str(m["role_title"]).strip()[:32]
             if cid == "ENTITY":
                 var = str(m.get("variant", "")).strip().lower()
                 member["variant"] = var if (var and var in VALID_VARIANTS) else "shadow"
@@ -1164,6 +1220,7 @@ def write_blender_manifest(
     use_textures: bool | None = None,
     profile: str | None = None,
     lighting: str | None = None,
+    props_config: dict | None = None,
 ) -> list[tuple[int, int]]:
     rw = max(160, (int(round(W * (scale / 100.0))) // 2) * 2)
     rh = max(90, (int(round(H * (scale / 100.0))) // 2) * 2)
@@ -1222,6 +1279,13 @@ def write_blender_manifest(
         manifest["profile"] = str(profile)
     if lighting:
         manifest["lighting"] = str(lighting)
+    if isinstance(props_config, dict):
+        manifest["props"] = {
+            "enabled": bool(props_config.get("enabled", True)),
+            "per_room": int(props_config.get("per_room", 5) or 0),
+        }
+    if isinstance(story.get("cast_roles"), dict):
+        manifest["cast_roles"] = story["cast_roles"]
     manifest["title"] = str(story.get("title") or "")
     _atomic_write_json(manifest_path, manifest)
     return render_ranges
@@ -2183,6 +2247,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         "suspense, sunset, indoor_warm, horror, reveal")
     p.add_argument("--use-textures", action="store_true", help="Force procedural/external textures ON")
     p.add_argument("--no-textures", action="store_true", help="Disable procedural/external textures")
+    p.add_argument("--cast-file", default=None,
+                   help="Cast book JSON (default assets/characters/cast.json)")
+    p.add_argument("--cast", action="append", default=[],
+                   metavar="ROLE=CHARACTER",
+                   help="Assign a character to a role, e.g. --cast MAIN=zane_frost "
+                        "(repeatable, or comma separated)")
+    p.add_argument("--auto-cast", action="store_true",
+                   help="Fill every uncast role with a stable pick from the character library")
+    p.add_argument("--list-characters", action="store_true",
+                   help="List the character library and the current cast, then exit")
+    p.add_argument("--no-props", action="store_true",
+                   help="Skip the downloaded Poly Pizza / Poly Haven background props")
+    p.add_argument("--props-per-room", type=int, default=None,
+                   help="Max background props per room (default 5)")
     p.add_argument("--out", default=str(OUT_DIR / "episode.mp4"))
     return p.parse_args(argv)
 
@@ -2200,6 +2278,20 @@ def main(argv: list[str] | None = None) -> None:
                 f"AA={cfg['aa']:4s} | {cfg['img_format']} q={cfg['jpeg_quality']} | "
                 f"x264 {cfg['ffmpeg_preset']} crf={cfg['ffmpeg_crf']} | {cfg['desc']}"
             )
+        return
+    if args.list_characters:
+        if _cast_roles is None:
+            sys.exit("ERROR: cast_roles.py is missing.")
+        library = _cast_roles.load_library()
+        book = _cast_roles.build_book(None, cast_file=args.cast_file,
+                                      overrides=parse_cast_overrides(args.cast))
+        if args.auto_cast or not book.roles:
+            book.auto()
+        print(f"character library: {len(library)} published characters")
+        for cid in sorted(library):
+            print(f"  {cid:<24} {library[cid].get('name') or ''}")
+        print("\ncast:")
+        print(book.describe() or "  (nothing cast)")
         return
     if args.mode == "voice_test":
         run_voice_test(narrator_voice=args.narrator_voice)
@@ -2234,6 +2326,12 @@ def main(argv: list[str] | None = None) -> None:
             sys.exit("ERROR: --topic is required when --mode generate.")
         raw_story = generate_long_story_with_gemini(args.topic.strip(), args.min_minutes, args.max_minutes)
 
+    raw_story = cast_story_roles(
+        raw_story,
+        cast_file=args.cast_file,
+        overrides=parse_cast_overrides(args.cast),
+        auto=bool(args.auto_cast),
+    )
     story = validate_and_normalize_story(raw_story)
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
     audio_dir = BUILD_DIR / "audio"
@@ -2264,6 +2362,10 @@ def main(argv: list[str] | None = None) -> None:
         fast=cfg["fast"], aa=cfg["aa"],
         preset=cfg["preset"], jpeg_quality=cfg["jpeg_quality"], use_textures=cfg["use_textures"],
         profile=cfg.get("profile"), lighting=cfg.get("lighting"),
+        props_config={
+            "enabled": not bool(args.no_props),
+            "per_room": int(args.props_per_room) if args.props_per_room is not None else 5,
+        },
     )
     tail = run_blender_render(
         manifest_path, frames_dir,

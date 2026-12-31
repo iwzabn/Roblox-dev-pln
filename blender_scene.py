@@ -794,6 +794,21 @@ def create_empty(name: str, location=(0.0, 0.0, 0.0), col=None, parent=None):
     return link_obj(obj, col)
 
 
+# ---- BACKGROUND_PROPS: low-poly set dressing downloaded by fetch_backgrounds.py ----
+# backgrounds.py plans the placements (no bpy); this file imports, scales and
+# links them. No-ops when assets/backgrounds/manifest.json is absent.
+try:
+    _root_dir = os.path.dirname(os.path.abspath(__file__))
+    if _root_dir not in sys.path:
+        sys.path.insert(0, _root_dir)
+    import backgrounds as _backgrounds
+except Exception as _bg_exc:  # pragma: no cover - never break a render
+    _backgrounds = None
+    print("[props] planner unavailable:", _bg_exc)
+
+_PROP_CACHE: dict = {}
+
+
 # ---------------------------------------------------------------------------
 # LOCKED RECURRING CHARACTER DEFINITIONS (100% consistent across all episodes)
 # ---------------------------------------------------------------------------
@@ -1631,6 +1646,153 @@ def _add_skyline(col, prefix: str, y_min: float, y_max: float, x_span: float, co
                 )
 
 
+def _prop_bbox(objects):
+    """World-space (min, max) corners of every mesh in the group."""
+    lo = [math.inf, math.inf, math.inf]
+    hi = [-math.inf, -math.inf, -math.inf]
+    found = False
+    for obj in objects:
+        if getattr(obj, "type", "") != "MESH":
+            continue
+        try:
+            matrix = obj.matrix_world
+            for corner in obj.bound_box:
+                v = matrix @ Vector((corner[0], corner[1], corner[2]))
+                found = True
+                for axis in range(3):
+                    lo[axis] = min(lo[axis], v[axis])
+                    hi[axis] = max(hi[axis], v[axis])
+        except Exception:
+            continue
+    if not found:
+        return None, None
+    return tuple(lo), tuple(hi)
+
+
+def _prop_material_colors(objects) -> int:
+    """Make imported materials read correctly in Workbench too.
+
+    Workbench shades by TEXTURE or MATERIAL; imported glTF materials keep their
+    colour in the Principled node, so copy it to the viewport colour as well.
+    """
+    touched = 0
+    for obj in objects:
+        for slot in getattr(obj, "material_slots", []):
+            mat = slot.material
+            if mat is None or mat.name in _PROP_CACHE.get("_tinted", set()):
+                continue
+            color = None
+            try:
+                if mat.use_nodes:
+                    bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+                    if bsdf is not None:
+                        value = bsdf.inputs["Base Color"].default_value
+                        color = (float(value[0]), float(value[1]), float(value[2]), 1.0)
+            except Exception:
+                color = None
+            if color is None:
+                continue
+            try:
+                mat.diffuse_color = color
+                touched += 1
+            except Exception:
+                pass
+            _PROP_CACHE.setdefault("_tinted", set()).add(mat.name)
+    return touched
+
+
+def import_background_props(room_key: str, col, seed: str = "", limit=None, fast: bool = False) -> int:
+    """Dress one set with the downloaded low-poly props.
+
+    Every failure is local: a prop that will not import is skipped and the room
+    renders exactly as it did before. Returns how many props were placed.
+    """
+    if _backgrounds is None or fast:
+        return 0
+    try:
+        manifest = _backgrounds.load_manifest()
+        placements = _backgrounds.plan(room_key, manifest, limit=limit, seed=seed or room_key)
+    except Exception as exc:
+        log(f"props: planning failed for {room_key}: {exc}")
+        return 0
+    if not placements:
+        return 0
+
+    placed = 0
+    for index, item in enumerate(placements):
+        path = str(item.get("path") or "")
+        if not path or not os.path.exists(path):
+            continue
+        before = set(bpy.data.objects)
+        try:
+            bpy.ops.import_scene.gltf(filepath=path)
+        except Exception as exc:
+            log(f"props: {item.get('title')} failed to import: {exc}")
+            continue
+        imported = [obj for obj in bpy.data.objects if obj not in before]
+        roots = [obj for obj in imported if obj.parent is None]
+        if not imported or not roots:
+            continue
+
+        holder = bpy.data.objects.new(f"prop_{room_key}_{index}", None)
+        holder.empty_display_size = 0.4
+        col.objects.link(holder)
+        for root in roots:
+            try:
+                root.parent = holder
+                root.matrix_parent_inverse = Matrix.Identity(4)
+            except Exception:
+                pass
+
+        try:
+            bpy.context.view_layer.update()
+        except Exception:
+            pass
+
+        lo, hi = _prop_bbox(imported)
+        height = (hi[2] - lo[2]) if (lo and hi) else 0.0
+        target = float(item.get("target_height") or 1.8)
+        scale = (target / height) if height > 1e-4 else 1.0
+        scale = max(0.02, min(40.0, scale))
+
+        holder.scale = (scale, scale, scale)
+        holder.rotation_euler = (0.0, 0.0, math.radians(float(item.get("yaw") or 0.0)))
+        try:
+            bpy.context.view_layer.update()
+        except Exception:
+            pass
+
+        lo, hi = _prop_bbox(imported)
+        if not lo or not hi:
+            bpy.data.objects.remove(holder, do_unlink=True)
+            continue
+        tx, ty, _tz = item.get("location") or (0.0, 10.0, 0.0)
+        center_x = (lo[0] + hi[0]) * 0.5
+        center_y = (lo[1] + hi[1]) * 0.5
+        holder.location = (tx - center_x, ty - center_y, -lo[2])
+        try:
+            bpy.context.view_layer.update()
+        except Exception:
+            pass
+
+        for obj in imported:
+            for owner in list(getattr(obj, "users_collection", [])):
+                try:
+                    owner.objects.unlink(obj)
+                except Exception:
+                    pass
+            try:
+                col.objects.link(obj)
+            except Exception:
+                pass
+        _prop_material_colors(imported)
+        placed += 1
+
+    if placed:
+        log(f"props: {placed} background props placed in {room_key}")
+    return placed
+
+
 def build_bedroom_window():
     col = make_collection("room_bedroom_window")
     m_floor = make_mat("br_floor", "#B98A57", roughness=0.30)
@@ -2307,6 +2469,7 @@ def build_hospital():
     create_box("hs_chairseat", (0.62, 0.62, 0.10), (2.55, 3.4, 0.55), m_curtain, col, bevel=0.04)
     create_box("hs_chairback", (0.62, 0.10, 0.62), (2.55, 3.72, 0.92), m_curtain, col, bevel=0.04)
     create_cylinder("hs_bin", 0.22, 0.55, (2.55, 1.9, 0.27), m_metal, col, segs=12)
+    return col
 
 
 def build_police_station():
@@ -2350,6 +2513,7 @@ def build_police_station():
         create_box(f"ps_cabh_{i}", (0.20, 0.05, 0.05), (3.5, 5.10 + i * 0.68, 0.95), m_desk2, col, bevel=0.01)
     create_cylinder("ps_pot", 0.24, 0.34, (-3.5, 8.6, 0.17), make_mat("ps_pot", "#B4643C", roughness=0.6), col, segs=12)
     create_sphere("ps_plant", 0.42, (-3.5, 8.6, 0.72), make_mat("ps_leaf", "#3E9E5A", roughness=0.7), col, scale=(1.0, 1.0, 1.25), segs=12, rings=8)
+    return col
 
 
 def build_shop():
@@ -2387,6 +2551,7 @@ def build_shop():
     create_box("sh_sign", (1.9, 0.08, 0.42), (2.6, 3.9, 2.35), m_sign, col, bevel=0.03)
     create_box("sh_basket", (0.50, 0.36, 0.26), (3.4, 2.4, 0.14), make_mat("sh_bask", "#2F6BD8", roughness=0.5), col, bevel=0.04)
     _window_wall("sh", col, 0.0, -2.75, 1.70, w=3.6, h=1.6, curtain="#E4E8EE")
+    return col
 
 
 def build_park():
@@ -2425,6 +2590,7 @@ def build_park():
     create_box("pk_fence_rail", (24.0, 0.08, 0.10), (0.0, 18.0, 0.95), m_fence, col, bevel=0.01)
     for i in range(7):
         create_sphere(f"pk_bush_{i}", 0.55, (-8.0 + i * 2.8, 12.6, 0.35), m_leaf2, col, scale=(1.3, 1.1, 0.8), segs=10, rings=6)
+    return col
 
 
 def build_office():
@@ -2458,6 +2624,7 @@ def build_office():
     create_sphere("of_plant", 0.46, (3.7, 2.4, 0.80), m_leaf, col, scale=(1.0, 1.0, 1.3), segs=12, rings=8)
     for i in range(3):
         create_box(f"of_cab_{i}", (0.70, 0.60, 1.20), (-3.9, 3.0 + i * 0.66, 0.60), m_desk, col, bevel=0.03)
+    return col
 
 
 def build_house():
@@ -2505,6 +2672,7 @@ def build_house():
     create_cylinder("hh_lamppole", 0.05, 1.70, (2.9, 5.9, 0.88), m_wood2, col, segs=8)
     create_sphere("hh_lampshade", 0.30, (2.9, 5.9, 1.78), m_lamp, col, scale=(1.0, 1.0, 0.85), segs=14, rings=8)
     _window_wall("hh", col, 0.0, 8.35, 1.60, w=3.0, h=1.6, curtain="#E8D8BC")
+    return col
 
 
 ROOM_BUILDERS = {
@@ -3344,6 +3512,10 @@ def parse_cli_args(argv: list[str]):
     parser.add_argument("--textures-dir", default=None)
     parser.add_argument("--use-textures", action="store_true")
     parser.add_argument("--no-textures", action="store_true")
+    parser.add_argument("--no-props", action="store_true",
+                        help="Skip the downloaded background props (sets render as before)")
+    parser.add_argument("--props-per-room", type=int, default=None,
+                        help="Max background props per room (default: manifest or 5)")
     args, unknown = parser.parse_known_args(raw_args)
     if unknown:
         log(f"WARN: Ignoring unrecognized CLI options: {unknown}")
@@ -3418,6 +3590,21 @@ def main():
         _TEX_DIR = cand if cand.exists() else None
     else:
         _TEX_DIR = None
+    # ---- background props (fetch_backgrounds.py + backgrounds.py) ----
+    _props_cfg = manifest.get("props") if isinstance(manifest.get("props"), dict) else {}
+    props_enabled = not getattr(args, "no_props", False)
+    if _props_cfg.get("enabled") is False:
+        props_enabled = False
+    props_per_room = getattr(args, "props_per_room", None)
+    if props_per_room is None:
+        try:
+            props_per_room = int(_props_cfg.get("per_room", 5))
+        except (TypeError, ValueError):
+            props_per_room = 5
+    props_per_room = max(0, min(12, int(props_per_room)))
+    if props_enabled and props_per_room == 0:
+        props_enabled = False
+
     # Built-in procedural tile textures are ON by default unless --no-textures or legacy --fast.
     if args.no_textures:
         _USE_TEXTURES = False
@@ -3509,6 +3696,14 @@ def main():
             n_t = bind_cc0_textures(room_cols[rk])
             if n_t:
                 log(f"CC0 textures bound in {rk}: {n_t} materials")
+        if props_enabled:
+            import_background_props(
+                rk,
+                room_cols[rk],
+                seed=str(manifest.get("title") or rk),
+                limit=props_per_room,
+                fast=fast_mode,
+            )
         set_collection_visible(room_cols[rk], False)
 
     char_rigs = {}

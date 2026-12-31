@@ -3,3 +3,7 @@ __pycache__/
 .venv/
 build/
 output/
+
+# Downloaded background props (re-fetch with: python3 fetch_backgrounds.py)
+assets/backgrounds/*
+!assets/backgrounds/README.md

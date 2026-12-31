@@ -83,6 +83,14 @@ on:
           - standard
           - cinematic
         default: standard
+      cast:
+        description: "Role overrides, e.g. MAIN=zane_frost,CRUSH=queenie (blank = assets/characters/cast.json)"
+        type: string
+        default: ""
+      props:
+        description: "Dress the sets with the downloaded low-poly background props"
+        type: boolean
+        default: true
       lighting:
         description: "Force one lighting preset for every shot (auto = pick per room and dialogue)"
         type: choice
@@ -243,6 +251,14 @@ jobs:
             .venv/bin/python -c "import torch, spacy; print('torch:', torch.__version__, 'has jit.script:', hasattr(torch.jit, 'script')); from kokoro import KPipeline; spacy.load('en_core_web_sm'); print('kokoro + en_core_web_sm OK')"
           fi
 
+      - name: Fetch background props (Poly Pizza, Poly Haven fallback)
+        if: inputs.mode != 'voice_test' && inputs.props
+        continue-on-error: true
+        env:
+          POLY_PIZZA_KEY: ${{ secrets.POLY_PIZZA_KEY }}
+        run: |
+          python3 fetch_backgrounds.py --per-room 4
+
       - name: Activate Python virtualenv
         run: |
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
@@ -263,6 +279,8 @@ jobs:
           PROFILE: ${{ inputs.profile }}
           LIGHTING: ${{ inputs.lighting }}
           RENDER_FPS: ${{ inputs.render_fps }}
+          CAST: ${{ inputs.cast }}
+          PROPS: ${{ inputs.props }}
         run: |
           set -euo pipefail
           echo "Using Python: $(command -v python3) ($(python3 --version))"
@@ -296,6 +314,18 @@ jobs:
             DEMO_ARGS+=(--test)
           fi
 
+          # Role casting: a comma separated ROLE=character list from the dispatch form.
+          CAST_ARGS=()
+          if [ -n "${CAST:-}" ]; then
+            CAST_ARGS+=(--cast "$CAST")
+          fi
+
+          # Background props: on by default, skipped when the dispatch form says no.
+          PROP_ARGS=()
+          if [ "${PROPS:-true}" = "false" ]; then
+            PROP_ARGS+=(--no-props)
+          fi
+
           if [ "$MODE" = "voice_test" ]; then
             python3 make_episode.py \
               --mode voice_test \
@@ -315,6 +345,8 @@ jobs:
               "${VOICE_ARGS[@]}" \
               "${MUSIC_ARGS[@]}" \
               "${LOOK_ARGS[@]}" \
+              "${CAST_ARGS[@]}" \
+              "${PROP_ARGS[@]}" \
               --out output/episode.mp4
             test -s output/episode.mp4
           else
@@ -329,6 +361,8 @@ jobs:
               --tts "$TTS" \
               "${VOICE_ARGS[@]}" \
               "${MUSIC_ARGS[@]}" \
+              "${CAST_ARGS[@]}" \
+              "${PROP_ARGS[@]}" \
               --out output/episode.mp4
             test -s output/episode.mp4
           fi

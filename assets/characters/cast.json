@@ -1,0 +1,22 @@
+{
+  "seed": "Roblox Dev",
+  "roles": {
+    "MAIN": "yusuf_reyes",
+    "BESTFRIEND": "pax_stone",
+    "CRUSH": "new_character_292",
+    "RIVAL": "zane_stone",
+    "MENTOR": "reed_stone",
+    "SIDEKICK": "pax_frost",
+    "EXTRA": "zane_frost"
+  },
+  "titles": {
+    "MAIN": "Main Character",
+    "BESTFRIEND": "Best Friend",
+    "CRUSH": "Crush",
+    "RIVAL": "Rival",
+    "MENTOR": "Mentor",
+    "SIDEKICK": "Sidekick",
+    "EXTRA": "Background Extra"
+  },
+  "library_size": 16
+}

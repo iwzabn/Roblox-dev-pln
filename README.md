@@ -40,6 +40,108 @@ rather than flat panels.
 Tune it in `_MOOD_GRADE_PARAMS` in `make_episode.py` (`gamma`, `sat`, `contrast`,
 `vig_strength`) and `MOOD_PRESETS` in `blender_scene.py` (`exposure`, `sky`).
 
+## Cast roles: main character, best friend, crush
+
+Every video is built around roles, not fixed names. A role keeps the same actor
+for the whole episode, and any character in `assets/characters/registry.json`
+can fill it. The casting layer is `cast_roles.py`.
+
+| Role | Default title | Old names that still work |
+| --- | --- | --- |
+| `MAIN` | Main Character | ZANE, HERO, LEAD, PROTAGONIST |
+| `BESTFRIEND` | Best Friend | JAKE, BEST_FRIEND, BESTIE, FRIEND |
+| `CRUSH` | Crush | MAYA, LOVE_INTEREST, GIRLFRIEND |
+| `RIVAL` | Rival | VEX, BULLY, ENEMY, ANTAGONIST |
+| `MENTOR` | Mentor | DOC, TEACHER, COACH |
+| `SIDEKICK` | Sidekick | BUDDY |
+| `EXTRA` | Background Extra | NPC, CROWD, STUDENT |
+| `TITAN` | Giant | GIANT, MONSTER |
+| `ENTITY` | Entity | SHADOW, GHOST |
+
+### Casting an episode
+
+Name roles instead of character ids in the shot JSON:
+
+```json
+{
+  "title": "Role Cast Demo",
+  "cast": { "MAIN": "zane_frost", "BESTFRIEND": "pax_brooks", "CRUSH": "queenie" },
+  "shots": [
+    { "text": "Three friends at the park.", "room": "park",
+      "cast": [
+        { "id": "MAIN", "slot": "center" },
+        { "id": "BESTFRIEND", "slot": "left" },
+        { "role": "CRUSH", "slot": "right" }
+      ] }
+  ]
+}
+```
+
+`"id"` and `"role"` both work. Every resolved member carries `role` and
+`role_title` into the render manifest, so the manifest always says who is
+playing what. `episodes/role-cast-demo.json` is a working example.
+
+### Picking the actors
+
+```bash
+python3 cast_roles.py --list                                   # library + current cast
+python3 cast_roles.py --assign MAIN=zane_frost --assign CRUSH=queenie --write
+python3 cast_roles.py --auto --seed "The Mystery Note" --write  # stable auto-cast
+python3 make_episode.py --list-characters                      # same list from the pipeline
+```
+
+`assets/characters/cast.json` is the saved book. Precedence, lowest to highest:
+`cast.json`, then the episode's own `"cast"` block, then `--cast ROLE=id` on the
+command line (also a workflow input). Delete `cast.json` to go back to the locked
+ZANE / JAKE / MAYA trio.
+
+Per-episode overrides without touching the file:
+
+```bash
+python3 make_episode.py --mode file --story episodes/role-cast-demo.json \
+  --cast "MAIN=zane_reyes,CRUSH=queenie"
+```
+
+Auto-casting is deterministic: the same seed and the same library always produce
+the same cast, and `CRUSH` prefers a character whose build is `female`.
+
+## Backgrounds: Poly Pizza set dressing
+
+The rooms used to be built only from primitives. Now they can also be dressed
+with real low-poly models, downloaded once and reused by every render.
+
+```bash
+python3 fetch_backgrounds.py                  # auto: Poly Pizza if keyed, else Poly Haven
+python3 fetch_backgrounds.py --rooms park,shop --per-room 4
+python3 backgrounds.py                        # inspect the placements + attribution
+```
+
+* **Poly Pizza** (`poly.pizza`) is the primary source: single-file `.glb`
+  downloads, 10,000+ low-poly models, CC0 or CC-BY. It needs a free API key from
+  https://poly.pizza/settings/api in `POLY_PIZZA_KEY` (add it as a repo secret so
+  the Actions render uses it too).
+* **Poly Haven** is the fallback: CC0, no key, geometry only (textures skipped),
+  anything over 24 MB skipped. The catalogue is interiors and props, so rooms
+  with no good match simply render as they do today.
+* Props are placed by `backgrounds.py` at anchors behind the action
+  (`back_center`, `back_left`, `mid_left`, ...), scaled to a real-world
+  `target_height` against the 1.8 m cast, and linked into the room collection so
+  they hide and show with their set.
+* `assets/backgrounds/manifest.json` records every prop with its licence. CC-BY
+  credits are printed by the fetcher and listed by `python3 backgrounds.py`.
+* `--no-props` (or the workflow's `props` toggle) renders without any of it, and
+  a missing manifest or missing file is always skipped, never fatal.
+
+### Fixed while wiring the props in
+
+`build_hospital`, `build_police_station`, `build_shop`, `build_park`,
+`build_office` and `build_house` never returned their collection, so
+`ROOM_BUILDERS` handed back `None` for all six. That silently disabled
+`set_collection_visible` and `bind_cc0_textures` for those sets, which meant the
+rooms were never hidden: with more than one room in an episode the camera could
+end up inside another set's walls. All six now return their collection, so those
+rooms hide, show and take textures like the older sets already did.
+
 ## Locked main cast
 
 Every video uses the same three recurring characters. Their looks never change, and
