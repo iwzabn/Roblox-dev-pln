@@ -135,7 +135,7 @@ def register_characters(scene_module=None):
         if aliases is not None:
             aliases[cid] = cid
 
-    print("[foundry] registered " + str(len(defs)) + " characters: " + ", ".join(sorted(defs)))
+    print("[foundry] registered " + str(len(defs)) + " characters")
     return sorted(defs)
 
 
