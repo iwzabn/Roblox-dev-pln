@@ -35,6 +35,8 @@ W, H = REF_W, REF_H          # live output resolution (set from --out-res in mai
 _UI = 1.0                    # UI/effect scale factor = H / REF_H
 OUT_RES_PRESETS = {
     "720p": (1280, 720),
+    "vertical": (720, 1280),      # 9:16 shorts
+    "vertical1080": (1080, 1920),
     "1080p": (1920, 1080),
     "1440p": (2560, 1440),
 }
@@ -755,6 +757,96 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
     story = validate_and_normalize_story({"title": topic, "shots": all_shots})
     _atomic_write_json(BUILD_DIR / "story.json", story)
     return story
+
+
+# ---------- SHORT-FORM STORY GENERATOR (60-90 s) ----------
+SHORT_HOOK_PROMPT = (
+    "based on Roblox style videos doing well can you generate me stories that have similar hooking points"
+)
+
+
+def generate_short_story_with_gemini(topic: str, target_seconds: float = 75.0) -> dict:
+    """One Gemini call -> a 60-90 second short built around a proven Roblox hook."""
+    from google import genai
+    from pydantic import BaseModel, Field
+
+    class CastMember(BaseModel):
+        id: CastId
+        slot: SlotId
+        action: ActionId = "idle"
+        eyes: EyeId = "open"
+        variant: EntityVariant = ""
+        rot_z: float | None = None
+
+    class Shot(BaseModel):
+        room: RoomId
+        mood: MoodId
+        camera: CameraId
+        speaker: SpeakerId
+        beat: BeatId = "normal"
+        sfx: SfxId = ""
+        badge: str = ""
+        title_card: str = ""
+        flash: bool = False
+        shake: bool = False
+        music_cut: bool = False
+        text: str = Field(description="Punchy spoken line, 2-18 words.")
+        cast: list[CastMember]
+
+    class ShortScript(BaseModel):
+        title: str = Field(description="Short, clickable title, max 8 words")
+        hook: str = Field(description="The first 2 seconds: the single line that stops the scroll")
+        shots: list[Shot]
+
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        sys.exit("ERROR: Set GEMINI_API_KEY first (or use --mode file / --mode demo).")
+    target = float(clamp(target_seconds, 45.0, 120.0))
+    # ~4 s per shot once voiced, so a 75 s short lands around 18 shots.
+    shots_target = int(round(target / 4.0))
+    client = genai.Client(api_key=api_key)
+    model_id = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
+    subject = topic.strip() or "pick a fresh Roblox-style hook that is working right now"
+    prompt = (
+        f"{SHORT_HOOK_PROMPT}\n\n"
+        f"Subject: {subject}\n"
+        f"Format: ONE vertical short, {target:.0f} seconds, {shots_target} shots "
+        f"({max(8, shots_target - 3)}-{shots_target + 3} is fine).\n"
+        "Structure that keeps retention on Roblox shorts:\n"
+        "1) Shot 1 is the hook: a question, a threat, or an impossible rule, said in under 8 words, "
+        "with a title_card and camera='title_wide'. No intro, no 'hey guys'.\n"
+        "2) Escalate every 2-3 shots: a new rule, a new consequence, a bigger silhouette.\n"
+        "3) One hard twist at roughly 60-70% of the runtime.\n"
+        "4) End on a payoff plus a loop line that makes the last second feel like the first.\n"
+        "Keep every line short, visual and kid/teen-friendly. Vary room, camera and mood every 1-2 shots. "
+        "Use storm/night_neon/lab_alert for tension and morning/day for the payoff.\n"
+        "LOCKED RECURRING CAST (use these exact ids, never invent new main characters): "
+        "ZANE is the main character, JAKE is his best friend, MAYA is his crush. "
+        "DOC, TITAN and ENTITY are optional supporting roles."
+    )
+    last_err: Exception | None = None
+    for attempt in range(1, 4):
+        try:
+            interaction = client.interactions.create(
+                model=model_id,
+                input=prompt,
+                response_format={"type": "text", "mime_type": "application/json", "schema": ShortScript.model_json_schema()},
+            )
+            script = ShortScript.model_validate_json((interaction.output_text or "").strip())
+            if len(script.shots) < 6:
+                raise ValueError(f"only {len(script.shots)} shots returned")
+            story = validate_and_normalize_story(
+                {"title": script.title or subject, "shots": [s.model_dump(exclude_none=True) for s in script.shots]}
+            )
+            log(f"Short: '{story['title']}' | {len(story['shots'])} shots | hook: {script.hook}")
+            _atomic_write_json(BUILD_DIR / "story.json", story)
+            return story
+        except Exception as exc:
+            last_err = exc
+            log(f"WARN: short generation attempt {attempt}/3 failed: {exc}")
+            if attempt < 3:
+                time.sleep((2 ** attempt) + random.uniform(0.1, 0.7))
+    raise RuntimeError(f"Short story generation failed: {last_err}")
 
 
 # ---------- AUDIO & TTS ----------
@@ -1862,8 +1954,8 @@ def _wrap_balanced(text: str, width: int = 38, max_lines: int = 3) -> list[str]:
 
 
 def _new_overlay() -> Image.Image:
-    """Overlays are authored at the 720p reference size, then scaled to output."""
-    return Image.new("RGBA", (REF_W, REF_H), (0, 0, 0, 0))
+    """Overlays are authored at the live output size (16:9 or 9:16)."""
+    return Image.new("RGBA", (W, H), (0, 0, 0, 0))
 
 
 def _fit_overlay(overlay: Image.Image, size: tuple[int, int]) -> Image.Image:
@@ -1947,7 +2039,8 @@ def _draw_outlined_text(d, xy, text, font, fill, stroke=6, shadow=True):
 def _draw_subtitle(overlay: Image.Image, text: str, speaker: str) -> None:
     """Bold outlined caption with one yellow keyword pop. No backing box."""
     d = ImageDraw.Draw(overlay)
-    lines = _wrap_balanced(text, width=34, max_lines=3)
+    wrap_chars = 34 if overlay.width >= 1000 else max(16, int(overlay.width / 22))
+    lines = _wrap_balanced(text, width=wrap_chars, max_lines=3)
     if not lines:
         return
 
@@ -2224,7 +2317,7 @@ def composite_and_encode(
             sub_layer = _new_overlay()
             _draw_subtitle(sub_layer, shot["text"], shot["speaker"])
             sub_layer = _fit_overlay(sub_layer, (W, H))
-            title_settled = _build_title_layers((REF_W, REF_H), title_card, ease_out_back(1.0, overshoot=1.18)) if title_card else None
+            title_settled = _build_title_layers((W, H), title_card, ease_out_back(1.0, overshoot=1.18)) if title_card else None
 
             for lf in range(out_n):
                 gf = sp["start_frame"] + lf
@@ -2274,7 +2367,7 @@ def composite_and_encode(
                     elif badge_layer is not None:
                         rgba = _blit_overlay(rgba, badge_layer)
                     if title_card:
-                        tl = _build_title_layers((REF_W, REF_H), title_card, ease_out_back(local_t / 0.28, overshoot=1.18)) if title_animating else title_settled
+                        tl = _build_title_layers((W, H), title_card, ease_out_back(local_t / 0.28, overshoot=1.18)) if title_animating else title_settled
                         if tl is not None:
                             shadow, glow, layer = tl
                             rgba = _blit_overlay(_blit_overlay(_blit_overlay(rgba, shadow), glow), layer)
@@ -2336,6 +2429,8 @@ def resolve_render_config(args: argparse.Namespace) -> dict:
     else:
         use_textures = True
     out_res = str(args.out_res or p.get("out_res") or DEFAULT_OUT_RES).lower().strip()
+    if getattr(args, "aspect", None) == "9:16" and not args.out_res:
+        out_res = "vertical"
     if out_res not in OUT_RES_PRESETS:
         out_res = DEFAULT_OUT_RES
 
@@ -2388,7 +2483,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--out-res", dest="out_res", choices=tuple(OUT_RES_PRESETS), default=None, help="Output resolution (default 720p; the youtube preset picks 1080p)")
     p.add_argument("--no-interp", action="store_true", help="Disable motion cross-blending (held frames instead of smooth 24 fps)")
     p.add_argument("--list-presets", action="store_true", help="Show the 3 built-in render presets and exit")
-    p.add_argument("--mode", choices=("demo", "file", "generate", "voice_test"), default="demo")
+    p.add_argument("--mode", choices=("demo", "file", "generate", "short", "voice_test"), default="demo")
+    p.add_argument("--target-seconds", type=float, default=75.0, dest="target_seconds",
+                   help="Target length for --mode short (default 75 = a 1:15 short)")
+    p.add_argument("--aspect", choices=("16:9", "9:16"), default=None,
+                   help="Frame shape; 9:16 renders vertical shorts (default follows --out-res)")
     p.add_argument("--test", action="store_true", help="Short 4-shot demo clip")
     p.add_argument("--story", default="", help="Story JSON path when --mode file")
     p.add_argument("--topic", default="", help="Episode topic when --mode generate")
@@ -2488,6 +2587,8 @@ def main(argv: list[str] | None = None) -> None:
         if not sp.is_file():
             sys.exit(f"ERROR: Story JSON not found: {sp}")
         raw_story = json.loads(sp.read_text(encoding="utf-8"))
+    elif args.mode == "short":
+        raw_story = generate_short_story_with_gemini(args.topic.strip(), args.target_seconds)
     else:
         if not args.topic.strip():
             sys.exit("ERROR: --topic is required when --mode generate.")

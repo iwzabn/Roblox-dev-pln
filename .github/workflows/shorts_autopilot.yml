@@ -1,0 +1,169 @@
+name: shorts-autopilot
+
+# Keeps generating and rendering vertical shorts back to back until the clock
+# runs out. GitHub kills a single job at 6 h, so a run stops at ~5 h 30 m and
+# re-dispatches itself with the same deadline until the 9 h budget is spent.
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_hours:
+        description: "Total autopilot budget in hours (9 = nine hours of shorts)"
+        default: "9"
+      target_seconds:
+        description: "Length of each short in seconds (60-90)"
+        default: "75"
+      aspect:
+        description: "9:16 = vertical shorts, 16:9 = landscape"
+        type: choice
+        options: ["9:16", "16:9"]
+        default: "9:16"
+      max_shorts:
+        description: "Safety cap on shorts per run"
+        default: "40"
+      seed_topic:
+        description: "Optional theme to steer every short (blank = Gemini picks)"
+        default: ""
+      deadline:
+        description: "INTERNAL: ISO deadline carried across chained runs. Leave blank."
+        default: ""
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: shorts-autopilot
+  cancel-in-progress: false
+
+jobs:
+  autopilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350          # 5 h 50 m, under the 6 h hard limit
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install Blender, ffmpeg and voices
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            blender python3-numpy ffmpeg fonts-dejavu-core espeak-ng \
+            xvfb libegl1 libgl1 libgl1-mesa-dri
+          blender --version | sed -n '1,2p'
+          ffmpeg -version | sed -n '1p'
+
+      - name: Install Python packages
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install numpy pillow edge-tts google-genai pydantic
+          .venv/bin/python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.5,<2.7"
+          .venv/bin/python -m pip install kokoro soundfile
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Work out the window
+        id: window
+        env:
+          MAX_HOURS: ${{ inputs.max_hours }}
+          DEADLINE: ${{ inputs.deadline }}
+        run: |
+          now=$(date -u +%s)
+          if [ -n "${DEADLINE:-}" ]; then
+            end=$(date -u -d "$DEADLINE" +%s)
+          else
+            end=$(( now + $(python3 -c "print(int(float('${MAX_HOURS:-9}') * 3600))") ))
+          fi
+          # Stop this run early enough to hand the rest to a continuation run.
+          stop=$(( now + 330 * 60 ))
+          [ "$stop" -gt "$end" ] && stop=$end
+          echo "end=$end" >> "$GITHUB_OUTPUT"
+          echo "stop=$stop" >> "$GITHUB_OUTPUT"
+          echo "deadline=$(date -u -d @$end +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "Autopilot window: now -> $(date -u -d @$stop), budget ends $(date -u -d @$end)"
+
+      - name: Generate and render shorts
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          STOP_AT: ${{ steps.window.outputs.stop }}
+          TARGET_SECONDS: ${{ inputs.target_seconds }}
+          ASPECT: ${{ inputs.aspect }}
+          MAX_SHORTS: ${{ inputs.max_shorts }}
+          SEED_TOPIC: ${{ inputs.seed_topic }}
+        run: |
+          if [ -z "${GEMINI_API_KEY:-}" ]; then
+            echo "::error::Add the GEMINI_API_KEY repository secret (Settings > Secrets > Actions) so the autopilot can write stories."
+            exit 1
+          fi
+          mkdir -p output/shorts
+          n=0
+          while [ "$(date -u +%s)" -lt "$STOP_AT" ] && [ "$n" -lt "${MAX_SHORTS:-40}" ]; do
+            n=$((n + 1))
+            topic="${SEED_TOPIC:-}"
+            if [ -z "$topic" ]; then
+              # Rotate proven short-form angles so consecutive shorts differ.
+              case $((n % 8)) in
+                1) topic="a rule at school you must never break";;
+                2) topic="a game that punishes you for winning";;
+                3) topic="something is living in the school wifi";;
+                4) topic="the one locker nobody is allowed to open";;
+                5) topic="your reflection starts copying you";;
+                6) topic="a glitch that only one kid can see";;
+                7) topic="the substitute teacher knows your name";;
+                8) topic="a shortcut home that is not on any map";;
+              esac
+            fi
+            echo "=== short $n (${TARGET_SECONDS}s, ${ASPECT}) :: $topic ==="
+            rm -rf build
+            xvfb-run -a -s "-screen 0 1280x720x24" python3 make_episode.py \
+              --mode short \
+              --topic "$topic" \
+              --target-seconds "$TARGET_SECONDS" \
+              --aspect "$ASPECT" \
+              --preset long \
+              --render-jobs 4 \
+              --tts kokoro \
+              --out "output/shorts/short_$(date -u +%Y%m%d_%H%M%S).mp4" || {
+                echo "::warning::short $n failed, continuing"; sleep 20; continue; }
+          done
+          echo "Rendered $n shorts this run"
+          ls -la output/shorts | tail -5
+
+      - name: Upload shorts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shorts-${{ github.run_id }}
+          path: output/shorts/*.mp4
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Hand the remaining hours to a continuation run
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          END: ${{ steps.window.outputs.end }}
+          DEADLINE: ${{ steps.window.outputs.deadline }}
+          MAX_HOURS: ${{ inputs.max_hours }}
+          TARGET_SECONDS: ${{ inputs.target_seconds }}
+          ASPECT: ${{ inputs.aspect }}
+          MAX_SHORTS: ${{ inputs.max_shorts }}
+          SEED_TOPIC: ${{ inputs.seed_topic }}
+        run: |
+          if [ "$(date -u +%s)" -lt "$END" ]; then
+            echo "Budget remains; dispatching continuation until $DEADLINE"
+            gh workflow run shorts_autopilot.yml \
+              -f max_hours="$MAX_HOURS" \
+              -f target_seconds="$TARGET_SECONDS" \
+              -f aspect="$ASPECT" \
+              -f max_shorts="$MAX_SHORTS" \
+              -f seed_topic="$SEED_TOPIC" \
+              -f deadline="$DEADLINE"
+          else
+            echo "Autopilot budget complete."
+          fi

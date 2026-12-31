@@ -353,3 +353,30 @@ keeps the blocky Roblox edges crisp instead of smeared.
 1440p). Existing inputs (`engine`, `scale`, `render_fps`, ...) still override the
 preset values, so for a 1080p run pick `out_res=1080p`, `scale=100`,
 `render_fps=12`.
+
+## Shorts (60-90 s) and the 9-hour autopilot
+
+Vertical shorts are a first-class mode now:
+
+```bash
+python3 make_episode.py --mode short --topic "the locker nobody opens" \
+  --target-seconds 75 --aspect 9:16 --preset long --render-jobs 4 \
+  --out output/shorts/short.mp4
+```
+
+`--mode short` asks Gemini for one 60-90 s story built around a proven Roblox
+hook, `--aspect 9:16` renders 720x1280 (the camera keeps its horizontal field of
+view and grows vertically, so shots are reframed rather than cropped), and
+`--target-seconds` sets the length.
+
+**Autopilot:** run the `shorts-autopilot` workflow with `max_hours=9` and it
+generates and renders shorts back to back until the budget is gone. GitHub ends
+a job at 6 hours, so each run stops around 5 h 30 m and re-dispatches itself
+with the same deadline. Every short is uploaded as a workflow artifact.
+
+The autopilot needs one repository secret: **`GEMINI_API_KEY`**
+(Settings > Secrets and variables > Actions > New repository secret). The story
+prompt is fixed to *"based on Roblox style videos doing well can you generate me
+stories that have similar hooking points"*, with the retention structure spelled
+out: hook in the first two seconds, escalate every 2-3 shots, one hard twist at
+~65%, payoff plus a loop line at the end.

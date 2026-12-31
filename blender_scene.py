@@ -3759,6 +3759,13 @@ def main():
     cam_data = bpy.data.cameras.new("MainCam")
     cam_data.clip_start = 0.1
     cam_data.clip_end = 150.0
+    # Portrait (9:16 shorts): keep the horizontal field of view and let the frame
+    # grow vertically, so the shot is reframed instead of cropped.
+    if height > width:
+        try:
+            cam_data.sensor_fit = "HORIZONTAL"
+        except Exception:
+            pass
     cam_obj = bpy.data.objects.new("MainCam", cam_data)
     scene.collection.objects.link(cam_obj)
     scene.camera = cam_obj
