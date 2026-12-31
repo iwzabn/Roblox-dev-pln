@@ -1,0 +1,38 @@
+{
+ "title": "Cast Demo",
+ "cast": [
+  {
+   "role": "main",
+   "id": "PAX_BROOKS",
+   "name": "Pax Brooks"
+  },
+  {
+   "role": "friend",
+   "id": "NEW_CHARACTER_292",
+   "name": "New Character 292"
+  }
+ ],
+ "shots": [
+  {
+   "room": "hallway",
+   "speaker": "PAX_BROOKS",
+   "text": "Did you see the new note on the locker?",
+   "cast": [
+    {
+     "id": "PAX_BROOKS",
+     "slot": "center",
+     "action": "talk",
+     "eyes": "open",
+     "role": "main"
+    },
+    {
+     "id": "NEW_CHARACTER_292",
+     "slot": "left",
+     "action": "idle",
+     "eyes": "happy",
+     "role": "friend"
+    }
+   ]
+  }
+ ]
+}
