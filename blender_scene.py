@@ -1703,6 +1703,55 @@ def _prop_material_colors(objects) -> int:
     return touched
 
 
+_GLTF_DIAGNOSED = {"done": False}
+
+
+def _import_glb(path: str) -> None:
+    """Import a .glb, working around add-on registration differences.
+
+    Blender 4.x/5.x ship the glTF importer as a bundled extension; in some
+    packages the operator is registered while its modules are not importable
+    until the add-on is enabled by name.
+    """
+    try:
+        bpy.ops.import_scene.gltf(filepath=path)
+        return
+    except Exception:
+        for module in ("io_scene_gltf2", "bl_ext.blender_org.io_scene_gltf2"):
+            try:
+                bpy.ops.preferences.addon_enable(module=module)
+            except Exception:
+                continue
+            try:
+                bpy.ops.import_scene.gltf(filepath=path)
+                return
+            except Exception:
+                continue
+        raise
+
+
+def _gltf_import_diagnostic(path: str) -> None:
+    """Print why the glTF importer failed, once per run, for the CI log."""
+    if _GLTF_DIAGNOSED["done"]:
+        return
+    _GLTF_DIAGNOSED["done"] = True
+    import traceback
+    log(f"props: glTF import diagnostic for {os.path.basename(path)}")
+    log(f"props: blender {bpy.app.version_string}")
+    log(traceback.format_exc().replace("\n", " | ")[:1800])
+    for module in ("io_scene_gltf2", "io_scene_gltf2.blender", "io_scene_gltf2.blender.imp"):
+        try:
+            __import__(module)
+            log(f"props: import {module}: ok")
+        except Exception as exc:
+            log(f"props: import {module}: {type(exc).__name__}: {exc}")
+    try:
+        enabled = [a.module for a in bpy.context.preferences.addons]
+        log(f"props: addons enabled: {', '.join(sorted(enabled)) or 'none'}")
+    except Exception as exc:
+        log(f"props: addon list unavailable: {exc}")
+
+
 def import_background_props(room_key: str, col, seed: str = "", limit=None, fast: bool = False) -> int:
     """Dress one set with the downloaded low-poly props.
 
@@ -1740,9 +1789,10 @@ def import_background_props(room_key: str, col, seed: str = "", limit=None, fast
             continue
         before = set(bpy.data.objects)
         try:
-            bpy.ops.import_scene.gltf(filepath=path)
+            _import_glb(path)
         except Exception as exc:
             log(f"props: {item.get('title')} failed to import: {exc}")
+            _gltf_import_diagnostic(path)
             continue
         imported = [obj for obj in bpy.data.objects if obj not in before]
         roots = [obj for obj in imported if obj.parent is None]
