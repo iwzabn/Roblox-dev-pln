@@ -4,8 +4,160 @@
   "up_axis": "Y",
   "forward_axis": "+Z",
   "feet_at": "Y=0",
-  "count": 48,
+  "count": 54,
   "characters": [
+    {
+      "id": "hank_frost",
+      "name": "Hank Frost",
+      "glb": "assets/characters/hank_frost.glb",
+      "preview": "assets/characters/hank_frost_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#B9763F",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "varsity",
+          "color": "#F2543D",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "shorts",
+          "color": "#1B1C22"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#7A3B1E",
+          "hat": "cap",
+          "hat_color": "#2E3A4B",
+          "wings": false,
+          "headphones": true
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "shocked",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#B9763F",
+        "hair": "#7A3B1E",
+        "hair_style": "bob_clip",
+        "torso": "#F2543D",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2543D",
+        "emblem": "#FFF6EC",
+        "pants": "#1B1C22",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#7A3B1E",
+        "accessory": "varsity",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2543D",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2543D",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "shocked",
+        "hat": "cap",
+        "hat_color": "#2E3A4B"
+      },
+      "updated_at": "2026-12-31T11:04:13.337Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "hank_reyes",
+      "name": "Hank Reyes",
+      "glb": "assets/characters/hank_reyes.glb",
+      "preview": "assets/characters/hank_reyes_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#F6D7C0",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "plaid",
+          "color": "#C8202B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "solid",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "mohawk",
+          "hair_color": "#7A3B1E",
+          "hat": "crown",
+          "hat_color": "#4FB7E8",
+          "wings": true,
+          "headphones": true
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "evil",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#F6D7C0",
+        "hair": "#7A3B1E",
+        "hair_style": "curly",
+        "torso": "#C8202B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#C8202B",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#7A3B1E",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#C8202B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#C8202B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "evil",
+        "hat": "crown",
+        "hat_color": "#4FB7E8"
+      },
+      "updated_at": "2026-12-31T11:04:13.337Z",
+      "contract_version": "1.0"
+    },
     {
       "id": "new_character_292",
       "name": "New Character 292",
@@ -906,6 +1058,158 @@
       "contract_version": "1.0"
     },
     {
+      "id": "seth_brooks",
+      "name": "Seth Brooks",
+      "glb": "assets/characters/seth_brooks.glb",
+      "preview": "assets/characters/seth_brooks_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#B9763F",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "stripes",
+          "color": "#FFB03B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "plaid",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "spiky",
+          "hair_color": "#8A3FBF",
+          "hat": "none",
+          "hat_color": "#FFB03B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "silly",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#B9763F",
+        "hair": "#8A3FBF",
+        "hair_style": "curly",
+        "torso": "#FFB03B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FFB03B",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#8A3FBF",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FFB03B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FFB03B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "silly",
+        "hat": "none",
+        "hat_color": "#FFB03B"
+      },
+      "updated_at": "2026-12-31T11:04:13.337Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "seth_frost",
+      "name": "Seth Frost",
+      "glb": "assets/characters/seth_frost.glb",
+      "preview": "assets/characters/seth_frost_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#D79A62",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "jersey",
+          "color": "#F2E3D5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "cargo",
+          "color": "#3D2E28"
+        },
+        "accessories": {
+          "hair": "none",
+          "hair_color": "#8A3FBF",
+          "hat": "fedora",
+          "hat_color": "#FFB03B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "grin",
+        "sunglasses": true,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#D79A62",
+        "hair": "#8A3FBF",
+        "hair_style": "none",
+        "torso": "#F2E3D5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2E3D5",
+        "emblem": "#FFF6EC",
+        "pants": "#3D2E28",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#8A3FBF",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": "#0E0E12",
+        "clip_color": "#F2E3D5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2E3D5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "grin",
+        "hat": "fedora",
+        "hat_color": "#FFB03B"
+      },
+      "updated_at": "2026-12-31T11:04:13.337Z",
+      "contract_version": "1.0"
+    },
+    {
       "id": "seth_reyes",
       "name": "Seth Reyes",
       "glb": "assets/characters/seth_reyes.glb",
@@ -979,6 +1283,158 @@
         "hat_color": "#FFB03B"
       },
       "updated_at": "2026-12-31T11:01:54.562Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "seth_stone",
+      "name": "Seth Stone",
+      "glb": "assets/characters/seth_stone.glb",
+      "preview": "assets/characters/seth_stone_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#8A5230",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "suit",
+          "color": "#FFB03B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "pinstripe",
+          "color": "#8C6A4A"
+        },
+        "accessories": {
+          "hair": "spiky",
+          "hair_color": "#3B2416",
+          "hat": "none",
+          "hat_color": "#4FB7E8",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "cry",
+        "sunglasses": true,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#8A5230",
+        "hair": "#3B2416",
+        "hair_style": "curly",
+        "torso": "#FFB03B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FFB03B",
+        "emblem": "#FFF6EC",
+        "pants": "#8C6A4A",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#3B2416",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": "#0E0E12",
+        "clip_color": "#FFB03B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FFB03B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "cry",
+        "hat": "none",
+        "hat_color": "#4FB7E8"
+      },
+      "updated_at": "2026-12-31T11:04:13.337Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "seth_vale",
+      "name": "Seth Vale",
+      "glb": "assets/characters/seth_vale.glb",
+      "preview": "assets/characters/seth_vale_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#B9763F",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "hoodie",
+          "color": "#F2543D",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "pinstripe",
+          "color": "#2F5D8C"
+        },
+        "accessories": {
+          "hair": "mohawk",
+          "hair_color": "#B3261E",
+          "hat": "crown",
+          "hat_color": "#FF6FA5",
+          "wings": true,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "evil",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#B9763F",
+        "hair": "#B3261E",
+        "hair_style": "curly",
+        "torso": "#F2543D",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2543D",
+        "emblem": "#FFF6EC",
+        "pants": "#2F5D8C",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#B3261E",
+        "accessory": "hoodie",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2543D",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2543D",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "evil",
+        "hat": "crown",
+        "hat_color": "#FF6FA5"
+      },
+      "updated_at": "2026-12-31T11:04:13.337Z",
       "contract_version": "1.0"
     },
     {
