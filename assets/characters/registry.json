@@ -4,7 +4,7 @@
   "up_axis": "Y",
   "forward_axis": "+Z",
   "feet_at": "Y=0",
-  "count": 77,
+  "count": 84,
   "characters": [
     {
       "id": "hank_frost",
@@ -1755,6 +1755,158 @@
       "contract_version": "1.0"
     },
     {
+      "id": "milo_frost",
+      "name": "Milo Frost",
+      "glb": "assets/characters/milo_frost.glb",
+      "preview": "assets/characters/milo_frost_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#D79A62",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "leather",
+          "color": "#4FB7E8",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "armor",
+          "color": "#2F5D8C"
+        },
+        "accessories": {
+          "hair": "none",
+          "hair_color": "#B3261E",
+          "hat": "none",
+          "hat_color": "#4FB7E8",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "laughing",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#D79A62",
+        "hair": "#B3261E",
+        "hair_style": "none",
+        "torso": "#4FB7E8",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#4FB7E8",
+        "emblem": "#FFF6EC",
+        "pants": "#2F5D8C",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#B3261E",
+        "accessory": "bomber",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#4FB7E8",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#4FB7E8",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "laughing",
+        "hat": "none",
+        "hat_color": "#4FB7E8"
+      },
+      "updated_at": "2026-12-31T11:05:48.660Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "milo_reyes",
+      "name": "Milo Reyes",
+      "glb": "assets/characters/milo_reyes.glb",
+      "preview": "assets/characters/milo_reyes_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#F6D7C0",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "vneck",
+          "color": "#F2E3D5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "armor",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#141318",
+          "hat": "none",
+          "hat_color": "#8A7BF0",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "smirk",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#F6D7C0",
+        "hair": "#141318",
+        "hair_style": "bob_clip",
+        "torso": "#F2E3D5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2E3D5",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#141318",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2E3D5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2E3D5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "smirk",
+        "hat": "none",
+        "hat_color": "#8A7BF0"
+      },
+      "updated_at": "2026-12-31T11:05:48.660Z",
+      "contract_version": "1.0"
+    },
+    {
       "id": "milo_stone",
       "name": "Milo Stone",
       "glb": "assets/characters/milo_stone.glb",
@@ -1975,6 +2127,386 @@
         "hat_color": null
       },
       "updated_at": "2026-12-31T08:35:54.210Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "nico_brooks",
+      "name": "Nico Brooks",
+      "glb": "assets/characters/nico_brooks.glb",
+      "preview": "assets/characters/nico_brooks_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#8A5230",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "leather",
+          "color": "#8A7BF0",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "jeans",
+          "color": "#3D2E28"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#7A3B1E",
+          "hat": "none",
+          "hat_color": "#1F5C4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "evil",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#8A5230",
+        "hair": "#7A3B1E",
+        "hair_style": "bob_clip",
+        "torso": "#8A7BF0",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#8A7BF0",
+        "emblem": "#FFF6EC",
+        "pants": "#3D2E28",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#7A3B1E",
+        "accessory": "bomber",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#8A7BF0",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#8A7BF0",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "evil",
+        "hat": "none",
+        "hat_color": "#1F5C4B"
+      },
+      "updated_at": "2026-12-31T11:05:48.660Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "nico_frost",
+      "name": "Nico Frost",
+      "glb": "assets/characters/nico_frost.glb",
+      "preview": "assets/characters/nico_frost_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#8A5230",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "solid",
+          "color": "#F2543D",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "cargo",
+          "color": "#8C6A4A"
+        },
+        "accessories": {
+          "hair": "mohawk",
+          "hair_color": "#141318",
+          "hat": "none",
+          "hat_color": "#8A7BF0",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "dizzy",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#8A5230",
+        "hair": "#141318",
+        "hair_style": "curly",
+        "torso": "#F2543D",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2543D",
+        "emblem": "#FFF6EC",
+        "pants": "#8C6A4A",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#141318",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2543D",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2543D",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "dizzy",
+        "hat": "none",
+        "hat_color": "#8A7BF0"
+      },
+      "updated_at": "2026-12-31T11:05:48.660Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "nico_reyes",
+      "name": "Nico Reyes",
+      "glb": "assets/characters/nico_reyes.glb",
+      "preview": "assets/characters/nico_reyes_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#8A5230",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "stripes",
+          "color": "#5BC98F",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "ripped",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "spiky",
+          "hair_color": "#7A3B1E",
+          "hat": "tophat",
+          "hat_color": "#C8202B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "surprised",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#8A5230",
+        "hair": "#7A3B1E",
+        "hair_style": "curly",
+        "torso": "#5BC98F",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#5BC98F",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#7A3B1E",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#5BC98F",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#5BC98F",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "surprised",
+        "hat": "tophat",
+        "hat_color": "#C8202B"
+      },
+      "updated_at": "2026-12-31T11:05:48.660Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "nico_stone",
+      "name": "Nico Stone",
+      "glb": "assets/characters/nico_stone.glb",
+      "preview": "assets/characters/nico_stone_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "camo",
+          "color": "#FF6FA5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "solid",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "afro",
+          "hair_color": "#8A3FBF",
+          "hat": "none",
+          "hat_color": "#FF6FA5",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "neutral",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#8A3FBF",
+        "hair_style": "curly",
+        "torso": "#FF6FA5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FF6FA5",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#8A3FBF",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FF6FA5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FF6FA5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "neutral",
+        "hat": "none",
+        "hat_color": "#FF6FA5"
+      },
+      "updated_at": "2026-12-31T11:05:48.660Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "nico_vale",
+      "name": "Nico Vale",
+      "glb": "assets/characters/nico_vale.glb",
+      "preview": "assets/characters/nico_vale_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#F6D7C0",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "galaxy",
+          "color": "#1F5C4B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "jeans",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "none",
+          "hair_color": "#141318",
+          "hat": "none",
+          "hat_color": "#FF6FA5",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "surprised",
+        "sunglasses": true,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#F6D7C0",
+        "hair": "#141318",
+        "hair_style": "none",
+        "torso": "#1F5C4B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#1F5C4B",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#141318",
+        "accessory": "",
+        "cuff": null,
+        "shades": "#0E0E12",
+        "clip_color": "#1F5C4B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#1F5C4B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "surprised",
+        "hat": "none",
+        "hat_color": "#FF6FA5"
+      },
+      "updated_at": "2026-12-31T11:05:48.660Z",
       "contract_version": "1.0"
     },
     {
