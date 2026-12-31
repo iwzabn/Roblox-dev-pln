@@ -4,7 +4,7 @@
   "up_axis": "Y",
   "forward_axis": "+Z",
   "feet_at": "Y=0",
-  "count": 210,
+  "count": 218,
   "characters": [
     {
       "id": "axel_brooks",
@@ -3959,6 +3959,234 @@
       "contract_version": "1.0"
     },
     {
+      "id": "iris_brooks",
+      "name": "Iris Brooks",
+      "glb": "assets/characters/iris_brooks.glb",
+      "preview": "assets/characters/iris_brooks_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#F6D7C0",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "stripes",
+          "color": "#FFB03B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "camo",
+          "color": "#8C6A4A"
+        },
+        "accessories": {
+          "hair": "afro",
+          "hair_color": "#B3261E",
+          "hat": "tophat",
+          "hat_color": "#F2E3D5",
+          "wings": true,
+          "headphones": true
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "silly",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#F6D7C0",
+        "hair": "#B3261E",
+        "hair_style": "curly",
+        "torso": "#FFB03B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FFB03B",
+        "emblem": "#FFF6EC",
+        "pants": "#8C6A4A",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#B3261E",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FFB03B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FFB03B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "curved",
+        "face_preset": "silly",
+        "hat": "tophat",
+        "hat_color": "#F2E3D5"
+      },
+      "updated_at": "2026-12-31T11:15:25.022Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "iris_frost",
+      "name": "Iris Frost",
+      "glb": "assets/characters/iris_frost.glb",
+      "preview": "assets/characters/iris_frost_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#D79A62",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "jersey",
+          "color": "#C8202B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "pinstripe",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "afro",
+          "hair_color": "#4FB7E8",
+          "hat": "cap",
+          "hat_color": "#5BC98F",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "laughing",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#D79A62",
+        "hair": "#4FB7E8",
+        "hair_style": "curly",
+        "torso": "#C8202B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#C8202B",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#4FB7E8",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#C8202B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#C8202B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "curved",
+        "face_preset": "laughing",
+        "hat": "cap",
+        "hat_color": "#5BC98F"
+      },
+      "updated_at": "2026-12-31T11:15:25.022Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "iris_reyes",
+      "name": "Iris Reyes",
+      "glb": "assets/characters/iris_reyes.glb",
+      "preview": "assets/characters/iris_reyes_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "plaid",
+          "color": "#F2E3D5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "jeans",
+          "color": "#3D2E28"
+        },
+        "accessories": {
+          "hair": "ponytail",
+          "hair_color": "#141318",
+          "hat": "none",
+          "hat_color": "#2E3A4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "smirk",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#141318",
+        "hair_style": "long_clips",
+        "torso": "#F2E3D5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2E3D5",
+        "emblem": "#FFF6EC",
+        "pants": "#3D2E28",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#141318",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2E3D5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2E3D5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "rounded",
+        "face_preset": "smirk",
+        "hat": "none",
+        "hat_color": "#2E3A4B"
+      },
+      "updated_at": "2026-12-31T11:15:25.022Z",
+      "contract_version": "1.0"
+    },
+    {
       "id": "iris_stone",
       "name": "Iris Stone",
       "glb": "assets/characters/iris_stone.glb",
@@ -4032,6 +4260,386 @@
         "hat_color": "#FFB03B"
       },
       "updated_at": "2026-12-31T11:15:03.090Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "iris_vale",
+      "name": "Iris Vale",
+      "glb": "assets/characters/iris_vale.glb",
+      "preview": "assets/characters/iris_vale_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#D79A62",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "varsity",
+          "color": "#8A7BF0",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "ripped",
+          "color": "#1B1C22"
+        },
+        "accessories": {
+          "hair": "bun",
+          "hair_color": "#141318",
+          "hat": "none",
+          "hat_color": "#8A7BF0",
+          "wings": false,
+          "headphones": true
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "grin",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#D79A62",
+        "hair": "#141318",
+        "hair_style": "bob_clip",
+        "torso": "#8A7BF0",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#8A7BF0",
+        "emblem": "#FFF6EC",
+        "pants": "#1B1C22",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#141318",
+        "accessory": "varsity",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#8A7BF0",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#8A7BF0",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "rounded",
+        "face_preset": "grin",
+        "hat": "none",
+        "hat_color": "#8A7BF0"
+      },
+      "updated_at": "2026-12-31T11:15:25.022Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "jade_brooks",
+      "name": "Jade Brooks",
+      "glb": "assets/characters/jade_brooks.glb",
+      "preview": "assets/characters/jade_brooks_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#B9763F",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "tracksuit",
+          "color": "#2E3A4B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "cargo",
+          "color": "#8C6A4A"
+        },
+        "accessories": {
+          "hair": "afro",
+          "hair_color": "#141318",
+          "hat": "none",
+          "hat_color": "#2E3A4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "smirk",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#B9763F",
+        "hair": "#141318",
+        "hair_style": "curly",
+        "torso": "#2E3A4B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#2E3A4B",
+        "emblem": "#FFF6EC",
+        "pants": "#8C6A4A",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#141318",
+        "accessory": "varsity",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#2E3A4B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#2E3A4B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "blocky",
+        "face_preset": "smirk",
+        "hat": "none",
+        "hat_color": "#2E3A4B"
+      },
+      "updated_at": "2026-12-31T11:15:25.022Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "jade_frost",
+      "name": "Jade Frost",
+      "glb": "assets/characters/jade_frost.glb",
+      "preview": "assets/characters/jade_frost_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "plaid",
+          "color": "#2E3A4B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "plaid",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#E3B65B",
+          "hat": "none",
+          "hat_color": "#C8202B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "grin",
+        "sunglasses": true,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#E3B65B",
+        "hair_style": "bob_clip",
+        "torso": "#2E3A4B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#2E3A4B",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#E3B65B",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": "#0E0E12",
+        "clip_color": "#2E3A4B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#2E3A4B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "curved",
+        "face_preset": "grin",
+        "hat": "none",
+        "hat_color": "#C8202B"
+      },
+      "updated_at": "2026-12-31T11:15:25.022Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "jade_stone",
+      "name": "Jade Stone",
+      "glb": "assets/characters/jade_stone.glb",
+      "preview": "assets/characters/jade_stone_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "armor",
+          "color": "#8A7BF0",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "solid",
+          "color": "#8C6A4A"
+        },
+        "accessories": {
+          "hair": "ponytail",
+          "hair_color": "#4FB7E8",
+          "hat": "none",
+          "hat_color": "#F2E3D5",
+          "wings": false,
+          "headphones": true
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "tongue",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#4FB7E8",
+        "hair_style": "long_clips",
+        "torso": "#8A7BF0",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#8A7BF0",
+        "emblem": "#FFF6EC",
+        "pants": "#8C6A4A",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#4FB7E8",
+        "accessory": "bomber",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#8A7BF0",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#8A7BF0",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "rounded",
+        "face_preset": "tongue",
+        "hat": "none",
+        "hat_color": "#F2E3D5"
+      },
+      "updated_at": "2026-12-31T11:15:25.022Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "jade_vale",
+      "name": "Jade Vale",
+      "glb": "assets/characters/jade_vale.glb",
+      "preview": "assets/characters/jade_vale_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "tracksuit",
+          "color": "#F2E3D5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "cargo",
+          "color": "#8C6A4A"
+        },
+        "accessories": {
+          "hair": "long",
+          "hair_color": "#E3B65B",
+          "hat": "none",
+          "hat_color": "#F2E3D5",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "sad",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#E3B65B",
+        "hair_style": "long_clips",
+        "torso": "#F2E3D5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2E3D5",
+        "emblem": "#FFF6EC",
+        "pants": "#8C6A4A",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#E3B65B",
+        "accessory": "varsity",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2E3D5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2E3D5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "curved",
+        "face_preset": "sad",
+        "hat": "none",
+        "hat_color": "#F2E3D5"
+      },
+      "updated_at": "2026-12-31T11:15:25.022Z",
       "contract_version": "1.0"
     },
     {
