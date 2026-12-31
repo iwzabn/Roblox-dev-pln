@@ -664,8 +664,12 @@ jobs:
               --notes "Every generated episode and short. Newest first: https://iwzabn.github.io/Roblox-dev-pln/"
           TITLE=$(python3 -c "import json;print(json.load(open('build/story.json')).get('title',''))" 2>/dev/null || true)
           [ -z "$TITLE" ] && TITLE="Episode $(date -u +%Y-%m-%d)"
-          gh release upload videos output/episode.mp4 --clobber
-          python3 videos_index.py add --file output/episode.mp4 --title "$TITLE" --kind episode --aspect 16:9 --run "$GITHUB_RUN_ID"
+          # Unique asset name so a new episode never overwrites the previous one.
+          SLUG=$(printf '%s' "$TITLE" | tr -cs 'a-zA-Z0-9' '_' | cut -c1-50)
+          NAME="$(date -u +%Y%m%d_%H%M%S)__${SLUG:-episode}.mp4"
+          cp output/episode.mp4 "output/$NAME"
+          gh release upload videos "output/$NAME" --clobber
+          python3 videos_index.py add --file "output/$NAME" --title "$TITLE" --kind episode --aspect 16:9 --run "$GITHUB_RUN_ID"
           git config user.name "video-bot"
           git config user.email "bot@users.noreply.github.com"
           for attempt in 1 2 3; do
