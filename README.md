@@ -105,6 +105,32 @@ python3 make_episode.py --mode file --story episodes/role-cast-demo.json \
 Auto-casting is deterministic: the same seed and the same library always produce
 the same cast, and `CRUSH` prefers a character whose build is `female`.
 
+### Picking characters in the Actions form
+
+**Actions -> Render 3D Episode -> Run workflow** has one dropdown per role:
+`main_character`, `bestfriend_character`, `crush_character`, `rival_character`,
+`mentor_character`, `sidekick_character`, `extra_character`, `titan_character`,
+`entity_character`. Each holds:
+
+| value | what happens |
+| --- | --- |
+| `auto` | leave the role alone, `assets/characters/cast.json` decides (default) |
+| `random` | a different library character each run, never reusing one in the same run |
+| a character id | that exact character plays the role |
+
+`resolve_cast.py` turns the picks into one `--cast` string and writes the cast plus
+the whole character roster to the run summary, so a finished run shows who played
+what. The free-text `cast` field still works and wins over the dropdowns
+(`MAIN=zane_frost,CRUSH=queenie`).
+
+The dropdowns are generated from `assets/characters/registry.json` because GitHub
+needs a static option list:
+
+```bash
+python3 sync_workflow_characters.py          # rebuild the dropdowns after adding characters
+python3 sync_workflow_characters.py --check  # CI fails if they are out of date
+```
+
 ## Backgrounds: Poly Pizza set dressing
 
 The rooms used to be built only from primitives. Now they can also be dressed
