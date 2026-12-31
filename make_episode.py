@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Literal, get_args
 
 import numpy as np
+import effects
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 # ---------- CONFIG ----------
@@ -104,7 +105,6 @@ QUALITY_PRESETS = {
 }
 _MOOD_LUT_CACHE: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, float]] = {}
 _VIGNETTE_CACHE: dict[tuple[int, int, str], tuple[np.ndarray, np.ndarray]] = {}
-_RAIN_DROPS_CACHE: dict[tuple[int, int], tuple[list[tuple[float, float, float, float, int]], list[tuple[float, float, float, float, int]]]] = {}
 EDGE_TIMEOUT_SEC = 30.0
 KOKORO_REPO_ID = "hexgrad/Kokoro-82M"
 RESAMPLE_LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
@@ -1891,38 +1891,6 @@ def apply_flash(img: Image.Image, local_t: float, mood: str = "") -> Image.Image
     return Image.blend(img, tint, strength)
 
 
-def _get_rain_layers(w: int, h: int):
-    key = (w, h)
-    if key in _RAIN_DROPS_CACHE:
-        return _RAIN_DROPS_CACHE[key]
-    rng = random.Random(2026)
-    far_layer = [
-        (rng.uniform(0.0, w + 120.0), rng.uniform(0.0, h + 120.0), rng.uniform(14.0, 22.0), rng.uniform(22.0, 30.0), rng.randint(52, 78))
-        for _ in range(55)
-    ]
-    near_layer = [
-        (rng.uniform(0.0, w + 120.0), rng.uniform(0.0, h + 120.0), rng.uniform(28.0, 44.0), rng.uniform(42.0, 56.0), rng.randint(92, 130))
-        for _ in range(38)
-    ]
-    _RAIN_DROPS_CACHE[key] = (far_layer, near_layer)
-    return far_layer, near_layer
-
-
-def _draw_rain(overlay: Image.Image, gf: int) -> None:
-    d = ImageDraw.Draw(overlay)
-    w, h = overlay.size
-    far_layer, near_layer = _get_rain_layers(w, h)
-    span_x, span_y = w + 120.0, h + 120.0
-    for drops, width, drift_x, rgb in (
-        (far_layer, 1, 0.24, (175, 215, 255)),
-        (near_layer, 2, 0.30, (205, 235, 255)),
-    ):
-        for x0, y0, ln, speed, alpha in drops:
-            x = ((x0 - gf * speed * drift_x) % span_x) - 60.0
-            y = ((y0 + gf * speed) % span_y) - 60.0
-            d.line((x, y, x - ln * drift_x, y + ln), fill=(*rgb, alpha), width=width)
-
-
 def _draw_badge(overlay: Image.Image, badge: str) -> None:
     d = ImageDraw.Draw(overlay)
     font = load_font(26, heavy=True)
@@ -2227,8 +2195,9 @@ def composite_frame(raw_frame: Image.Image, shot: dict, gf: int, lf: int, scale:
         img = apply_flash(img, local_t, mood=mood)
     rgba = img.convert("RGBA")
     overlay = _new_overlay()
-    if mood == "storm":
-        _draw_rain(overlay, gf)
+    fx = effects.effects_for(shot)
+    if fx:
+        overlay = effects.render(overlay.size, fx, gf / float(OUT_FPS))
     if shot.get("badge"):
         _draw_badge(overlay, shot["badge"])
     if _EPISODE_HOOK and gf < _HOOK_FRAMES:
@@ -2344,7 +2313,7 @@ def composite_and_encode(
         for s_idx, (shot, sp, (rf_start, rf_count)) in enumerate(zip(story["shots"], shot_spans, render_ranges)):
             out_n = sp["frames"]
             mood = shot["mood"]
-            has_rain = (mood == "storm")
+            fx = effects.effects_for(shot)
             badge_text = shot.get("badge", "")
             has_shake = bool(shot.get("shake"))
             has_flash = bool(shot.get("flash"))
@@ -2353,7 +2322,7 @@ def composite_and_encode(
             _prefetch(rf_start, rf_count, mood)
 
             badge_layer = None
-            if badge_text and not has_rain:
+            if badge_text:
                 badge_layer = _new_overlay()
                 _draw_badge(badge_layer, badge_text)
                 badge_layer = _fit_overlay(badge_layer, (W, H))
@@ -2399,7 +2368,7 @@ def composite_and_encode(
                 shake_active = has_shake and int(round(12.0 * _UI * math.exp(-3.5 * local_t))) > 0
                 flash_active = has_flash and local_t < 0.22
                 title_animating = bool(title_card) and local_t < 0.28
-                is_static = not (has_rain or shake_active or flash_active or title_animating)
+                is_static = not (fx or shake_active or flash_active or title_animating)
                 word_i = _chunk_at(chunks, local_t, sp.get("speech_sec", sp["duration"])) if chunks else 0
                 static_key = (s_idx, gi0, gi1, round(frac, 4), word_i)
 
@@ -2414,13 +2383,9 @@ def composite_and_encode(
                     if flash_active:
                         img = apply_flash(img, local_t, mood=mood)
                     rgba = img.convert("RGBA")
-                    if has_rain:
-                        overlay = _new_overlay()
-                        _draw_rain(overlay, gf)
-                        if badge_text:
-                            _draw_badge(overlay, badge_text)
-                        rgba = _blit_overlay(rgba, overlay)
-                    elif badge_layer is not None:
+                    if fx:
+                        rgba = _blit_overlay(rgba, effects.render(rgba.size, fx, gf / float(OUT_FPS)))
+                    if badge_layer is not None:
                         rgba = _blit_overlay(rgba, badge_layer)
                     if title_card:
                         tl = _build_title_layers((W, H), title_card, ease_out_back(local_t / 0.28, overshoot=1.18)) if title_animating else title_settled
