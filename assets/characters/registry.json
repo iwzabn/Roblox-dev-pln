@@ -4,7 +4,7 @@
   "up_axis": "Y",
   "forward_axis": "+Z",
   "feet_at": "Y=0",
-  "count": 46,
+  "count": 48,
   "characters": [
     {
       "id": "new_character_292",
@@ -150,7 +150,7 @@
         "hat": "none",
         "hat_color": "#5BC98F"
       },
-      "updated_at": "2026-12-31T08:36:23.073Z",
+      "updated_at": "2026-12-31T11:03:50.784Z",
       "contract_version": "1.0"
     },
     {
@@ -226,7 +226,7 @@
         "hat": "crown",
         "hat_color": "#1F5C4B"
       },
-      "updated_at": "2026-12-31T08:36:23.073Z",
+      "updated_at": "2026-12-31T11:03:50.784Z",
       "contract_version": "1.0"
     },
     {
@@ -302,7 +302,7 @@
         "hat": "cap",
         "hat_color": "#1F5C4B"
       },
-      "updated_at": "2026-12-31T08:36:23.073Z",
+      "updated_at": "2026-12-31T11:03:50.784Z",
       "contract_version": "1.0"
     },
     {
@@ -598,7 +598,159 @@
         "hat": "none",
         "hat_color": "#F2E3D5"
       },
-      "updated_at": "2026-12-31T08:36:23.073Z",
+      "updated_at": "2026-12-31T11:03:50.784Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "reed_frost",
+      "name": "Reed Frost",
+      "glb": "assets/characters/reed_frost.glb",
+      "preview": "assets/characters/reed_frost_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#B9763F",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "varsity",
+          "color": "#F2E3D5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "pinstripe",
+          "color": "#8C6A4A"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#3B2416",
+          "hat": "fedora",
+          "hat_color": "#4FB7E8",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "silly",
+        "sunglasses": true,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#B9763F",
+        "hair": "#3B2416",
+        "hair_style": "bob_clip",
+        "torso": "#F2E3D5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2E3D5",
+        "emblem": "#FFF6EC",
+        "pants": "#8C6A4A",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#3B2416",
+        "accessory": "varsity",
+        "cuff": null,
+        "shades": "#0E0E12",
+        "clip_color": "#F2E3D5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2E3D5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "silly",
+        "hat": "fedora",
+        "hat_color": "#4FB7E8"
+      },
+      "updated_at": "2026-12-31T11:03:50.784Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "reed_reyes",
+      "name": "Reed Reyes",
+      "glb": "assets/characters/reed_reyes.glb",
+      "preview": "assets/characters/reed_reyes_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "hoodie",
+          "color": "#FF6FA5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "jeans",
+          "color": "#2F5D8C"
+        },
+        "accessories": {
+          "hair": "none",
+          "hair_color": "#E3B65B",
+          "hat": "fedora",
+          "hat_color": "#FFB03B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "laughing",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#E3B65B",
+        "hair_style": "none",
+        "torso": "#FF6FA5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FF6FA5",
+        "emblem": "#FFF6EC",
+        "pants": "#2F5D8C",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#E3B65B",
+        "accessory": "hoodie",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FF6FA5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FF6FA5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "laughing",
+        "hat": "fedora",
+        "hat_color": "#FFB03B"
+      },
+      "updated_at": "2026-12-31T11:03:50.784Z",
       "contract_version": "1.0"
     },
     {
@@ -674,7 +826,7 @@
         "hat": "none",
         "hat_color": "#FFB03B"
       },
-      "updated_at": "2026-12-31T08:36:23.073Z",
+      "updated_at": "2026-12-31T11:03:50.784Z",
       "contract_version": "1.0"
     },
     {
@@ -750,7 +902,7 @@
         "hat": "cap",
         "hat_color": "#5BC98F"
       },
-      "updated_at": "2026-12-31T08:36:23.073Z",
+      "updated_at": "2026-12-31T11:03:50.784Z",
       "contract_version": "1.0"
     },
     {
