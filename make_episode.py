@@ -1544,6 +1544,13 @@ def run_blender_render(
         th.start()
     for th in threads:
         th.join()
+    # The drain threads end when a shard closes stdout, which can be a moment
+    # before the process itself exits: wait so returncode is a real exit code.
+    for _i, proc in procs:
+        try:
+            proc.wait(timeout=120)
+        except Exception:
+            pass
     failed = [(i, proc.returncode) for i, proc in procs if proc.returncode != 0]
     if failed:
         log(_dump_blender_diagnostics(frames_dir, manifest_path, tail_lines))
@@ -1753,7 +1760,8 @@ def apply_mood_grade(img: Image.Image, mood: str, enable_bloom: bool = True) -> 
     if enable_bloom:
         graded = _apply_fake_bloom(graded, mood)
     # Clarity goes last so the bloom pass cannot soften the edge definition away.
-    graded = _apply_clarity(graded, mood)
+    if os.getenv("EPISODE_PIL_CLARITY", "").strip() in ("1", "true", "yes"):
+        graded = _apply_clarity(graded, mood)
     return graded
 
 
@@ -1856,6 +1864,13 @@ def _wrap_balanced(text: str, width: int = 38, max_lines: int = 3) -> list[str]:
 def _new_overlay() -> Image.Image:
     """Overlays are authored at the 720p reference size, then scaled to output."""
     return Image.new("RGBA", (REF_W, REF_H), (0, 0, 0, 0))
+
+
+def _fit_overlay(overlay: Image.Image, size: tuple[int, int]) -> Image.Image:
+    """Scale a 720p-authored overlay to the output size once, not per frame."""
+    if overlay.size == size:
+        return overlay
+    return overlay.resize(size, RESAMPLE_LANCZOS)
 
 
 def _blit_overlay(base: Image.Image, overlay: Image.Image) -> Image.Image:
@@ -2133,7 +2148,7 @@ def composite_and_encode(
         "ffmpeg", "-y", "-v", "error",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(OUT_FPS), "-i", "-",
         "-i", str(mixed_wav),
-        "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+        "-vf", "unsharp=5:5:0.85:5:5:0.0,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
         "-c:v", "libx264", "-tune", "animation", "-profile:v", "high", "-level", "4.1",
         "-pix_fmt", "yuv420p", "-preset", preset, "-crf", crf,
         "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
@@ -2153,19 +2168,37 @@ def composite_and_encode(
     last_static_bytes: bytes | None = None
     frames_written = 0
 
+    def _grade_one(idx: int, mood_key: str) -> Image.Image:
+        with Image.open(rendered_frames[idx]) as im:
+            base = im.convert("RGB")
+            if base.size != (W, H):
+                base = _apply_upscale_sharpen(base.resize((W, H), RESAMPLE_LANCZOS), render_scale)
+        return apply_mood_grade(base, mood_key)
+
+    # Grading is the encoder's hot spot and PIL/numpy release the GIL, so grade
+    # each shot's frames on a small thread pool while the previous ones encode.
+    from concurrent.futures import ThreadPoolExecutor
+    grade_workers = max(1, min(4, (os.cpu_count() or 2)))
+    grade_pool = ThreadPoolExecutor(max_workers=grade_workers) if grade_workers > 1 else None
+    pending: dict[tuple[int, str], object] = {}
+
+    def _prefetch(start: int, count: int, mood_key: str) -> None:
+        if grade_pool is None:
+            return
+        for idx in range(start, start + count):
+            if (idx, mood_key) not in graded_cache:
+                pending[(idx, mood_key)] = grade_pool.submit(_grade_one, idx, mood_key)
+
     def _graded(idx: int, mood_key: str) -> Image.Image:
         ck = (idx, mood_key)
         hit = graded_cache.get(ck)
         if hit is not None:
             return hit
-        with Image.open(rendered_frames[idx]) as im:
-            base = im.convert("RGB")
-            if base.size != (W, H):
-                base = _apply_upscale_sharpen(base.resize((W, H), RESAMPLE_LANCZOS), render_scale)
-        out = apply_mood_grade(base, mood_key)
+        fut = pending.pop(ck, None)
+        out = fut.result() if fut is not None else _grade_one(idx, mood_key)
         graded_cache[ck] = out
         graded_order.append(ck)
-        while len(graded_order) > 8:
+        while len(graded_order) > 24:
             graded_cache.pop(graded_order.pop(0), None)
         return out
     enc_t0 = time.time()
@@ -2181,12 +2214,16 @@ def composite_and_encode(
             has_flash = bool(shot.get("flash"))
             title_card = shot.get("title_card", "")
 
+            _prefetch(rf_start, rf_count, mood)
+
             badge_layer = None
             if badge_text and not has_rain:
                 badge_layer = _new_overlay()
                 _draw_badge(badge_layer, badge_text)
+                badge_layer = _fit_overlay(badge_layer, (W, H))
             sub_layer = _new_overlay()
             _draw_subtitle(sub_layer, shot["text"], shot["speaker"])
+            sub_layer = _fit_overlay(sub_layer, (W, H))
             title_settled = _build_title_layers((REF_W, REF_H), title_card, ease_out_back(1.0, overshoot=1.18)) if title_card else None
 
             for lf in range(out_n):
@@ -2258,6 +2295,9 @@ def composite_and_encode(
         proc.stdin.close()
     except BrokenPipeError:
         pass
+    finally:
+        if grade_pool is not None:
+            grade_pool.shutdown(wait=False)
     err = proc.stderr.read().decode(errors="ignore") if proc.stderr else ""
     if proc.wait() != 0 or not out_mp4.is_file() or out_mp4.stat().st_size == 0:
         sys.exit(f"ERROR: ffmpeg encode failed: {err.strip()}")
@@ -2344,7 +2384,7 @@ def resolve_render_config(args: argparse.Namespace) -> dict:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Automated Headless Blender 3D 'What If...' Episode Builder")
-    p.add_argument("--preset", choices=("fast", "balanced", "sharp", "youtube"), default=DEFAULT_PRESET, help="Quality/speed preset (explicit flags override preset)")
+    p.add_argument("--preset", choices=("fast", "balanced", "long", "sharp", "youtube"), default=DEFAULT_PRESET, help="Quality/speed preset (explicit flags override preset)")
     p.add_argument("--out-res", dest="out_res", choices=tuple(OUT_RES_PRESETS), default=None, help="Output resolution (default 720p; the youtube preset picks 1080p)")
     p.add_argument("--no-interp", action="store_true", help="Disable motion cross-blending (held frames instead of smooth 24 fps)")
     p.add_argument("--list-presets", action="store_true", help="Show the 3 built-in render presets and exit")
