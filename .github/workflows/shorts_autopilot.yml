@@ -128,11 +128,39 @@ jobs:
               --preset long \
               --render-jobs 4 \
               --tts kokoro \
-              --out "output/shorts/short_$(date -u +%Y%m%d_%H%M%S).mp4" || {
+              --out "output/shorts/short_$(date -u +%Y%m%d_%H%M%S)__$(echo "$topic" | tr -cs "a-zA-Z0-9" "_" | cut -c1-60).mp4" || {
                 echo "::warning::short $n failed, continuing"; sleep 20; continue; }
           done
           echo "Rendered $n shorts this run"
           ls -la output/shorts | tail -5
+
+      - name: Publish to the video library
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          files=(output/shorts/*.mp4)
+          [ ${#files[@]} -eq 0 ] && { echo "nothing to publish"; exit 0; }
+          gh release view videos >/dev/null 2>&1 || \
+            gh release create videos --title "Video library" \
+              --notes "Every generated episode and short. Newest first: https://iwzabn.github.io/Roblox-dev-pln/"
+          for f in "${files[@]}"; do
+            base=$(basename "$f")
+            # "short_20270101_041500__the_one_locker.mp4" -> "The One Locker"
+            title=$(printf '%s' "${base%.mp4}" | sed -E 's/^short_[0-9]{8}_[0-9]{6}__?//' | tr '_' ' ' | sed -E 's/ +/ /g; s/^ | $//g')
+            [ -z "$title" ] && title="Short"
+            gh release upload videos "$f" --clobber
+            python3 videos_index.py add --file "$f" --title "$title" --kind short --aspect 9:16 --run "$GITHUB_RUN_ID"
+          done
+          git config user.name "video-bot"
+          git config user.email "bot@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git add videos/catalog.json docs/index.html
+            git commit -q -m "chore(videos): add ${#files[@]} short(s)" || break
+            git pull -q --rebase origin main && git push -q origin main && break
+            sleep 5
+          done
 
       - name: Upload shorts
         if: always()

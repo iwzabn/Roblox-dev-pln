@@ -653,6 +653,28 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Publish to the video library
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # One rolling release holds every MP4, so downloads never expire the way
+          # workflow artifacts do, and the Pages index lists them all.
+          gh release view videos >/dev/null 2>&1 ||             gh release create videos --title "Video library" \
+              --notes "Every generated episode and short. Newest first: https://iwzabn.github.io/Roblox-dev-pln/"
+          TITLE=$(python3 -c "import json;print(json.load(open('build/story.json')).get('title',''))" 2>/dev/null || true)
+          [ -z "$TITLE" ] && TITLE="Episode $(date -u +%Y-%m-%d)"
+          gh release upload videos output/episode.mp4 --clobber
+          python3 videos_index.py add --file output/episode.mp4 --title "$TITLE" --kind episode --aspect 16:9 --run "$GITHUB_RUN_ID"
+          git config user.name "video-bot"
+          git config user.email "bot@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git add videos/catalog.json docs/index.html
+            git commit -q -m "chore(videos): add $TITLE" || break
+            git pull -q --rebase origin main && git push -q origin main && break
+            sleep 5
+          done
+
       - name: Upload Kokoro voice audition
         if: inputs.mode == 'voice_test'
         uses: actions/upload-artifact@v7
