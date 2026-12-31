@@ -324,7 +324,7 @@ on:
         default: auto
 
 permissions:
-  contents: read
+  contents: write   # the video library commits the catalog and uploads release assets
 
 concurrency:
   group: render-3d-episode-${{ github.ref }}-${{ inputs.mode }}-${{ inputs.mode == 'file' && inputs.story_path || 'default' }}
