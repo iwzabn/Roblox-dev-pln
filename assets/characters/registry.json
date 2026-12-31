@@ -4,7 +4,7 @@
   "up_axis": "Y",
   "forward_axis": "+Z",
   "feet_at": "Y=0",
-  "count": 130,
+  "count": 137,
   "characters": [
     {
       "id": "axel_brooks",
@@ -387,6 +387,234 @@
       "contract_version": "1.0"
     },
     {
+      "id": "ben_brooks",
+      "name": "Ben Brooks",
+      "glb": "assets/characters/ben_brooks.glb",
+      "preview": "assets/characters/ben_brooks_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#8A5230",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "stripes",
+          "color": "#F2E3D5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "jeans",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "none",
+          "hair_color": "#C9772E",
+          "hat": "crown",
+          "hat_color": "#FF6FA5",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "shocked",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#8A5230",
+        "hair": "#C9772E",
+        "hair_style": "none",
+        "torso": "#F2E3D5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2E3D5",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#C9772E",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2E3D5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2E3D5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "shocked",
+        "hat": "crown",
+        "hat_color": "#FF6FA5"
+      },
+      "updated_at": "2026-12-31T11:08:34.067Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "ben_frost",
+      "name": "Ben Frost",
+      "glb": "assets/characters/ben_frost.glb",
+      "preview": "assets/characters/ben_frost_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#F6D7C0",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "galaxy",
+          "color": "#4FB7E8",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "camo",
+          "color": "#3D2E28"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#3B2416",
+          "hat": "none",
+          "hat_color": "#2E3A4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "laughing",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#F6D7C0",
+        "hair": "#3B2416",
+        "hair_style": "bob_clip",
+        "torso": "#4FB7E8",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#4FB7E8",
+        "emblem": "#FFF6EC",
+        "pants": "#3D2E28",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#3B2416",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#4FB7E8",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#4FB7E8",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "laughing",
+        "hat": "none",
+        "hat_color": "#2E3A4B"
+      },
+      "updated_at": "2026-12-31T11:08:34.067Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "ben_reyes",
+      "name": "Ben Reyes",
+      "glb": "assets/characters/ben_reyes.glb",
+      "preview": "assets/characters/ben_reyes_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#D79A62",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "overalls",
+          "color": "#8A7BF0",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "plaid",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#B3261E",
+          "hat": "none",
+          "hat_color": "#2E3A4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "kiss",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#D79A62",
+        "hair": "#B3261E",
+        "hair_style": "bob_clip",
+        "torso": "#8A7BF0",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#8A7BF0",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#B3261E",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#8A7BF0",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#8A7BF0",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "kiss",
+        "hat": "none",
+        "hat_color": "#2E3A4B"
+      },
+      "updated_at": "2026-12-31T11:08:34.067Z",
+      "contract_version": "1.0"
+    },
+    {
       "id": "ben_stone",
       "name": "Ben Stone",
       "glb": "assets/characters/ben_stone.glb",
@@ -536,6 +764,310 @@
         "hat_color": "#F2E3D5"
       },
       "updated_at": "2026-12-31T11:08:10.887Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "cody_brooks",
+      "name": "Cody Brooks",
+      "glb": "assets/characters/cody_brooks.glb",
+      "preview": "assets/characters/cody_brooks_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "jersey",
+          "color": "#C8202B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "plaid",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "afro",
+          "hair_color": "#8A3FBF",
+          "hat": "tophat",
+          "hat_color": "#1F5C4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "neutral",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#8A3FBF",
+        "hair_style": "curly",
+        "torso": "#C8202B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#C8202B",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#8A3FBF",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#C8202B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#C8202B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "neutral",
+        "hat": "tophat",
+        "hat_color": "#1F5C4B"
+      },
+      "updated_at": "2026-12-31T11:08:34.067Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "cody_frost",
+      "name": "Cody Frost",
+      "glb": "assets/characters/cody_frost.glb",
+      "preview": "assets/characters/cody_frost_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#B9763F",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "vneck",
+          "color": "#FF6FA5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "plaid",
+          "color": "#1B1C22"
+        },
+        "accessories": {
+          "hair": "spiky",
+          "hair_color": "#4FB7E8",
+          "hat": "fedora",
+          "hat_color": "#1F5C4B",
+          "wings": true,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "love",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#B9763F",
+        "hair": "#4FB7E8",
+        "hair_style": "curly",
+        "torso": "#FF6FA5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FF6FA5",
+        "emblem": "#FFF6EC",
+        "pants": "#1B1C22",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#4FB7E8",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FF6FA5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FF6FA5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "love",
+        "hat": "fedora",
+        "hat_color": "#1F5C4B"
+      },
+      "updated_at": "2026-12-31T11:08:34.067Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "cody_stone",
+      "name": "Cody Stone",
+      "glb": "assets/characters/cody_stone.glb",
+      "preview": "assets/characters/cody_stone_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "galaxy",
+          "color": "#4FB7E8",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "tracksuit",
+          "color": "#2F5D8C"
+        },
+        "accessories": {
+          "hair": "spiky",
+          "hair_color": "#B3261E",
+          "hat": "fedora",
+          "hat_color": "#F2E3D5",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "surprised",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#B3261E",
+        "hair_style": "curly",
+        "torso": "#4FB7E8",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#4FB7E8",
+        "emblem": "#FFF6EC",
+        "pants": "#2F5D8C",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#B3261E",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#4FB7E8",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#4FB7E8",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "surprised",
+        "hat": "fedora",
+        "hat_color": "#F2E3D5"
+      },
+      "updated_at": "2026-12-31T11:08:34.067Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "cody_vale",
+      "name": "Cody Vale",
+      "glb": "assets/characters/cody_vale.glb",
+      "preview": "assets/characters/cody_vale_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "suit",
+          "color": "#F2543D",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "shorts",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "spiky",
+          "hair_color": "#4FB7E8",
+          "hat": "fedora",
+          "hat_color": "#1F5C4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "sleepy",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#4FB7E8",
+        "hair_style": "curly",
+        "torso": "#F2543D",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2543D",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#4FB7E8",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2543D",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2543D",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "sleepy",
+        "hat": "fedora",
+        "hat_color": "#1F5C4B"
+      },
+      "updated_at": "2026-12-31T11:08:34.067Z",
       "contract_version": "1.0"
     },
     {
