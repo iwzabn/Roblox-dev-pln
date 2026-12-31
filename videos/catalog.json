@@ -1,0 +1,15 @@
+{
+ "videos": [
+  {
+   "title": "Episode 2026-12-31",
+   "file": "episode.mp4",
+   "url": "https://github.com/iwzabn/Roblox-dev-pln/releases/download/videos/episode.mp4",
+   "duration_s": 13.0,
+   "size_mb": 8.11,
+   "kind": "episode",
+   "aspect": "16:9",
+   "created": "2026-12-31T20:22:25Z",
+   "run": "53032096408"
+  }
+ ]
+}
