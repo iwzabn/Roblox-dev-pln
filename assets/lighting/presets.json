@@ -1,0 +1,148 @@
+{
+  "presets": [
+    {
+      "id": "bright_storytime",
+      "name": "Bright Storytime",
+      "blurb": "Even daylight, soft shadows, crisp bright colors.",
+      "background": "#23223a",
+      "key": {
+        "color": "#FFF6E9",
+        "intensity": 3.4,
+        "azimuth": 38,
+        "elevation": 48
+      },
+      "fill": {
+        "color": "#D8E9FF",
+        "intensity": 1.6,
+        "azimuth": -64,
+        "elevation": 18
+      },
+      "rim": {
+        "color": "#FFFFFF",
+        "intensity": 1.4,
+        "azimuth": 168,
+        "elevation": 34
+      },
+      "ambient": {
+        "color": "#CFE0F5",
+        "intensity": 0.85
+      },
+      "exposure": 1.05,
+      "shadow_softness": 0.6,
+      "world_strength": 0.9,
+      "blender": {
+        "view_transform": "Standard",
+        "look": "None",
+        "exposure": 0
+      }
+    },
+    {
+      "id": "crisp_gfx",
+      "name": "Crisp GFX",
+      "blurb": "Warm key, cool fill, strong rim separating character from background.",
+      "background": "#1b1a2e",
+      "key": {
+        "color": "#FFE2B8",
+        "intensity": 4.1,
+        "azimuth": 52,
+        "elevation": 40
+      },
+      "fill": {
+        "color": "#8FC3FF",
+        "intensity": 1.9,
+        "azimuth": -70,
+        "elevation": 12
+      },
+      "rim": {
+        "color": "#FFFFFF",
+        "intensity": 4.2,
+        "azimuth": 172,
+        "elevation": 42
+      },
+      "ambient": {
+        "color": "#9FB4D8",
+        "intensity": 0.5
+      },
+      "exposure": 1.12,
+      "shadow_softness": 0.35,
+      "world_strength": 0.6,
+      "blender": {
+        "view_transform": "Standard",
+        "look": "Medium High Contrast",
+        "exposure": 0.15
+      }
+    },
+    {
+      "id": "night_mystery",
+      "name": "Night / Mystery",
+      "blurb": "Moody blue key and ambient with a warm practical accent.",
+      "background": "#101024",
+      "key": {
+        "color": "#6E9CFF",
+        "intensity": 2.1,
+        "azimuth": -34,
+        "elevation": 52
+      },
+      "fill": {
+        "color": "#2B3F6B",
+        "intensity": 0.9,
+        "azimuth": 74,
+        "elevation": 10
+      },
+      "rim": {
+        "color": "#FFB464",
+        "intensity": 2.6,
+        "azimuth": 158,
+        "elevation": 22
+      },
+      "ambient": {
+        "color": "#3B5180",
+        "intensity": 0.42
+      },
+      "exposure": 0.92,
+      "shadow_softness": 0.8,
+      "world_strength": 0.35,
+      "blender": {
+        "view_transform": "AgX",
+        "look": "Medium High Contrast",
+        "exposure": -0.3
+      }
+    },
+    {
+      "id": "studio_white",
+      "name": "Studio White",
+      "blurb": "White backdrop with a glossy render look.",
+      "background": "#ffffff",
+      "key": {
+        "color": "#FFF8EE",
+        "intensity": 2.6,
+        "azimuth": 30,
+        "elevation": 42
+      },
+      "fill": {
+        "color": "#EAF2FF",
+        "intensity": 1.4,
+        "azimuth": -55,
+        "elevation": 20
+      },
+      "rim": {
+        "color": "#FFFFFF",
+        "intensity": 2.2,
+        "azimuth": 160,
+        "elevation": 35
+      },
+      "ambient": {
+        "color": "#FFFFFF",
+        "intensity": 0.8
+      },
+      "exposure": 1.05,
+      "shadow_softness": 0.7,
+      "world_strength": 1,
+      "blender": {
+        "view_transform": "Standard",
+        "look": "None",
+        "exposure": 0
+      }
+    }
+  ]
+}
