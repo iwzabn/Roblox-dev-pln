@@ -4,7 +4,7 @@
   "up_axis": "Y",
   "forward_axis": "+Z",
   "feet_at": "Y=0",
-  "count": 31,
+  "count": 38,
   "characters": [
     {
       "id": "new_character_292",
@@ -1742,6 +1742,82 @@
       "contract_version": "1.0"
     },
     {
+      "id": "vince_reyes",
+      "name": "Vince Reyes",
+      "glb": "assets/characters/vince_reyes.glb",
+      "preview": "assets/characters/vince_reyes_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "varsity",
+          "color": "#FFB03B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "cargo",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "spiky",
+          "hair_color": "#7A3B1E",
+          "hat": "none",
+          "hat_color": "#F2E3D5",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "silly",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#7A3B1E",
+        "hair_style": "curly",
+        "torso": "#FFB03B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FFB03B",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#7A3B1E",
+        "accessory": "varsity",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FFB03B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FFB03B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "silly",
+        "hat": "none",
+        "hat_color": "#F2E3D5"
+      },
+      "updated_at": "2026-12-31T11:02:40.972Z",
+      "contract_version": "1.0"
+    },
+    {
       "id": "vince_stone",
       "name": "Vince Stone",
       "glb": "assets/characters/vince_stone.glb",
@@ -1891,6 +1967,462 @@
         "hat_color": "#F2543D"
       },
       "updated_at": "2026-12-31T11:02:18.821Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "wade_brooks",
+      "name": "Wade Brooks",
+      "glb": "assets/characters/wade_brooks.glb",
+      "preview": "assets/characters/wade_brooks_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#F6D7C0",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "suit",
+          "color": "#1F5C4B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "pinstripe",
+          "color": "#1B1C22"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#8A3FBF",
+          "hat": "none",
+          "hat_color": "#1F5C4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "neutral",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#F6D7C0",
+        "hair": "#8A3FBF",
+        "hair_style": "bob_clip",
+        "torso": "#1F5C4B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#1F5C4B",
+        "emblem": "#FFF6EC",
+        "pants": "#1B1C22",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#8A3FBF",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#1F5C4B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#1F5C4B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "neutral",
+        "hat": "none",
+        "hat_color": "#1F5C4B"
+      },
+      "updated_at": "2026-12-31T11:02:40.972Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "wade_frost",
+      "name": "Wade Frost",
+      "glb": "assets/characters/wade_frost.glb",
+      "preview": "assets/characters/wade_frost_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "suit",
+          "color": "#2E3A4B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "camo",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "mohawk",
+          "hair_color": "#3B2416",
+          "hat": "none",
+          "hat_color": "#FFB03B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "neutral",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#3B2416",
+        "hair_style": "curly",
+        "torso": "#2E3A4B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#2E3A4B",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#3B2416",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#2E3A4B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#2E3A4B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "neutral",
+        "hat": "none",
+        "hat_color": "#FFB03B"
+      },
+      "updated_at": "2026-12-31T11:02:40.972Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "wade_reyes",
+      "name": "Wade Reyes",
+      "glb": "assets/characters/wade_reyes.glb",
+      "preview": "assets/characters/wade_reyes_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "vneck",
+          "color": "#FF6FA5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "ripped",
+          "color": "#1B1C22"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#8A3FBF",
+          "hat": "cap",
+          "hat_color": "#1F5C4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "silly",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#8A3FBF",
+        "hair_style": "bob_clip",
+        "torso": "#FF6FA5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FF6FA5",
+        "emblem": "#FFF6EC",
+        "pants": "#1B1C22",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#8A3FBF",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FF6FA5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FF6FA5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "silly",
+        "hat": "cap",
+        "hat_color": "#1F5C4B"
+      },
+      "updated_at": "2026-12-31T11:02:40.972Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "wade_stone",
+      "name": "Wade Stone",
+      "glb": "assets/characters/wade_stone.glb",
+      "preview": "assets/characters/wade_stone_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "vneck",
+          "color": "#5BC98F",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "cargo",
+          "color": "#2F5D8C"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#7A3B1E",
+          "hat": "crown",
+          "hat_color": "#4FB7E8",
+          "wings": true,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "sleepy",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#7A3B1E",
+        "hair_style": "bob_clip",
+        "torso": "#5BC98F",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#5BC98F",
+        "emblem": "#FFF6EC",
+        "pants": "#2F5D8C",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#7A3B1E",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#5BC98F",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#5BC98F",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "sleepy",
+        "hat": "crown",
+        "hat_color": "#4FB7E8"
+      },
+      "updated_at": "2026-12-31T11:02:40.972Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "wade_vale",
+      "name": "Wade Vale",
+      "glb": "assets/characters/wade_vale.glb",
+      "preview": "assets/characters/wade_vale_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#B9763F",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "tiedye",
+          "color": "#FFB03B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "ripped",
+          "color": "#2F5D8C"
+        },
+        "accessories": {
+          "hair": "mohawk",
+          "hair_color": "#4FB7E8",
+          "hat": "tophat",
+          "hat_color": "#2E3A4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "cry",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#B9763F",
+        "hair": "#4FB7E8",
+        "hair_style": "curly",
+        "torso": "#FFB03B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FFB03B",
+        "emblem": "#FFF6EC",
+        "pants": "#2F5D8C",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#4FB7E8",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FFB03B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FFB03B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "cry",
+        "hat": "tophat",
+        "hat_color": "#2E3A4B"
+      },
+      "updated_at": "2026-12-31T11:02:40.972Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "xander_stone",
+      "name": "Xander Stone",
+      "glb": "assets/characters/xander_stone.glb",
+      "preview": "assets/characters/xander_stone_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "armor",
+          "color": "#FF6FA5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "ripped",
+          "color": "#8C6A4A"
+        },
+        "accessories": {
+          "hair": "afro",
+          "hair_color": "#141318",
+          "hat": "cap",
+          "hat_color": "#2E3A4B",
+          "wings": true,
+          "headphones": true
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "cry",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#141318",
+        "hair_style": "curly",
+        "torso": "#FF6FA5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FF6FA5",
+        "emblem": "#FFF6EC",
+        "pants": "#8C6A4A",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#141318",
+        "accessory": "bomber",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FF6FA5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FF6FA5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "cry",
+        "hat": "cap",
+        "hat_color": "#2E3A4B"
+      },
+      "updated_at": "2026-12-31T11:02:40.972Z",
       "contract_version": "1.0"
     },
     {
