@@ -988,6 +988,10 @@ def resolve_char_id(raw_id) -> str:
     return cid if cid in CHARACTER_DEFS else "ZANE"
 
 
+# CHARACTER_STYLE=anime brings back the big-eyed look.
+CLASSIC_STYLE = os.getenv("CHARACTER_STYLE", "classic").strip().lower() != "anime"
+
+
 def build_character_rig(name: str, char_id: str, variant: str = ""):
     """
     Build a reusable articulated Roblox-style blocky character rig.
@@ -1007,6 +1011,7 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
         base_def["brow_color"] = vc["accent"]
 
     is_glow_char = char_id in ("TITAN", "ENTITY")
+    classic = CLASSIC_STYLE and not is_glow_char
     em_accent = float(base_def.get("emissive_eyes", 0.0))
     em_body = 1.6 if char_id == "ENTITY" else (0.5 if char_id == "TITAN" else 0.0)
 
@@ -1158,10 +1163,11 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
     # Neck & Head pivot (on body)
     create_cylinder(f"{name}_neck", 0.14, 0.14, (0.0, 0.0, 0.82), m_skin, col, segs=12, parent=body)
     head_p = create_empty(f"{name}_head_pivot", (0.0, 0.0, 0.86), col=col, parent=body)
-    create_box(f"{name}_head", (0.64, 0.58, 0.58), (0.0, 0.0, 0.32), m_skin, col, bevel=0.14, bevel_segs=3, parent=head_p)
+    create_box(f"{name}_head", (0.64, 0.58, 0.58), (0.0, 0.0, 0.32), m_skin, col,
+               bevel=0.20 if classic else 0.14, bevel_segs=4 if classic else 3, parent=head_p)
     # ears: two small beveled slabs, the cheapest way to stop the head reading
     # as a crate from the side and three-quarter angles
-    for _sd in ("L", "R"):
+    for _sd in (() if classic else ("L", "R")):
         _sx = -1.0 if _sd == "L" else 1.0
         create_box(f"{name}_ear_{_sd}", (0.07, 0.16, 0.20), (_sx * 0.325, 0.02, 0.30), m_skin, col,
                    bevel=0.03, bevel_segs=2, parent=head_p)
@@ -1267,6 +1273,19 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
             bl.hide_render = True
             bl.hide_viewport = True
             blink_bars.append(bl)
+        elif classic:
+            # Small dark oval with one glint, like the classic Roblox face.
+            ex *= 0.88
+            ey = create_sphere(f"{name}_eye_{side}", 0.052, (ex, -0.292, 0.335), m_black, col,
+                               scale=(1.0, 0.34, 1.45), segs=16, rings=10, parent=head_p)
+            gl = create_sphere(f"{name}_glint_{side}", 0.017, (ex + 0.015, -0.312, 0.362), m_white, col,
+                               scale=(1.0, 0.30, 1.0), segs=10, rings=6, parent=head_p)
+            eye_parts.extend([ey, gl])
+            bl = create_box(f"{name}_blink_{side}", (0.11, 0.045, 0.022), (ex, -0.300, 0.335), m_black, col,
+                            bevel=0.008, bevel_segs=2, parent=head_p)
+            bl.hide_render = True
+            bl.hide_viewport = True
+            blink_bars.append(bl)
         else:
             # Dark rim sits a hair behind the sclera and reads as a bold
             # cartoon outline in 3D instead of a painted edge.
@@ -1295,11 +1314,11 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
             create_sphere(f"{name}_blush_{side}", 0.078, (ex * 1.46, -0.292, 0.222), m_blush, col,
                           scale=(1.28, 0.30, 0.78), segs=12, rings=7, parent=head_p)
 
-        br = create_box(f"{name}_brow_{side}", (0.17, 0.045, 0.040), (ex, -0.302, 0.44), m_brow, col,
+        br = create_box(f"{name}_brow_{side}", (0.13, 0.045, 0.028) if classic else (0.17, 0.045, 0.040), (ex, -0.302, 0.44), m_brow, col,
                         bevel=0.012, bevel_segs=2, parent=head_p)
         brows[side] = br
 
-    if not is_glow_char:
+    if not is_glow_char and not classic:
         # Two thin slabs sit just behind the head: only their rim escapes the
         # silhouette, which is exactly the fringe look in the reference.
         create_box(f"{name}_fringe_m", (0.74, 0.06, 0.80), (0.016, 0.075, 0.335), m_fringe_m, col,
@@ -1309,7 +1328,7 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
 
     # 3D nose: a small beveled wedge, the cheapest big win for depth.
     nose = None
-    if not is_glow_char:
+    if not is_glow_char and not classic:
         nose = create_box(f"{name}_nose", (0.070, 0.060, 0.065), (0.0, -0.300, 0.275), m_skin, col,
                           bevel=0.022, bevel_segs=3, parent=head_p)
 
@@ -1330,9 +1349,11 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
                            col, bevel=0.012, bevel_segs=2, parent=mouth_rig)
         tongue = create_sphere(f"{name}_m_tongue", 0.052, (0.0, 0.020, -0.026), m_tongue,
                                col, scale=(1.25, 0.42, 0.55), segs=12, rings=8, parent=mouth_rig)
-        lip_u = create_box(f"{name}_lip_u", (0.275, 0.060, 0.030), (0.0, 0.002, 0.058), m_lip,
+        if classic:
+            m_lip = m_mouth  # a dark outline instead of thick coloured lips
+        lip_u = create_box(f"{name}_lip_u", (0.275, 0.060, 0.018 if classic else 0.030), (0.0, 0.002, 0.058), m_lip,
                            col, bevel=0.013, bevel_segs=3, parent=mouth_rig)
-        lip_l = create_box(f"{name}_lip_l", (0.275, 0.060, 0.034), (0.0, 0.002, -0.052), m_lip,
+        lip_l = create_box(f"{name}_lip_l", (0.275, 0.060, 0.020 if classic else 0.034), (0.0, 0.002, -0.052), m_lip,
                            col, bevel=0.015, bevel_segs=3, parent=mouth_rig)
         lips = {"U": lip_u, "L": lip_l}
         for side_s, sx in (("L", -1.0), ("R", 1.0)):
@@ -1340,6 +1361,9 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
                 f"{name}_mcorner_{side_s}", (0.050, 0.055, 0.050), (sx * 0.132, 0.002, 0.0),
                 m_lip, col, bevel=0.016, bevel_segs=3, parent=mouth_rig,
             )
+
+    if classic:
+        _classic_proportions(name, col, body, head_p, arms, legs)
 
     return {
         "name": name,
@@ -1367,6 +1391,31 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
         "smile_corners": smile_corners,
         "mouth_rest_z": mouth_rest_z,
     }
+
+
+def _classic_proportions(name, col, body, head_p, arms, legs):
+    """Reshape the rig to blocky Roblox proportions: smaller head, wide square
+    torso, thick arms and legs, no visible neck."""
+    head_p.scale = (0.82, 0.82, 0.82)
+    head_p.location = (0.0, 0.0, 0.79)
+
+    def widen(obj, fx, fy):
+        obj.scale = (obj.scale[0] * fx, obj.scale[1] * fy, obj.scale[2])
+        obj.location = (obj.location[0] * fx, obj.location[1] * fy, obj.location[2])
+
+    keep = [head_p, *arms.values()]
+    for obj in list(col.objects):
+        if obj.parent == body and obj not in keep:
+            widen(obj, 1.15, 1.08)
+        elif obj.parent in arms.values():
+            widen(obj, 1.36, 1.25)
+    for side, sx in (("L", -1.0), ("R", 1.0)):
+        arms[side].location = (sx * 0.57, 0.0, 0.68)
+        legs[side].location = (sx * 0.196, 0.0, 0.88)
+    for obj in list(col.objects):
+        if obj.name.startswith((f"{name}_thigh_", f"{name}_shin_", f"{name}_shoe_",
+                                f"{name}_sole_", f"{name}_lace_")):
+            widen(obj, 1.38, 1.15)
 
 
 def _h01(x: float) -> float:
