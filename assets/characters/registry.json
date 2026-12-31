@@ -4,7 +4,7 @@
   "up_axis": "Y",
   "forward_axis": "+Z",
   "feet_at": "Y=0",
-  "count": 114,
+  "count": 122,
   "characters": [
     {
       "id": "felix_brooks",
@@ -7822,6 +7822,234 @@
       "contract_version": "1.0"
     },
     {
+      "id": "xena_brooks",
+      "name": "Xena Brooks",
+      "glb": "assets/characters/xena_brooks.glb",
+      "preview": "assets/characters/xena_brooks_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "stripes",
+          "color": "#1F5C4B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "pinstripe",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "bob",
+          "hair_color": "#B3261E",
+          "hat": "cap",
+          "hat_color": "#FFB03B",
+          "wings": true,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "cry",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#B3261E",
+        "hair_style": "bob_clip",
+        "torso": "#1F5C4B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#1F5C4B",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#B3261E",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#1F5C4B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#1F5C4B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "blocky",
+        "face_preset": "cry",
+        "hat": "cap",
+        "hat_color": "#FFB03B"
+      },
+      "updated_at": "2026-12-31T11:07:46.377Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "xena_frost",
+      "name": "Xena Frost",
+      "glb": "assets/characters/xena_frost.glb",
+      "preview": "assets/characters/xena_frost_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#8A5230",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "tiedye",
+          "color": "#FF6FA5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "tracksuit",
+          "color": "#8C6A4A"
+        },
+        "accessories": {
+          "hair": "long",
+          "hair_color": "#8A3FBF",
+          "hat": "none",
+          "hat_color": "#8A7BF0",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "silly",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#8A5230",
+        "hair": "#8A3FBF",
+        "hair_style": "long_clips",
+        "torso": "#FF6FA5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FF6FA5",
+        "emblem": "#FFF6EC",
+        "pants": "#8C6A4A",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#8A3FBF",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FF6FA5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FF6FA5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "curved",
+        "face_preset": "silly",
+        "hat": "none",
+        "hat_color": "#8A7BF0"
+      },
+      "updated_at": "2026-12-31T11:07:46.377Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "xena_reyes",
+      "name": "Xena Reyes",
+      "glb": "assets/characters/xena_reyes.glb",
+      "preview": "assets/characters/xena_reyes_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "tracksuit",
+          "color": "#4FB7E8",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "ripped",
+          "color": "#1B1C22"
+        },
+        "accessories": {
+          "hair": "bob",
+          "hair_color": "#B3261E",
+          "hat": "crown",
+          "hat_color": "#F2543D",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "smirk",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#B3261E",
+        "hair_style": "bob_clip",
+        "torso": "#4FB7E8",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#4FB7E8",
+        "emblem": "#FFF6EC",
+        "pants": "#1B1C22",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#B3261E",
+        "accessory": "varsity",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#4FB7E8",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#4FB7E8",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "rounded",
+        "face_preset": "smirk",
+        "hat": "crown",
+        "hat_color": "#F2543D"
+      },
+      "updated_at": "2026-12-31T11:07:46.377Z",
+      "contract_version": "1.0"
+    },
+    {
       "id": "xena_stone",
       "name": "Xena Stone",
       "glb": "assets/characters/xena_stone.glb",
@@ -7895,6 +8123,82 @@
         "hat_color": "#FFB03B"
       },
       "updated_at": "2026-12-31T11:07:22.697Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "xena_vale",
+      "name": "Xena Vale",
+      "glb": "assets/characters/xena_vale.glb",
+      "preview": "assets/characters/xena_vale_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#F6D7C0",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "tracksuit",
+          "color": "#F2E3D5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "shorts",
+          "color": "#3D2E28"
+        },
+        "accessories": {
+          "hair": "bun",
+          "hair_color": "#4FB7E8",
+          "hat": "cap",
+          "hat_color": "#FFB03B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "wink",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#F6D7C0",
+        "hair": "#4FB7E8",
+        "hair_style": "bob_clip",
+        "torso": "#F2E3D5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2E3D5",
+        "emblem": "#FFF6EC",
+        "pants": "#3D2E28",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#4FB7E8",
+        "accessory": "varsity",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2E3D5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2E3D5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "blocky",
+        "face_preset": "wink",
+        "hat": "cap",
+        "hat_color": "#FFB03B"
+      },
+      "updated_at": "2026-12-31T11:07:46.377Z",
       "contract_version": "1.0"
     },
     {
@@ -8655,6 +8959,310 @@
         "hat_color": "#1F5C4B"
       },
       "updated_at": "2026-12-31T11:03:27.148Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "zoe_brooks",
+      "name": "Zoe Brooks",
+      "glb": "assets/characters/zoe_brooks.glb",
+      "preview": "assets/characters/zoe_brooks_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "leather",
+          "color": "#F2543D",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "galaxy",
+          "color": "#1B1C22"
+        },
+        "accessories": {
+          "hair": "ponytail",
+          "hair_color": "#7A3B1E",
+          "hat": "none",
+          "hat_color": "#F2E3D5",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "angry",
+        "sunglasses": true,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#7A3B1E",
+        "hair_style": "long_clips",
+        "torso": "#F2543D",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2543D",
+        "emblem": "#FFF6EC",
+        "pants": "#1B1C22",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#7A3B1E",
+        "accessory": "bomber",
+        "cuff": null,
+        "shades": "#0E0E12",
+        "clip_color": "#F2543D",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2543D",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "curved",
+        "face_preset": "angry",
+        "hat": "none",
+        "hat_color": "#F2E3D5"
+      },
+      "updated_at": "2026-12-31T11:07:46.377Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "zoe_frost",
+      "name": "Zoe Frost",
+      "glb": "assets/characters/zoe_frost.glb",
+      "preview": "assets/characters/zoe_frost_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#8A5230",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "camo",
+          "color": "#FF6FA5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "armor",
+          "color": "#1B1C22"
+        },
+        "accessories": {
+          "hair": "bun",
+          "hair_color": "#E3B65B",
+          "hat": "crown",
+          "hat_color": "#2E3A4B",
+          "wings": true,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "dizzy",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#8A5230",
+        "hair": "#E3B65B",
+        "hair_style": "bob_clip",
+        "torso": "#FF6FA5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FF6FA5",
+        "emblem": "#FFF6EC",
+        "pants": "#1B1C22",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#E3B65B",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FF6FA5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FF6FA5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "curved",
+        "face_preset": "dizzy",
+        "hat": "crown",
+        "hat_color": "#2E3A4B"
+      },
+      "updated_at": "2026-12-31T11:07:46.377Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "zoe_stone",
+      "name": "Zoe Stone",
+      "glb": "assets/characters/zoe_stone.glb",
+      "preview": "assets/characters/zoe_stone_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#F6D7C0",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "varsity",
+          "color": "#4FB7E8",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "galaxy",
+          "color": "#3D2E28"
+        },
+        "accessories": {
+          "hair": "bun",
+          "hair_color": "#3B2416",
+          "hat": "none",
+          "hat_color": "#5BC98F",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "neutral",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#F6D7C0",
+        "hair": "#3B2416",
+        "hair_style": "bob_clip",
+        "torso": "#4FB7E8",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#4FB7E8",
+        "emblem": "#FFF6EC",
+        "pants": "#3D2E28",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#3B2416",
+        "accessory": "varsity",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#4FB7E8",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#4FB7E8",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "curved",
+        "face_preset": "neutral",
+        "hat": "none",
+        "hat_color": "#5BC98F"
+      },
+      "updated_at": "2026-12-31T11:07:46.377Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "zoe_vale",
+      "name": "Zoe Vale",
+      "glb": "assets/characters/zoe_vale.glb",
+      "preview": "assets/characters/zoe_vale_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "hoodie",
+          "color": "#FFB03B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "ripped",
+          "color": "#8C6A4A"
+        },
+        "accessories": {
+          "hair": "long",
+          "hair_color": "#141318",
+          "hat": "none",
+          "hat_color": "#1F5C4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "sleepy",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#141318",
+        "hair_style": "long_clips",
+        "torso": "#FFB03B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FFB03B",
+        "emblem": "#FFF6EC",
+        "pants": "#8C6A4A",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#141318",
+        "accessory": "hoodie",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FFB03B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FFB03B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "curved",
+        "face_preset": "sleepy",
+        "hat": "none",
+        "hat_color": "#1F5C4B"
+      },
+      "updated_at": "2026-12-31T11:07:46.377Z",
       "contract_version": "1.0"
     }
   ]
