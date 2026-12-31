@@ -4,7 +4,7 @@
   "up_axis": "Y",
   "forward_axis": "+Z",
   "feet_at": "Y=0",
-  "count": 62,
+  "count": 70,
   "characters": [
     {
       "id": "hank_frost",
@@ -615,6 +615,158 @@
       "contract_version": "1.0"
     },
     {
+      "id": "jude_frost",
+      "name": "Jude Frost",
+      "glb": "assets/characters/jude_frost.glb",
+      "preview": "assets/characters/jude_frost_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#D79A62",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "stripes",
+          "color": "#8A7BF0",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "armor",
+          "color": "#8C6A4A"
+        },
+        "accessories": {
+          "hair": "long",
+          "hair_color": "#B3261E",
+          "hat": "none",
+          "hat_color": "#4FB7E8",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "love",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#D79A62",
+        "hair": "#B3261E",
+        "hair_style": "long_clips",
+        "torso": "#8A7BF0",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#8A7BF0",
+        "emblem": "#FFF6EC",
+        "pants": "#8C6A4A",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#B3261E",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#8A7BF0",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#8A7BF0",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "love",
+        "hat": "none",
+        "hat_color": "#4FB7E8"
+      },
+      "updated_at": "2026-12-31T11:05:02.757Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "jude_reyes",
+      "name": "Jude Reyes",
+      "glb": "assets/characters/jude_reyes.glb",
+      "preview": "assets/characters/jude_reyes_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#B9763F",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "overalls",
+          "color": "#C8202B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "ripped",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "mohawk",
+          "hair_color": "#7A3B1E",
+          "hat": "none",
+          "hat_color": "#1F5C4B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "sad",
+        "sunglasses": true,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#B9763F",
+        "hair": "#7A3B1E",
+        "hair_style": "curly",
+        "torso": "#C8202B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#C8202B",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#7A3B1E",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": "#0E0E12",
+        "clip_color": "#C8202B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#C8202B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "sad",
+        "hat": "none",
+        "hat_color": "#1F5C4B"
+      },
+      "updated_at": "2026-12-31T11:05:02.757Z",
+      "contract_version": "1.0"
+    },
+    {
       "id": "jude_stone",
       "name": "Jude Stone",
       "glb": "assets/characters/jude_stone.glb",
@@ -764,6 +916,462 @@
         "hat_color": "#F2543D"
       },
       "updated_at": "2026-12-31T11:04:38.020Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "knox_brooks",
+      "name": "Knox Brooks",
+      "glb": "assets/characters/knox_brooks.glb",
+      "preview": "assets/characters/knox_brooks_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "overalls",
+          "color": "#1F5C4B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "pinstripe",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "spiky",
+          "hair_color": "#4FB7E8",
+          "hat": "crown",
+          "hat_color": "#2E3A4B",
+          "wings": true,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "smirk",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#4FB7E8",
+        "hair_style": "curly",
+        "torso": "#1F5C4B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#1F5C4B",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#4FB7E8",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#1F5C4B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#1F5C4B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "blocky",
+        "face_preset": "smirk",
+        "hat": "crown",
+        "hat_color": "#2E3A4B"
+      },
+      "updated_at": "2026-12-31T11:05:02.757Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "knox_frost",
+      "name": "Knox Frost",
+      "glb": "assets/characters/knox_frost.glb",
+      "preview": "assets/characters/knox_frost_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "vneck",
+          "color": "#5BC98F",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "jeans",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "long",
+          "hair_color": "#3B2416",
+          "hat": "none",
+          "hat_color": "#5BC98F",
+          "wings": false,
+          "headphones": true
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "tongue",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#3B2416",
+        "hair_style": "long_clips",
+        "torso": "#5BC98F",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#5BC98F",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#3B2416",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#5BC98F",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#5BC98F",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "tongue",
+        "hat": "none",
+        "hat_color": "#5BC98F"
+      },
+      "updated_at": "2026-12-31T11:05:02.757Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "knox_reyes",
+      "name": "Knox Reyes",
+      "glb": "assets/characters/knox_reyes.glb",
+      "preview": "assets/characters/knox_reyes_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#8A5230",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "armor",
+          "color": "#FFB03B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "ripped",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "spiky",
+          "hair_color": "#B3261E",
+          "hat": "crown",
+          "hat_color": "#F2E3D5",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "grin",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#8A5230",
+        "hair": "#B3261E",
+        "hair_style": "curly",
+        "torso": "#FFB03B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FFB03B",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#B3261E",
+        "accessory": "bomber",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FFB03B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FFB03B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "grin",
+        "hat": "crown",
+        "hat_color": "#F2E3D5"
+      },
+      "updated_at": "2026-12-31T11:05:02.757Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "knox_stone",
+      "name": "Knox Stone",
+      "glb": "assets/characters/knox_stone.glb",
+      "preview": "assets/characters/knox_stone_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "jersey",
+          "color": "#5BC98F",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "cargo",
+          "color": "#2F5D8C"
+        },
+        "accessories": {
+          "hair": "mohawk",
+          "hair_color": "#3B2416",
+          "hat": "tophat",
+          "hat_color": "#F2543D",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "cry",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#3B2416",
+        "hair_style": "curly",
+        "torso": "#5BC98F",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#5BC98F",
+        "emblem": "#FFF6EC",
+        "pants": "#2F5D8C",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#3B2416",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#5BC98F",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#5BC98F",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "cry",
+        "hat": "tophat",
+        "hat_color": "#F2543D"
+      },
+      "updated_at": "2026-12-31T11:05:02.757Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "knox_vale",
+      "name": "Knox Vale",
+      "glb": "assets/characters/knox_vale.glb",
+      "preview": "assets/characters/knox_vale_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "suit",
+          "color": "#FFB03B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "galaxy",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "afro",
+          "hair_color": "#3B2416",
+          "hat": "none",
+          "hat_color": "#C8202B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "evil",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#3B2416",
+        "hair_style": "curly",
+        "torso": "#FFB03B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FFB03B",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#3B2416",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FFB03B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FFB03B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "evil",
+        "hat": "none",
+        "hat_color": "#C8202B"
+      },
+      "updated_at": "2026-12-31T11:05:02.757Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "luca_stone",
+      "name": "Luca Stone",
+      "glb": "assets/characters/luca_stone.glb",
+      "preview": "assets/characters/luca_stone_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#F6D7C0",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "plaid",
+          "color": "#4FB7E8",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "tracksuit",
+          "color": "#2F5D8C"
+        },
+        "accessories": {
+          "hair": "long",
+          "hair_color": "#8A3FBF",
+          "hat": "tophat",
+          "hat_color": "#5BC98F",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "grin",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#F6D7C0",
+        "hair": "#8A3FBF",
+        "hair_style": "long_clips",
+        "torso": "#4FB7E8",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#4FB7E8",
+        "emblem": "#FFF6EC",
+        "pants": "#2F5D8C",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#8A3FBF",
+        "accessory": "",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#4FB7E8",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#4FB7E8",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "grin",
+        "hat": "tophat",
+        "hat_color": "#5BC98F"
+      },
+      "updated_at": "2026-12-31T11:05:02.757Z",
       "contract_version": "1.0"
     },
     {
