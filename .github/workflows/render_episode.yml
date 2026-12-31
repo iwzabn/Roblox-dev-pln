@@ -249,13 +249,24 @@ on:
           - eevee
         default: workbench
       preset:
-        description: "fast = 960x540@8fps | balanced = 1024x576@10fps | sharp = 1280x720@12fps"
+        description: "long = 720p FXAA@8fps for 13-17 min eps | fast | balanced | sharp | youtube"
         type: choice
         options:
+          - long
           - fast
           - balanced
           - sharp
-        default: balanced
+          - youtube
+        default: long
+      render_jobs:
+        description: "Parallel Blender processes (4 = every runner core; 1 = serial)"
+        type: choice
+        options:
+          - "4"
+          - "3"
+          - "2"
+          - "1"
+        default: "4"
       scale:
         description: "50 (fastest test), 75 (faster test), or 100 (full 720p)"
         type: choice
@@ -273,13 +284,14 @@ on:
           - "1440p"
         default: "720p"
       render_fps:
-        description: "8 (fastest stylized), 12 (fast, doubled to 24fps), or 24"
+        description: "auto = preset decides (long uses 8), or force 8 / 12 / 24"
         type: choice
         options:
+          - auto
           - "8"
           - "12"
           - "24"
-        default: "12"
+        default: auto
       profile:
         description: "Render profile: preview (fast test) | standard (720p) | cinematic (1080p Eevee, slowest)"
         type: choice
@@ -321,7 +333,8 @@ concurrency:
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.mode == 'voice_test' && 15 || 60 }}
+    # A 13-17 minute episode is ~40-55 min of render+encode on a 4-core runner.
+    timeout-minutes: ${{ inputs.mode == 'voice_test' && 15 || 150 }}
 
     steps:
       - name: Checkout repo
@@ -519,6 +532,7 @@ jobs:
           PROFILE: ${{ inputs.profile }}
           LIGHTING: ${{ inputs.lighting }}
           RENDER_FPS: ${{ inputs.render_fps }}
+          RENDER_JOBS: ${{ inputs.render_jobs }}
           CAST: ${{ steps.characters.outputs.cast }}
           PROPS: ${{ inputs.props }}
         run: |
@@ -528,6 +542,18 @@ jobs:
 
           NARR_VOICE="${NARR_VOICE#"${NARR_VOICE%%[![:space:]]*}"}"
           NARR_VOICE="${NARR_VOICE%"${NARR_VOICE##*[![:space:]]}"}"
+
+          FPS_ARGS=()
+          if [ -n "${RENDER_FPS:-}" ] && [ "$RENDER_FPS" != "auto" ]; then
+            FPS_ARGS+=(--render-fps "$RENDER_FPS")
+          fi
+          echo "Render fps: ${RENDER_FPS:-auto} (preset default when auto)"
+
+          JOBS_ARGS=()
+          if [ -n "${RENDER_JOBS:-}" ]; then
+            JOBS_ARGS+=(--render-jobs "$RENDER_JOBS")
+          fi
+          echo "Render jobs: ${RENDER_JOBS:-auto}"
 
           VOICE_ARGS=()
           if [ -n "$NARR_VOICE" ]; then
@@ -578,7 +604,8 @@ jobs:
               --story "$STORY_PATH" \
               --engine "$ENGINE" \
               --preset "$PRESET" \
-              --render-fps "$RENDER_FPS" \
+              "${FPS_ARGS[@]}" \
+              "${JOBS_ARGS[@]}" \
               --scale "$SCALE" \
               --out-res "$OUT_RES" \
               --tts "$TTS" \
@@ -595,7 +622,8 @@ jobs:
               "${DEMO_ARGS[@]}" \
               --engine "$ENGINE" \
               --preset "$PRESET" \
-              --render-fps "$RENDER_FPS" \
+              "${FPS_ARGS[@]}" \
+              "${JOBS_ARGS[@]}" \
               --scale "$SCALE" \
               --out-res "$OUT_RES" \
               --tts "$TTS" \
