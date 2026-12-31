@@ -4,7 +4,7 @@
   "up_axis": "Y",
   "forward_axis": "+Z",
   "feet_at": "Y=0",
-  "count": 145,
+  "count": 152,
   "characters": [
     {
       "id": "axel_brooks",
@@ -1524,6 +1524,234 @@
         "hat_color": "#F2E3D5"
       },
       "updated_at": "2026-12-31T11:11:09.654Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "eli_brooks",
+      "name": "Eli Brooks",
+      "glb": "assets/characters/eli_brooks.glb",
+      "preview": "assets/characters/eli_brooks_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "vneck",
+          "color": "#2E3A4B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "tracksuit",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "none",
+          "hair_color": "#3B2416",
+          "hat": "none",
+          "hat_color": "#4FB7E8",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "laughing",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#3B2416",
+        "hair_style": "none",
+        "torso": "#2E3A4B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#2E3A4B",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#3B2416",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#2E3A4B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#2E3A4B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "laughing",
+        "hat": "none",
+        "hat_color": "#4FB7E8"
+      },
+      "updated_at": "2026-12-31T11:11:32.803Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "eli_frost",
+      "name": "Eli Frost",
+      "glb": "assets/characters/eli_frost.glb",
+      "preview": "assets/characters/eli_frost_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "varsity",
+          "color": "#1F5C4B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "shorts",
+          "color": "#1B1C22"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#3B2416",
+          "hat": "none",
+          "hat_color": "#FF6FA5",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "grin",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#3B2416",
+        "hair_style": "bob_clip",
+        "torso": "#1F5C4B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#1F5C4B",
+        "emblem": "#FFF6EC",
+        "pants": "#1B1C22",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#3B2416",
+        "accessory": "varsity",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#1F5C4B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#1F5C4B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "rounded",
+        "face_preset": "grin",
+        "hat": "none",
+        "hat_color": "#FF6FA5"
+      },
+      "updated_at": "2026-12-31T11:11:32.803Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "eli_reyes",
+      "name": "Eli Reyes",
+      "glb": "assets/characters/eli_reyes.glb",
+      "preview": "assets/characters/eli_reyes_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "jersey",
+          "color": "#5BC98F",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "galaxy",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "mohawk",
+          "hair_color": "#3B2416",
+          "hat": "none",
+          "hat_color": "#C8202B",
+          "wings": false,
+          "headphones": true
+        },
+        "body": {
+          "build": "male"
+        }
+      },
+      "face": {
+        "preset": "neutral",
+        "sunglasses": false,
+        "lashes": false,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#3B2416",
+        "hair_style": "curly",
+        "torso": "#5BC98F",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#5BC98F",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#3B2416",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#5BC98F",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#5BC98F",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "male",
+        "body_style": "curved",
+        "face_preset": "neutral",
+        "hat": "none",
+        "hat_color": "#C8202B"
+      },
+      "updated_at": "2026-12-31T11:11:32.803Z",
       "contract_version": "1.0"
     },
     {
@@ -7138,6 +7366,158 @@
       "contract_version": "1.0"
     },
     {
+      "id": "uma_brooks",
+      "name": "Uma Brooks",
+      "glb": "assets/characters/uma_brooks.glb",
+      "preview": "assets/characters/uma_brooks_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "jersey",
+          "color": "#FF6FA5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "camo",
+          "color": "#8C6A4A"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#8A3FBF",
+          "hat": "none",
+          "hat_color": "#FF6FA5",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "cry",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#8A3FBF",
+        "hair_style": "bob_clip",
+        "torso": "#FF6FA5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FF6FA5",
+        "emblem": "#FFF6EC",
+        "pants": "#8C6A4A",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#8A3FBF",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#FF6FA5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FF6FA5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "blocky",
+        "face_preset": "cry",
+        "hat": "none",
+        "hat_color": "#FF6FA5"
+      },
+      "updated_at": "2026-12-31T11:11:32.803Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "uma_frost",
+      "name": "Uma Frost",
+      "glb": "assets/characters/uma_frost.glb",
+      "preview": "assets/characters/uma_frost_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "leather",
+          "color": "#8A7BF0",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "leather",
+          "color": "#1B1C22"
+        },
+        "accessories": {
+          "hair": "afro",
+          "hair_color": "#4FB7E8",
+          "hat": "crown",
+          "hat_color": "#F2543D",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "kiss",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#4FB7E8",
+        "hair_style": "curly",
+        "torso": "#8A7BF0",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#8A7BF0",
+        "emblem": "#FFF6EC",
+        "pants": "#1B1C22",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#4FB7E8",
+        "accessory": "bomber",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#8A7BF0",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#8A7BF0",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "blocky",
+        "face_preset": "kiss",
+        "hat": "crown",
+        "hat_color": "#F2543D"
+      },
+      "updated_at": "2026-12-31T11:11:32.803Z",
+      "contract_version": "1.0"
+    },
+    {
       "id": "uma_reyes",
       "name": "Uma Reyes",
       "glb": "assets/characters/uma_reyes.glb",
@@ -7211,6 +7591,158 @@
         "hat_color": "#4FB7E8"
       },
       "updated_at": "2026-12-31T11:06:59.873Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "uma_stone",
+      "name": "Uma Stone",
+      "glb": "assets/characters/uma_stone.glb",
+      "preview": "assets/characters/uma_stone_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#8A5230",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "suit",
+          "color": "#4FB7E8",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "pinstripe",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "short",
+          "hair_color": "#3B2416",
+          "hat": "tophat",
+          "hat_color": "#C8202B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "smirk",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#8A5230",
+        "hair": "#3B2416",
+        "hair_style": "bob_clip",
+        "torso": "#4FB7E8",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#4FB7E8",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#3B2416",
+        "accessory": "pro_tee",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#4FB7E8",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#4FB7E8",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "curved",
+        "face_preset": "smirk",
+        "hat": "tophat",
+        "hat_color": "#C8202B"
+      },
+      "updated_at": "2026-12-31T11:11:32.803Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "uma_vale",
+      "name": "Uma Vale",
+      "glb": "assets/characters/uma_vale.glb",
+      "preview": "assets/characters/uma_vale_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#E7B98D",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "vneck",
+          "color": "#F2543D",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "leather",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "bun",
+          "hair_color": "#E3B65B",
+          "hat": "none",
+          "hat_color": "#C8202B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "silly",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#E7B98D",
+        "hair": "#E3B65B",
+        "hair_style": "bob_clip",
+        "torso": "#F2543D",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2543D",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#E3B65B",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2543D",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2543D",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "blocky",
+        "face_preset": "silly",
+        "hat": "none",
+        "hat_color": "#C8202B"
+      },
+      "updated_at": "2026-12-31T11:11:32.803Z",
       "contract_version": "1.0"
     },
     {
