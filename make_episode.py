@@ -702,7 +702,7 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
     t_min = max(0.5, float(target_min))
     t_max = max(t_min, float(target_max))
     client = genai.Client(api_key=api_key)
-    model_id = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
+    model_id = (os.getenv("GEMINI_MODEL") or "").strip() or "gemini-4-hydrogen"
     words_per_act = max(60, int(((t_min + t_max) / 2.0) * 155) // 4)
     shots_lo = max(6, round(words_per_act / 13))
     shots_hi = max(shots_lo + 2, round(words_per_act / 8))
@@ -805,7 +805,7 @@ def generate_short_story_with_gemini(topic: str, target_seconds: float = 75.0) -
     # ~4 s per shot once voiced, so a 75 s short lands around 18 shots.
     shots_target = int(round(target / 4.0))
     client = genai.Client(api_key=api_key)
-    model_id = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
+    model_id = (os.getenv("GEMINI_MODEL") or "").strip() or "gemini-4-hydrogen"
     subject = topic.strip() or "pick a fresh Roblox-style hook that is working right now"
     prompt = (
         f"{SHORT_HOOK_PROMPT}\n\n"
