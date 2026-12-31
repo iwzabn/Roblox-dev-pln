@@ -387,7 +387,7 @@ _CC0_RULES = (
     ("asphalt", ("road", "asphalt", "tarmac")),
     ("concrete", ("walk", "sidewalk", "concrete", "kerb", "curb", "stripe")),
     ("plaster", ("wall", "plaster", "ceiling")),
-    ("wood", ("wood", "floor", "desk", "table", "door", "shelf", "cabinet")),
+    ("wood", ("wood", "br_floor", "cl_floor", "hh_floor", "desk", "table", "door", "shelf", "cabinet")),
     ("metal", ("locker", "metal", "pole", "steel", "fridge", "trim")),
     ("brick", ("brick",)),
     ("grass", ("grass", "leaf", "foliage", "hedge", "trunk")),
@@ -1439,8 +1439,30 @@ def blink_at(t: float, seed: float) -> bool:
     return False
 
 
+GESTURES = frozenset({"shock", "wave", "point", "reach", "cheer"})
+GESTURE_SECONDS = 0.3
+
+
+def heading_deg(src, dst) -> float:
+    """rot_z that turns a character (front = -Y) from src toward dst."""
+    return math.degrees(math.atan2(dst[0] - src[0], -(dst[1] - src[1])))
+
+
+def animate_set(col, clock: float):
+    """Background life: traffic on the right lane and slowly drifting clouds."""
+    for obj in col.objects:
+        if obj.name == "st_car_1":
+            obj.location.y = 4.0 + (13.5 - 4.0 - 5.0 * clock) % 34.0
+        elif obj.name.startswith("st_cloud_"):
+            base = obj.get("base_x")
+            if base is None:
+                base = obj["base_x"] = obj.location.x
+            obj.location.x = base + 0.35 * clock
+
+
 def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energy, blink,
-                   mouth_open: float = 0.0, mouth_wide: float = 0.5):
+                   mouth_open: float = 0.0, mouth_wide: float = 0.5,
+                   shot_t: float = 10.0):
     root = rig["root"]
     body = rig["body"]
     head = rig["head"]
@@ -1454,10 +1476,11 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
     t = safe_float(t, 0.0)
 
     # Defaults (standing, relaxed)
-    body_z = 0.92 + math.sin(t * 2.1) * 0.014
+    phase = rig.get("blink_seed", 0.0)  # so characters don't breathe in sync
+    body_z = 0.92 + math.sin(t * 2.1 + phase) * 0.014
     weight = math.sin(t * 0.85 + rig.get("blink_seed", 0.0))
     body_rx, body_ry = 0.0, 0.0
-    head_rx, head_ry, head_rz = math.sin(t * 1.4) * 0.03, 0.0, math.sin(t * 0.9) * 0.05
+    head_rx, head_ry, head_rz = math.sin(t * 1.4 + phase) * 0.03, 0.0, math.sin(t * 0.9 + phase) * 0.05
     armL_e = (0.08 + math.sin(t * 2.0) * 0.04, 0.0, -0.08)
     armR_e = (0.08 - math.sin(t * 2.0) * 0.04, 0.0, 0.08)
     hipL_e, hipR_e = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
@@ -1465,6 +1488,7 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
     root_dz = 0.0
 
     act = str(action or "idle").lower().strip()
+    rest = (armL_e, armR_e, body_rx, head_rx)
     if act == "sit":
         root_dz = -0.34
         hipL_e = (-1.45, 0.0, 0.0)
@@ -1486,7 +1510,7 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
         head_rx = -0.18
         armL_e = (-1.85, 0.0, -0.45)
         armR_e = (-1.85, 0.0, 0.45)
-        root_dz = math.sin(min(t * 9.0, math.pi)) * 0.12 if t < 0.35 else 0.0
+        root_dz = math.sin(min(shot_t * 9.0, math.pi)) * 0.12 if shot_t < 0.35 else 0.0
     elif act == "wave":
         armR_e = (-2.45, 0.0, 0.35 + math.sin(t * 10.0) * 0.28)
         armL_e = (0.05, 0.0, -0.10)
@@ -1526,6 +1550,15 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
         armR_e = (-0.42, 0.0, 0.62)
         hipL_e = (0.18, 0.0, 0.0)
         hipR_e = (-0.12, 0.0, 0.0)
+
+    # Gestures swing up from rest (slight overshoot) instead of snapping.
+    if act in GESTURES and shot_t < GESTURE_SECONDS:
+        k = ease_out_back(shot_t / GESTURE_SECONDS)
+        mix = lambda a, b: a + (b - a) * k
+        armL_e = tuple(mix(a, b) for a, b in zip(rest[0], armL_e))
+        armR_e = tuple(mix(a, b) for a, b in zip(rest[1], armR_e))
+        body_rx = mix(rest[2], body_rx)
+        head_rx = mix(rest[3], head_rx)
 
     # Slow weight shift on the hips with a counter-lean in the shoulders.
     hipL_e = (hipL_e[0], hipL_e[1], hipL_e[2] + weight * 0.03)
@@ -2037,24 +2070,9 @@ def build_city_street():
         for wx in (-0.9, 0.9):
             for wy in (-1.15, 1.15):
                 create_cylinder(f"st_wh_{idx}_{wx}_{wy}", 0.34, 0.24, (wx, wy, 0.34), m_wheel, col, segs=14, parent=c_emp, rotation=(0.0, math.pi / 2.0, 0.0))
-    _add_skyline(col, "st_left", 6.0, 38.0, 3.5, 7, seed=3)
-    for obj in list(col.objects):
-        if obj.name.startswith("st_left"):
-            obj.location.x -= 11.2
-    _add_skyline(col, "st_right", 6.0, 38.0, 3.5, 7, seed=19)
-    for obj in list(col.objects):
-        if obj.name.startswith("st_right"):
-            obj.location.x += 11.2
     # Lightweight dressing: blocky stylized trees, fire hydrant, street sign, glowing awning trims
-    m_bark = make_mat("st_bark", "#5C402C", roughness=0.72, pattern="planks")
-    m_leaf = make_mat("st_leaf", "#2D7D57", roughness=0.58, pattern="fabric")
     m_hyd = make_mat("st_hyd", "#D93848", roughness=0.30, metallic=0.3, pattern="metal")
     m_sign = make_mat("st_sign_c", "#3CE8FF", roughness=0.18, emission=2.8, pattern="scanlines")
-    for sx in (-6.2, 6.2):
-        for ty in (6.0, 15.5, 25.0):
-            create_cylinder(f"st_trk_{sx}_{ty}", 0.22, 1.85, (sx, ty, 1.05), m_bark, col, segs=8)
-            create_box(f"st_lf1_{sx}_{ty}", (1.55, 1.55, 1.15), (sx, ty, 2.35), m_leaf, col, bevel=0.12)
-            create_box(f"st_lf2_{sx}_{ty}", (1.05, 1.05, 0.85), (sx, ty, 3.10), m_leaf, col, bevel=0.10)
     create_cylinder("st_hyd", 0.16, 0.72, (4.85, 4.4, 0.56), m_hyd, col, segs=10)
     create_cylinder("st_hyd_cap", 0.19, 0.14, (4.85, 4.4, 0.94), m_hyd, col, segs=10)
     create_cylinder("st_sg_pole", 0.05, 2.5, (-4.9, 4.6, 1.45), m_pole, col, segs=8)
@@ -2092,6 +2110,10 @@ def build_city_street():
             for wz in range(3):
                 create_box(f"st_win_{bi}_{wy}_{wz}", (bw * 0.62, 0.18, 1.5),
                            (bx, by - bd * 0.5 - 0.10, 2.4 + wz * 3.0), m_glass, col, bevel=0.03)
+                side = -1.0 if bx > 0 else 1.0
+                create_box(f"st_win_side_{bi}_{wy}_{wz}", (0.18, bd * 0.22, 1.5),
+                           (bx + side * (bw * 0.5 + 0.10), by + (wy - 1) * bd * 0.3, 2.4 + wz * 3.0),
+                           m_glass, col, bevel=0.03)
 
     # street trees: trunk + layered foliage
     for ti, (tx, ty, s) in enumerate([(-8.6, 12.0, 1.0), (-8.8, 21.0, 1.15),
@@ -2894,7 +2916,7 @@ DEFAULT_SLOT_MAP = {
 
 SLOT_POS.update({
     "hospital": {
-        "center": (0.0, 3.6, 0.0), "left": (-2.2, 3.6, 0.0), "right": (2.2, 3.6, 0.0),
+        "center": (0.0, 0.6, 0.0), "left": (-1.6, 0.7, 0.0), "right": (1.6, 0.7, 0.0),
         "far_left": (-3.0, 5.2, 0.0), "far_right": (3.0, 5.2, 0.0), "bed": (-1.5, 3.0, 0.0),
     },
     "police_station": {
@@ -3866,6 +3888,7 @@ def main():
 
     active_room = None
     total_frames = 0
+    prev_acts: dict = {}
 
     for s_idx, sh in enumerate(shots):
         if shard_count > 1 and (s_idx % shard_count) != (shard_index - 1):
@@ -3930,7 +3953,13 @@ def main():
             focus_pts.append(fpt)
             if cid == speaker:
                 speaker_focus = fpt
-            active_rigs.append((c_idx, rig, m, pos, rot_z))
+            end = resolve_slot_pos(rk, m.get("to_slot")) if m.get("to_slot") else pos
+            active_rigs.append((c_idx, rig, m, pos, rot_z, end))
+        # A gesture held over from the previous shot shouldn't replay.
+        held = {r["name"] for _, r, m, *_ in active_rigs
+                if prev_acts.get(r["name"]) == str(m.get("action") or "idle").lower().strip()}
+        prev_acts = {r["name"]: str(m.get("action") or "idle").lower().strip()
+                     for _, r, m, *_ in active_rigs}
 
         if focus_pts:
             gx = sum(p[0] for p in focus_pts) / len(focus_pts)
@@ -3968,12 +3997,28 @@ def main():
             open_val = safe_float(open_vals[f_idx], 0.0, 0.0, 1.0) if f_idx < len(open_vals) else (0.55 if mf else 0.0)
             wide_val = safe_float(wide_vals[f_idx], 0.5, 0.0, 1.0) if f_idx < len(wide_vals) else 0.5
 
-            for c_idx, rig, m, pos, rot_z in active_rigs:
+            # Where everyone is on this frame (walkers move from slot to to_slot).
+            now = [tuple(x + (y - x) * u for x, y in zip(pos, end))
+                   for _, _, _, pos, _, end in active_rigs]
+            faces = [(p[0], p[1], fp[2]) for p, fp in zip(now, focus_pts)]
+            spk_i = next((i for i, a in enumerate(active_rigs) if a[1]["char_id"] == speaker), None)
+            if faces:
+                group_pt = tuple(sum(v) / len(faces) for v in zip(*faces))
+                focus_pt = faces[spk_i or 0]
+            animate_set(room_cols[rk], s_idx * 3.0 + t)
+
+            for i, (c_idx, rig, m, start, rot_z, end) in enumerate(active_rigs):
+                pos = now[i]
+                moving = end != start
+                if moving:
+                    rot_z = heading_deg(start, end)
                 cid = rig["char_id"]
                 is_spk = (cid == speaker)
                 speaks = bool(mouth_target) and (cid.upper() == mouth_target.upper())
                 act = str(m.get("action") or "idle").lower().strip()
-                if act == "idle" and speaks and open_val > 0.12:
+                if moving:
+                    act = "walk"
+                elif act == "idle" and speaks and open_val > 0.12:
                     act = "talk"
                 eyes = str(m.get("eyes") or "open").lower().strip()
                 blink = blink_at(t + c_idx * 0.37, rig.get("blink_seed", 0.0)) and (not rig["is_glow"])
@@ -3990,7 +4035,12 @@ def main():
                     rig, pos, rot_z, act, eyes, ms, t + s_idx * 0.3, en, blink,
                     mouth_open=open_val if speaks else 0.0,
                     mouth_wide=wide_val if speaks else 0.5,
+                    shot_t=10.0 if rig["name"] in held else t,
                 )
+                # Listeners turn their heads toward whoever is talking.
+                if spk_i is not None and i != spk_i and not moving:
+                    turn = clamp(wrap_deg(heading_deg(pos, now[spk_i]) - rot_z), -35.0, 35.0)
+                    rig["head"].rotation_euler.z += math.radians(turn)
 
             cpos, ctgt, clens, croll = get_camera_pose(cam_preset, u, focus_pt, group_pt, rk)
             if camera_float:

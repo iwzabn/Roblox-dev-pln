@@ -600,6 +600,7 @@ def validate_and_normalize_story(story: dict) -> dict:
                 if alt:
                     slot = alt
             used_slots.add(slot)
+            to_slot = str(m.get("to_slot") or "").strip().lower()
             action = str(m.get("action") or m.get("pose") or "idle").strip().lower()
             if action not in VALID_ACTIONS:
                 action = "idle"
@@ -607,6 +608,8 @@ def validate_and_normalize_story(story: dict) -> dict:
             if eyes not in VALID_EYES:
                 eyes = "open"
             member: dict = {"id": cid, "slot": slot, "action": action, "eyes": eyes}
+            if to_slot in VALID_SLOTS and to_slot != slot:
+                member["to_slot"] = to_slot
             # Keep the role the cast book resolved, so the manifest says who is
             # playing the main character / best friend / crush in this shot.
             if m.get("role"):
