@@ -4,7 +4,7 @@
   "up_axis": "Y",
   "forward_axis": "+Z",
   "feet_at": "Y=0",
-  "count": 181,
+  "count": 189,
   "characters": [
     {
       "id": "axel_brooks",
@@ -8506,6 +8506,234 @@
       "contract_version": "1.0"
     },
     {
+      "id": "rosa_brooks",
+      "name": "Rosa Brooks",
+      "glb": "assets/characters/rosa_brooks.glb",
+      "preview": "assets/characters/rosa_brooks_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#8A5230",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "vneck",
+          "color": "#F2543D",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "pinstripe",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "bob",
+          "hair_color": "#B3261E",
+          "hat": "none",
+          "hat_color": "#F2543D",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "grin",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#8A5230",
+        "hair": "#B3261E",
+        "hair_style": "bob_clip",
+        "torso": "#F2543D",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2543D",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#B3261E",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2543D",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2543D",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "rounded",
+        "face_preset": "grin",
+        "hat": "none",
+        "hat_color": "#F2543D"
+      },
+      "updated_at": "2026-12-31T11:13:57.695Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "rosa_frost",
+      "name": "Rosa Frost",
+      "glb": "assets/characters/rosa_frost.glb",
+      "preview": "assets/characters/rosa_frost_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#D79A62",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "camo",
+          "color": "#8A7BF0",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "leather",
+          "color": "#2F5D8C"
+        },
+        "accessories": {
+          "hair": "bob",
+          "hair_color": "#B3261E",
+          "hat": "crown",
+          "hat_color": "#5BC98F",
+          "wings": false,
+          "headphones": true
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "love",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#D79A62",
+        "hair": "#B3261E",
+        "hair_style": "bob_clip",
+        "torso": "#8A7BF0",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#8A7BF0",
+        "emblem": "#FFF6EC",
+        "pants": "#2F5D8C",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#B3261E",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#8A7BF0",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#8A7BF0",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "blocky",
+        "face_preset": "love",
+        "hat": "crown",
+        "hat_color": "#5BC98F"
+      },
+      "updated_at": "2026-12-31T11:13:57.695Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "rosa_reyes",
+      "name": "Rosa Reyes",
+      "glb": "assets/characters/rosa_reyes.glb",
+      "preview": "assets/characters/rosa_reyes_preview.png",
+      "body_style": "rounded",
+      "skin_tone": "#F6D7C0",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "hoodie",
+          "color": "#1F5C4B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "shorts",
+          "color": "#2F5D8C"
+        },
+        "accessories": {
+          "hair": "bun",
+          "hair_color": "#4FB7E8",
+          "hat": "none",
+          "hat_color": "#8A7BF0",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "sad",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#F6D7C0",
+        "hair": "#4FB7E8",
+        "hair_style": "bob_clip",
+        "torso": "#1F5C4B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#1F5C4B",
+        "emblem": "#FFF6EC",
+        "pants": "#2F5D8C",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#4FB7E8",
+        "accessory": "hoodie",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#1F5C4B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#1F5C4B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "rounded",
+        "face_preset": "sad",
+        "hat": "none",
+        "hat_color": "#8A7BF0"
+      },
+      "updated_at": "2026-12-31T11:13:57.695Z",
+      "contract_version": "1.0"
+    },
+    {
       "id": "rosa_stone",
       "name": "Rosa Stone",
       "glb": "assets/characters/rosa_stone.glb",
@@ -8655,6 +8883,386 @@
         "hat_color": "#FFB03B"
       },
       "updated_at": "2026-12-31T11:13:01.805Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "sage_brooks",
+      "name": "Sage Brooks",
+      "glb": "assets/characters/sage_brooks.glb",
+      "preview": "assets/characters/sage_brooks_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "galaxy",
+          "color": "#C8202B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "ripped",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "long",
+          "hair_color": "#C9772E",
+          "hat": "none",
+          "hat_color": "#F2543D",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "shocked",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#C9772E",
+        "hair_style": "long_clips",
+        "torso": "#C8202B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#C8202B",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#C9772E",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#C8202B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#C8202B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "curved",
+        "face_preset": "shocked",
+        "hat": "none",
+        "hat_color": "#F2543D"
+      },
+      "updated_at": "2026-12-31T11:13:57.695Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "sage_frost",
+      "name": "Sage Frost",
+      "glb": "assets/characters/sage_frost.glb",
+      "preview": "assets/characters/sage_frost_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "tiedye",
+          "color": "#F2E3D5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "armor",
+          "color": "#2F5D8C"
+        },
+        "accessories": {
+          "hair": "long",
+          "hair_color": "#C9772E",
+          "hat": "crown",
+          "hat_color": "#5BC98F",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "neutral",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#C9772E",
+        "hair_style": "long_clips",
+        "torso": "#F2E3D5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#F2E3D5",
+        "emblem": "#FFF6EC",
+        "pants": "#2F5D8C",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#C9772E",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#F2E3D5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#F2E3D5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "curved",
+        "face_preset": "neutral",
+        "hat": "crown",
+        "hat_color": "#5BC98F"
+      },
+      "updated_at": "2026-12-31T11:13:57.695Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "sage_reyes",
+      "name": "Sage Reyes",
+      "glb": "assets/characters/sage_reyes.glb",
+      "preview": "assets/characters/sage_reyes_preview.png",
+      "body_style": "blocky",
+      "skin_tone": "#B9763F",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "galaxy",
+          "color": "#FF6FA5",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "cargo",
+          "color": "#2E3A4B"
+        },
+        "accessories": {
+          "hair": "afro",
+          "hair_color": "#B3261E",
+          "hat": "fedora",
+          "hat_color": "#8A7BF0",
+          "wings": false,
+          "headphones": true
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "shocked",
+        "sunglasses": true,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#B9763F",
+        "hair": "#B3261E",
+        "hair_style": "curly",
+        "torso": "#FF6FA5",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#FF6FA5",
+        "emblem": "#FFF6EC",
+        "pants": "#2E3A4B",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#B3261E",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": "#0E0E12",
+        "clip_color": "#FF6FA5",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#FF6FA5",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "blocky",
+        "face_preset": "shocked",
+        "hat": "fedora",
+        "hat_color": "#8A7BF0"
+      },
+      "updated_at": "2026-12-31T11:13:57.695Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "sage_stone",
+      "name": "Sage Stone",
+      "glb": "assets/characters/sage_stone.glb",
+      "preview": "assets/characters/sage_stone_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#5E3A24",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "plaid",
+          "color": "#8A7BF0",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "leather",
+          "color": "#2F5D8C"
+        },
+        "accessories": {
+          "hair": "afro",
+          "hair_color": "#C9772E",
+          "hat": "crown",
+          "hat_color": "#FFB03B",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "silly",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#5E3A24",
+        "hair": "#C9772E",
+        "hair_style": "curly",
+        "torso": "#8A7BF0",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#8A7BF0",
+        "emblem": "#FFF6EC",
+        "pants": "#2F5D8C",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#C9772E",
+        "accessory": "cami_cargo",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#8A7BF0",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#8A7BF0",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "curved",
+        "face_preset": "silly",
+        "hat": "crown",
+        "hat_color": "#FFB03B"
+      },
+      "updated_at": "2026-12-31T11:13:57.695Z",
+      "contract_version": "1.0"
+    },
+    {
+      "id": "sage_vale",
+      "name": "Sage Vale",
+      "glb": "assets/characters/sage_vale.glb",
+      "preview": "assets/characters/sage_vale_preview.png",
+      "body_style": "curved",
+      "skin_tone": "#D79A62",
+      "palette_id": "custom",
+      "build": null,
+      "outfit": {
+        "shirt": {
+          "type": "tracksuit",
+          "color": "#1F5C4B",
+          "text": "",
+          "text_color": "#FFF6EC"
+        },
+        "pants": {
+          "type": "plaid",
+          "color": "#55606F"
+        },
+        "accessories": {
+          "hair": "bun",
+          "hair_color": "#E3B65B",
+          "hat": "none",
+          "hat_color": "#F2543D",
+          "wings": false,
+          "headphones": false
+        },
+        "body": {
+          "build": "female"
+        }
+      },
+      "face": {
+        "preset": "kiss",
+        "sunglasses": false,
+        "lashes": true,
+        "image_uri": null,
+        "image_url": null
+      },
+      "render": {
+        "scale": 1,
+        "skin": "#D79A62",
+        "hair": "#E3B65B",
+        "hair_style": "bob_clip",
+        "torso": "#1F5C4B",
+        "torso_accent": "#FFF6EC",
+        "sleeve": "#1F5C4B",
+        "emblem": "#FFF6EC",
+        "pants": "#55606F",
+        "shoe": "#1B1C22",
+        "shoe_trim": "#FFF6EC",
+        "eye_color": "#2B2118",
+        "brow_color": "#E3B65B",
+        "accessory": "varsity",
+        "cuff": null,
+        "shades": null,
+        "clip_color": "#1F5C4B",
+        "goggle_frame": "#2A2A22",
+        "goggle_lens": "#1F5C4B",
+        "streaks": [
+          "#FF2D55",
+          "#2DE86B",
+          "#2D8CFF",
+          "#FFD60A"
+        ],
+        "antler": "#2A2A22",
+        "emissive_eyes": 0,
+        "build": "female",
+        "body_style": "curved",
+        "face_preset": "kiss",
+        "hat": "none",
+        "hat_color": "#F2543D"
+      },
+      "updated_at": "2026-12-31T11:13:57.695Z",
       "contract_version": "1.0"
     },
     {
