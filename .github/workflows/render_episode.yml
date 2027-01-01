@@ -20,7 +20,7 @@ on:
       # random = a different library character each run. Regenerate with
       # python3 sync_workflow_characters.py after adding characters.
       main_character:
-        description: "Main Character (MAIN): pick a character, auto = cast book, random = new pick each run"
+        description: "Main Character (MAIN): pick a character, auto = your saved cast, random = this run only; a named pick is saved"
         type: choice
         options:
           - auto
@@ -42,7 +42,7 @@ on:
           - zane_stone
           - zane_vale
       bestfriend_character:
-        description: "Best Friend (BESTFRIEND): pick a character, auto = cast book, random = new pick each run"
+        description: "Best Friend (BESTFRIEND): pick a character, auto = your saved cast, random = this run only; a named pick is saved"
         type: choice
         options:
           - auto
@@ -64,7 +64,7 @@ on:
           - zane_stone
           - zane_vale
       crush_character:
-        description: "Crush (CRUSH): pick a character, auto = cast book, random = new pick each run"
+        description: "Crush (CRUSH): pick a character, auto = your saved cast, random = this run only; a named pick is saved"
         type: choice
         options:
           - auto
@@ -86,7 +86,7 @@ on:
           - zane_stone
           - zane_vale
       rival_character:
-        description: "Rival (RIVAL): pick a character, auto = cast book, random = new pick each run"
+        description: "Rival (RIVAL): pick a character, auto = your saved cast, random = this run only; a named pick is saved"
         type: choice
         options:
           - auto
@@ -108,7 +108,7 @@ on:
           - zane_stone
           - zane_vale
       mentor_character:
-        description: "Mentor (MENTOR): pick a character, auto = cast book, random = new pick each run"
+        description: "Mentor (MENTOR): pick a character, auto = your saved cast, random = this run only; a named pick is saved"
         type: choice
         options:
           - auto
@@ -130,7 +130,7 @@ on:
           - zane_stone
           - zane_vale
       sidekick_character:
-        description: "Sidekick (SIDEKICK): pick a character, auto = cast book, random = new pick each run"
+        description: "Sidekick (SIDEKICK): pick a character, auto = your saved cast, random = this run only; a named pick is saved"
         type: choice
         options:
           - auto
@@ -152,7 +152,7 @@ on:
           - zane_stone
           - zane_vale
       extra_character:
-        description: "Background Extra (EXTRA): pick a character, auto = cast book, random = new pick each run"
+        description: "Background Extra (EXTRA): pick a character, auto = your saved cast, random = this run only; a named pick is saved"
         type: choice
         options:
           - auto
@@ -174,7 +174,7 @@ on:
           - zane_stone
           - zane_vale
       titan_character:
-        description: "Giant (TITAN): pick a character, auto = cast book, random = new pick each run"
+        description: "Giant (TITAN): pick a character, auto = your saved cast, random = this run only; a named pick is saved"
         type: choice
         options:
           - auto
@@ -197,7 +197,7 @@ on:
           - zane_stone
           - zane_vale
       entity_character:
-        description: "Entity (ENTITY): pick a character, auto = cast book, random = new pick each run"
+        description: "Entity (ENTITY): pick a character, auto = your saved cast, random = this run only; a named pick is saved"
         type: choice
         options:
           - auto
@@ -276,22 +276,24 @@ on:
           - "100"
         default: "75"
       out_res:
-        description: "720p (default, fast) or 1080p (YouTube upload; ~2x render time)"
+        description: "vertical (default, 9:16 shorts), or 720p / 1080p / 1440p landscape"
         type: choice
         options:
           - "720p"
           - "1080p"
           - "1440p"
-        default: "720p"
+          - "vertical"
+          - "vertical1080"
+        default: "vertical"
       render_fps:
-        description: "auto = preset decides (long uses 8), or force 8 / 12 / 24"
+        description: "12 (default, smoother movement), auto = preset decides, or 8 / 24"
         type: choice
         options:
           - auto
           - "8"
           - "12"
           - "24"
-        default: auto
+        default: "12"
       profile:
         description: "Render profile: preview (fast test) | standard (720p) | cinematic (1080p Eevee, slowest)"
         type: choice
@@ -356,7 +358,16 @@ jobs:
         run: |
           # Turns the nine dropdowns into one --cast string and writes the roster
           # to the run summary, so the picks are visible on the run page.
-          python3 resolve_cast.py --github-output
+          python3 resolve_cast.py --github-output --save
+
+      - name: Remember the cast for next time
+        run: |
+          if git diff --quiet -- assets/characters/cast.json; then exit 0; fi
+          git config user.name "video-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git commit -q -m "chore(cast): remember character picks" assets/characters/cast.json
+          git pull -q --rebase origin "$GITHUB_REF_NAME"
+          git push -q origin "HEAD:$GITHUB_REF_NAME"
 
       - name: Validate inputs
         env:
@@ -669,7 +680,7 @@ jobs:
           NAME="$(date -u +%Y%m%d_%H%M%S)__${SLUG:-episode}.mp4"
           cp output/episode.mp4 "output/$NAME"
           gh release upload videos "output/$NAME" --clobber
-          python3 videos_index.py add --file "output/$NAME" --title "$TITLE" --kind episode --aspect 16:9 --run "$GITHUB_RUN_ID"
+          python3 videos_index.py add --file "output/$NAME" --title "$TITLE" --kind episode --run "$GITHUB_RUN_ID"
           git config user.name "video-bot"
           git config user.email "bot@users.noreply.github.com"
           for attempt in 1 2 3; do
