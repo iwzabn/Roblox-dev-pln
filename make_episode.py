@@ -125,6 +125,8 @@ RoomId = Literal[
     # legacy alias used by episodes/01-mystery-note.json; the normaliser folds it
     # into "classroom", and blender_scene resolves it to the same builder.
     "classroom_wide",
+    # the village world (see build_medieval_town / build_cottage)
+    "medieval_town", "cottage",
 ]
 MoodId = Literal[
     "storm", "night_neon", "morning", "day", "sunset", "lab_alert", "gold_epic",
@@ -141,6 +143,7 @@ CameraId = Literal[
 ]
 CastId = Literal["ZANE", "JAKE", "MAYA", "VEX", "DOC", "TITAN", "ENTITY"]
 SlotId = Literal[
+    "door_left", "door_right", "door_far_left", "door_far_right", "door_barn", "door",
     "center", "left", "right", "window_outside", "titan_far",
     "back_center", "pod", "left_seat", "right_seat",
 ]
@@ -547,6 +550,31 @@ def cast_story_roles(
     return story
 
 
+# Every video takes place in the medieval village; WORLD=modern turns this off.
+OUTDOOR_STORY_ROOMS = {"city_street", "park", "alleyway", "rooftop", "subway_platform", "medieval_town"}
+
+
+def village_room(room: str) -> str:
+    if os.getenv("WORLD", "medieval").strip().lower() == "modern":
+        return room
+    return "medieval_town" if room in OUTDOOR_STORY_ROOMS else "cottage"
+
+
+def add_neighbour(cast: list[dict], shot_index: int) -> None:
+    """In every third village shot a neighbour heads into or out of a house."""
+    if shot_index % 3 or len(cast) > 2 or _cast_roles is None:
+        return
+    roles = _cast_roles.load_cast_file().get("roles") or {}
+    cid = str(roles.get("EXTRA") or "").upper()
+    if cid not in VALID_CAST_IDS or any(m["id"] == cid for m in cast):
+        return
+    door = ("door_left", "door_right")[(shot_index // 3) % 2]
+    path = ("far_" + door[5:], door)
+    if (shot_index // 6) % 2:
+        path = path[::-1]
+    cast.append({"id": cid, "slot": path[0], "to_slot": path[1], "action": "idle", "eyes": "happy"})
+
+
 def validate_and_normalize_story(story: dict) -> dict:
     if not isinstance(story, dict):
         raise ValueError("Story JSON root must be an object.")
@@ -577,6 +605,7 @@ def validate_and_normalize_story(story: dict) -> dict:
         if room == "classroom_wide":
             room = "classroom"
         room = room if room in VALID_ROOMS else "city_street"
+        room = village_room(room)
         mood = str(shot.get("mood", "day")).strip().lower()
         mood = mood if mood in VALID_MOODS else "day"
         camera = str(shot.get("camera", "wide_push")).strip().lower()
@@ -634,6 +663,9 @@ def validate_and_normalize_story(story: dict) -> dict:
                 except (TypeError, ValueError):
                     pass
             cast_out.append(member)
+
+        if room == "medieval_town":
+            add_neighbour(cast_out, idx)
 
         cleaned.append({
             **shot,
@@ -736,7 +768,8 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
             f"Write {act_name} ({act_idx}/4) for an original 'What If...' 3D animated YouTube story about: '{topic}'.\n"
             f"Goal: {act_goal}\nTarget: ~{words_per_act} words, {shots_lo}-{shots_hi} shots.\n"
             f"Last scene: {last_context or 'Opening scene'}\nRecap: {recap or 'None'}\n"
-            "Use flashback=true for backstory lines. When a line is about a written message or a time, set insert=note or clock and put the words or HH:MM in insert_text. "
+            "The world is a medieval village: use room=medieval_town outdoors and room=cottage indoors, with no modern things in the story. A character can walk into a house with to_slot=door_left, door_right or door_barn, or come out by starting at that slot. "
+        "Use flashback=true for backstory lines. When a line is about a written message or a time, set insert=note or clock and put the words or HH:MM in insert_text. "
             "Keep sentences short, visual, kid/teen-friendly. Vary room/camera every 1-2 shots.\n"
             "LOCKED RECURRING CAST (use these exact ids in every story, never invent new main characters): "
             "ZANE is the main character, JAKE is his best friend, MAYA is his crush, VEX is his rival and school bully. "
@@ -839,6 +872,7 @@ def generate_short_story_with_gemini(topic: str, target_seconds: float = 75.0) -
         "2) Escalate every 2-3 shots: a new rule, a new consequence, a bigger silhouette.\n"
         "3) One hard twist at roughly 60-70% of the runtime.\n"
         "4) End on a payoff plus a loop line that makes the last second feel like the first.\n"
+        "The world is a medieval village: use room=medieval_town outdoors and room=cottage indoors, with no modern things in the story. A character can walk into a house with to_slot=door_left, door_right or door_barn, or come out by starting at that slot. "
         "Use flashback=true for backstory lines. When a line is about a written message or a time, set insert=note or clock and put the words or HH:MM in insert_text. "
         "Keep every line short, visual and kid/teen-friendly. Vary room, camera and mood every 1-2 shots. "
         "Use storm/night_neon/lab_alert for tension and morning/day for the payoff.\n"

@@ -68,7 +68,7 @@ def all_names() -> list[str]:
     return [f"{k}.{s}.{m}.{c}" for k in KINDS for s in STRENGTHS for m in MOTIONS for c in COLOURS]
 
 
-OUTDOOR_ROOMS = {"city_street", "rooftop", "alleyway", "park"}
+OUTDOOR_ROOMS = {"city_street", "rooftop", "alleyway", "park", "medieval_town"}
 WEATHER = {"rain", "snow", "leaves", "petals", "lightning"}
 
 
