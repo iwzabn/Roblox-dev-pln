@@ -150,7 +150,7 @@ ActionId = Literal[
 ]
 EyeId = Literal["open", "worried", "happy", "shock", "angry", "smug"]
 EntityVariant = Literal["", "storm", "solar", "ocean", "crimson", "shadow"]
-SpeakerId = Literal["NARRATOR", "ZANE", "JAKE", "MAYA", "DOC"]
+SpeakerId = Literal["NARRATOR", "ZANE", "JAKE", "MAYA", "VEX", "DOC"]
 BeatId = Literal["normal", "dramatic", "hype", "title", "list", "fast", "twist", "punchline", "shock"]
 SfxId = Literal[
     "", "whoosh", "boom", "thunder", "stone", "chime",
@@ -218,12 +218,19 @@ VOICE_PROFILES = {
         "kokoro_speed": {"normal": 0.98, "dramatic": 0.93, "shock": 1.06},
         "prosody": {"normal": ("-2%", "-4Hz"), "dramatic": ("-6%", "-6Hz"), "shock": ("+6%", "+0Hz")},
     },
+    "VEX": {
+        "edge_voices": ["en-US-EricNeural", "en-US-GuyNeural"],
+        "kokoro_voice": "am_eric",
+        "kokoro_speed": {"normal": 1.04, "shock": 1.12, "punchline": 1.02},
+        "prosody": {"normal": ("+2%", "-3Hz"), "shock": ("+10%", "+2Hz")},
+    },
 }
 SPEAKER_ALIASES = {
     "KAI": "ZANE", "MAIN": "ZANE", "HERO": "ZANE",
     "JAX": "JAKE", "LEO": "JAKE", "BESTFRIEND": "JAKE", "BEST_FRIEND": "JAKE", "FRIEND": "JAKE",
     "NOVA": "MAYA", "MIA": "MAYA", "CRUSH": "MAYA", "GIRL": "MAYA",
     "SCIENTIST": "DOC", "TEACHER": "DOC",
+    "RIVAL": "VEX", "BULLY": "VEX",
 }
 SPEAKER_COLORS = {
     "ZANE": (150, 120, 255),
@@ -725,8 +732,9 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
             f"Last scene: {last_context or 'Opening scene'}\nRecap: {recap or 'None'}\n"
             "Keep sentences short, visual, kid/teen-friendly. Vary room/camera every 1-2 shots.\n"
             "LOCKED RECURRING CAST (use these exact ids in every story, never invent new main characters): "
-            "ZANE is the main character, JAKE is his best friend, MAYA is his crush. "
-            "DOC, TITAN and ENTITY are optional supporting roles. Give each of the three a distinct voice and reaction."
+            "ZANE is the main character, JAKE is his best friend, MAYA is his crush, VEX is his rival and school bully. "
+            "Every story features ZANE and uses JAKE, MAYA and VEX in those roles whenever another character is needed. "
+            "DOC, TITAN and ENTITY are optional supporting roles. Give each of them a distinct voice and reaction."
         )
         dicts: list[dict] = []
         last_err: Exception | None = None
@@ -824,7 +832,8 @@ def generate_short_story_with_gemini(topic: str, target_seconds: float = 75.0) -
         "Keep every line short, visual and kid/teen-friendly. Vary room, camera and mood every 1-2 shots. "
         "Use storm/night_neon/lab_alert for tension and morning/day for the payoff.\n"
         "LOCKED RECURRING CAST (use these exact ids, never invent new main characters): "
-        "ZANE is the main character, JAKE is his best friend, MAYA is his crush. "
+        "ZANE is the main character, JAKE is his best friend, MAYA is his crush, VEX is his rival and school bully. "
+            "Every story features ZANE and uses JAKE, MAYA and VEX in those roles whenever another character is needed. "
         "DOC, TITAN and ENTITY are optional supporting roles."
     )
     last_err: Exception | None = None

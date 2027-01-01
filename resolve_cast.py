@@ -20,6 +20,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import random
 import sys
@@ -121,6 +122,22 @@ def summary_markdown(cast_string: str, notes: list[str], problems: list[str]) ->
     return "\n".join(out) + "\n"
 
 
+def save_picks(picks: dict[str, object], assignments: list[tuple[str, str]], path: Path | None = None) -> bool:
+    """Remember hand-picked characters in cast.json. auto and random are never saved."""
+    chosen = {role: cid for role, cid in assignments
+              if _normalise(picks.get(role)) not in AUTO_TOKENS | RANDOM_TOKENS}
+    if not chosen:
+        return False
+    path = path or cr.CAST_PATH
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    roles = data.setdefault("roles", {})
+    if all(roles.get(role) == cid for role, cid in chosen.items()):
+        return False
+    roles.update(chosen)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return True
+
+
 def _picks_from_env(environ: dict[str, str] | None = None) -> dict[str, str]:
     environ = environ if environ is not None else os.environ
     return {role: environ.get(f"CAST_{role}", "") for role in cr.ROLE_ORDER}
@@ -147,6 +164,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="seed for 'random' picks (default: random each run)")
     p.add_argument("--github-output", action="store_true",
                    help="write cast=<string> to $GITHUB_OUTPUT and a roster to $GITHUB_STEP_SUMMARY")
+    p.add_argument("--save", action="store_true", help="remember explicit picks in cast.json")
     p.add_argument("--strict", action="store_true", help="exit non-zero if a pick is unknown")
     args = p.parse_args(argv)
 
@@ -161,6 +179,9 @@ def main(argv: list[str] | None = None) -> int:
     for note in notes:
         print(f"[cast] {note}")
     print(f"[cast] {cast_string or '(no overrides)'}")
+
+    if args.save and save_picks(picks, assignments):
+        print("[cast] saved your picks to cast.json")
 
     if args.github_output:
         out_path = os.environ.get("GITHUB_OUTPUT")
