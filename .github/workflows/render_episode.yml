@@ -257,7 +257,7 @@ on:
           - balanced
           - sharp
           - youtube
-        default: long
+        default: sharp
       render_jobs:
         description: "Parallel Blender processes (4 = every runner core; 1 = serial)"
         type: choice
@@ -274,9 +274,9 @@ on:
           - "50"
           - "75"
           - "100"
-        default: "75"
+        default: "100"
       out_res:
-        description: "vertical (default, 9:16 shorts), or 720p / 1080p / 1440p landscape"
+        description: "vertical1080 (default, sharp 9:16), or other sizes"
         type: choice
         options:
           - "720p"
@@ -284,16 +284,16 @@ on:
           - "1440p"
           - "vertical"
           - "vertical1080"
-        default: "vertical"
+        default: "vertical1080"
       render_fps:
-        description: "12 (default, smoother movement), auto = preset decides, or 8 / 24"
+        description: "24 (default, crisp: no frame blending), auto = preset decides, or 8 / 12"
         type: choice
         options:
           - auto
           - "8"
           - "12"
           - "24"
-        default: "12"
+        default: "24"
       profile:
         description: "Render profile: preview (fast test) | standard (720p) | cinematic (1080p Eevee, slowest)"
         type: choice
@@ -336,7 +336,7 @@ jobs:
   render:
     runs-on: ubuntu-latest
     # A 13-17 minute episode is ~40-55 min of render+encode on a 4-core runner.
-    timeout-minutes: ${{ inputs.mode == 'voice_test' && 15 || 150 }}
+    timeout-minutes: ${{ inputs.mode == 'voice_test' && 15 || 360 }}
 
     steps:
       - name: Checkout repo
@@ -542,6 +542,7 @@ jobs:
           OUT_RES: ${{ inputs.out_res }}
           PROFILE: ${{ inputs.profile }}
           LIGHTING: ${{ inputs.lighting }}
+          RENDER_BUDGET_SEC: "18000"
           RENDER_FPS: ${{ inputs.render_fps }}
           RENDER_JOBS: ${{ inputs.render_jobs }}
           CAST: ${{ steps.characters.outputs.cast }}
