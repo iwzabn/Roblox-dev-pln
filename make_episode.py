@@ -69,12 +69,12 @@ QUALITY_PRESETS = {
         "ffmpeg_crf": 17,
     },
     "sharp": {
-        "desc": "Sharpest edges & motion (1280x720 native, 5x MSAA @ 12 fps)",
+        "desc": "Sharpest edges & motion (native size, FXAA @ 12 fps)",
         "engine": "workbench",
         "render_fps": 12,
         "scale": 100,
         "img_format": "JPEG",
-        "aa": "5",
+        "aa": "FXAA",
         "jpeg_quality": 95,
         "ffmpeg_preset": "medium",
         "ffmpeg_crf": 16,
@@ -575,6 +575,31 @@ def add_neighbour(cast: list[dict], shot_index: int) -> None:
     cast.append({"id": cid, "slot": path[0], "to_slot": path[1], "action": "idle", "eyes": "happy"})
 
 
+def direct_cameras(shots: list[dict]) -> None:
+    """Film-style coverage for the village: establish each place, then cut closer. CINEMA=off keeps story cameras."""
+    if os.getenv("CINEMA", "on").strip().lower() == "off":
+        return
+    last_room, turn = None, 0
+    for i, shot in enumerate(shots):
+        room, cast = shot["room"], shot["cast"]
+        if room not in ("medieval_town", "cottage"):
+            continue
+        walking = any(m.get("to_slot") for m in cast if m.get("action") != "idle" or len(cast) == 1)
+        if room != last_room:
+            camera, turn = ("title_wide" if i == 0 else "establishing"), 0
+            if room == "cottage":
+                camera = "wide_push"
+        elif any(m.get("action") == "shock" or m.get("eyes") == "shock" for m in cast):
+            camera = "closeup_face"
+        elif walking:
+            camera = "wide_push"
+        else:
+            cycle = ("medium_dialogue", "closeup_face", "montage_snap",
+                     "over_shoulder" if len(cast) > 1 else "medium_dialogue")
+            camera, turn = cycle[turn % 4], turn + 1
+        shot["camera"], last_room = camera, room
+
+
 def validate_and_normalize_story(story: dict) -> dict:
     if not isinstance(story, dict):
         raise ValueError("Story JSON root must be an object.")
@@ -689,6 +714,7 @@ def validate_and_normalize_story(story: dict) -> dict:
 
     if not cleaned:
         raise ValueError("Story contained zero valid shots after normalization.")
+    direct_cameras(cleaned)
     return {**story, "title": str(story.get("title", "Untitled")).strip() or "Untitled", "shots": cleaned}
 
 

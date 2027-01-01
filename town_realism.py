@@ -100,6 +100,7 @@ def sky_texture() -> np.ndarray:
     sky = np.repeat(sky * (1 - b) + low * b, w, axis=1)
     n = _fbm(h, w, 5, rng, 6)
     cover = np.clip((n - 0.50) * 4.0, 0, 1)[..., None]
+    cover = cover * np.clip((t - 0.04) / 0.22, 0, 1)[..., None]   # clear top row, so the edge cannot streak
     lit = np.clip((n - np.roll(n, -14, axis=0)) * 7 + 0.5, 0, 1)[..., None]
     cloud = np.array((150, 156, 180), np.float32) * (1 - lit) + np.array((255, 244, 228), np.float32) * lit
     return np.clip(sky * (1 - cover) + cloud * cover, 0, 255).astype(np.uint8)
@@ -226,28 +227,6 @@ def apply(col) -> int:
     # 1) extra architecture, using the original material names so step 2 skins it
     mats = {k: mat_for(k) for k in ("md_beam", "md_wood", "md_stone", "md_roof1", "md_roof0")}
     rng = random.Random(5)
-    for obj in list(col.objects):
-        if not obj.name.startswith("md_house_"):
-            continue
-        xs = [v.co.x + obj.location.x for v in obj.data.vertices]
-        ys = [v.co.y + obj.location.y for v in obj.data.vertices]
-        side = 1 if obj.location.x > 0 else -1
-        front = (min(xs) if side > 0 else max(xs)) - side * 0.06
-        y0, y1, y = min(ys), max(ys), obj.location.y
-        top = max(v.co.z + obj.location.z for v in obj.data.vertices)
-        for yy, direction in ((y0 + 0.55, 1), (y1 - 0.55, -1)):   # diagonal braces
-            _box(bpy, col, f"real_brace_{obj.name}_{direction}", (0.1, 0.12, 1.25),
-                 (front, yy, top - 0.62), mats["md_beam"], tilt=0.65 * direction)
-        for wy in (y - 1.5, y + 1.5):                             # frames and shutters
-            for dz in (-0.44, 0.44):
-                _box(bpy, col, f"real_frame_{obj.name}_{wy:.1f}_{dz}", (0.16, 0.96, 0.08),
-                     (front - side * 0.04, wy, 1.8 + dz), mats["md_beam"])
-            _box(bpy, col, f"real_mullion_{obj.name}_{wy:.1f}", (0.14, 0.05, 0.8),
-                 (front - side * 0.06, wy, 1.8), mats["md_beam"])
-            for edge in (-0.6, 0.6):
-                _box(bpy, col, f"real_shutter_{obj.name}_{wy:.1f}_{edge}", (0.07, 0.3, 0.84),
-                     (front - side * 0.08, wy + edge, 1.8), mats["md_wood"])
-
     for i, (x, r, h) in enumerate(((-11.0, 2.2, 13.0), (-6.0, 1.5, 9.5), (9.0, 1.8, 11.0), (14.5, 2.6, 15.0))):
         _tower(bpy, col, f"real_tower_{i}", x, 47.0, r, h, mats["md_stone"], mats["md_roof1" if i % 2 else "md_roof0"])
     _box(bpy, col, "real_keep", (9.0, 1.5, 7.0), (11.8, 47.8, 3.5), mats["md_stone"])
@@ -283,7 +262,7 @@ def apply(col) -> int:
         ys = [v.co.y * obj.scale.y + obj.location.y for v in obj.data.vertices]
         depth = (min(ys) + max(ys)) / 2
         level = 2 if depth > 40 else 1 if depth > 27 else 0
-        if obj.name in ("md_ground", "md_road"):
+        if obj.name in ("md_ground", "md_road") or obj.data.users > 1:
             level = 0
         obj.data.materials[0] = mat_for(key, level)
         _uv(obj, SURFACES[key][2])

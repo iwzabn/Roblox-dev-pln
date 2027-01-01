@@ -2938,12 +2938,86 @@ VILLAGE_DOORS = {"door_left": (-1, 4.0), "door_right": (1, 5.0),
                  "door_barn": (-1, 21.0)}
 
 
+def _scatter_mesh(name, mat, count, kind, seed):
+    """One shared mesh of many leaves (on a unit ball) or grass blades (in a unit disc)."""
+    rng = random.Random(seed)
+    verts, faces = [], []
+    for _ in range(count):
+        if kind == "leaf":
+            d = Vector((rng.gauss(0, 1), rng.gauss(0, 1), rng.gauss(0, 1))).normalized()
+            c = d * rng.uniform(0.78, 1.12)
+            a = d.orthogonal().normalized()
+            a.rotate(Matrix.Rotation(rng.uniform(0, 6.28), 3, d))
+            a = (a + d * rng.uniform(-0.5, 0.5)).normalized()
+            b = d.cross(a).normalized()
+            pts = (c + a * 0.24, c + b * 0.12, c - a * 0.24, c - b * 0.12)
+        else:  # blade
+            base = Vector((rng.uniform(-1, 1), rng.uniform(-1, 1), 0.0))
+            tip = base + Vector((rng.uniform(-0.35, 0.35), rng.uniform(-0.35, 0.35), rng.uniform(0.6, 1.3)))
+            w = Vector((0.09, 0.0, 0.0))
+            pts = (base - w, base + w, tip)
+        n = len(verts)
+        verts.extend(pts)
+        faces.append(tuple(range(n, n + len(pts))))
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([tuple(v) for v in verts], [], faces)
+    mesh.materials.append(mat)
+    return mesh
+
+
+def _instance(name, mesh, col, at, scale=(1.0, 1.0, 1.0), rot=0.0):
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location, obj.scale, obj.rotation_euler = at, scale, (0.0, 0.0, rot)
+    obj.visible_shadow = False
+    return link_obj(obj, col)
+
+
+def _mesh_bird(name, mat):
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([(0, 0.12, 0), (0, -0.1, 0), (-0.55, 0, 0.18), (0.55, 0, 0.18)], [], [(0, 1, 2), (1, 0, 3)])
+    mesh.materials.append(mat)
+    return mesh
+
+
+def animate_village(col, clock: float):
+    """Drifting chimney smoke and a small flock of birds."""
+    for obj in col.objects:
+        home = obj.get("home")
+        if home is None:
+            continue
+        x, y, z, phase = home
+        if obj.name.startswith("md_smoke_"):
+            age = (clock * 0.22 + phase) % 1.0
+            obj.location = (x + 0.9 * age + 0.16 * math.sin(phase * 40.0), y, z + 2.6 * age)
+            obj.scale = (0.5 + 1.2 * age,) * 3 if age < 0.85 else ((1.0 - age) * 10.0,) * 3
+        else:
+            obj.location = ((x + 1.6 * clock + 14.0) % 28.0 - 14.0, y, z + 0.35 * math.sin(clock * 1.3 + phase))
+            obj.scale = (1.0, 1.0, math.sin(clock * 9.0 + phase * 3.0))
+
+
+def add_ground_shadow(rig):
+    """Soft contact shadow so characters stand on the ground instead of floating."""
+    mat = bpy.data.materials.get("contact_shadow")
+    if mat is None:
+        mat = make_mat("contact_shadow", "#15100C", roughness=1.0)
+        mat.diffuse_color = (*mat.diffuse_color[:3], 0.34)
+    for i, r in enumerate((0.72, 0.55, 0.38)):  # stacked discs give a soft edge
+        mesh = bpy.data.meshes.new(f"{rig['name']}_contact{i}")
+        pts = [(r * math.cos(a * math.tau / 24), 0.7 * r * math.sin(a * math.tau / 24), 0.075 + i * 0.004)
+               for a in range(24)]
+        mesh.from_pydata(pts, [], [tuple(range(24))])
+        mesh.materials.append(mat)
+        obj = link_obj(bpy.data.objects.new(mesh.name, mesh), rig["col"])
+        obj.parent = rig["root"]
+
+
 def build_medieval_town():
     col = bpy.data.collections.new("room_medieval_town")
     bpy.context.scene.collection.children.link(col)
     rng = random.Random(7)
     mat = lambda n, c, r=0.75, e=0.0: make_mat(f"md_{n}", c, roughness=r, emission=e)
     grass, dirt, stone = mat("grass", "#4E9A43"), mat("dirt", "#9A7B55"), mat("stone", "#8D8A84")
+    iron, trim = mat("iron", "#2B2B2E", 0.4), mat("trim", "#F4F1EA", 0.6)
     wood, beam, straw = mat("wood", "#8A5A33"), mat("beam", "#4A3020"), mat("straw", "#D9B35B")
     glass, red = mat("glass", "#FFD98A", 0.3, 1.2), mat("barnred", "#9E3B2E")
     walls = [mat(f"plaster{i}", c) for i, c in enumerate(("#EFE3C6", "#E8D2B0", "#F4EBDD"))]
@@ -2957,14 +3031,38 @@ def build_medieval_town():
     def ball(n, r, at, m, squash=1.0):
         create_sphere(f"md_{n}", r, at, m, col, scale=(1.0, 1.0, squash), segs=12, rings=8)
 
+    clumps = [_scatter_mesh(f"md_clump{i}", leaves[i], 150, "leaf", 100 + i) for i in range(3)]
+    blades = [_scatter_mesh(f"md_blades{i}", leaves[i], 28, "blade", 200 + i) for i in range(3)]
+
+    def foliage(n, r, at, i, squash=1.0):
+        ball(f"core_{n}", r * 0.68, at, leaves[i], squash)
+        _instance(f"md_fol_{n}", clumps[i], col, at, (r, r, r * squash), rng.uniform(0, 6.28))
+
     def tree(n, x, y, k):
         create_cylinder(f"md_trunk_{n}", 0.2 * k, 2.1 * k, (x, y, 1.05 * k), beam, col, segs=8)
-        m = leaves[rng.randrange(3)]
-        for j, (dx, dz, r) in enumerate(((0.0, 2.9, 1.05), (-0.65, 2.4, 0.72), (0.65, 2.5, 0.75), (0.05, 3.75, 0.66))):
-            ball(f"crown_{n}_{j}", r * k, (x + dx * k, y, dz * k), m, 0.92)
+        m = rng.randrange(3)
+        for j, (dx, dz) in enumerate(((-1, 1), (1, 1))):  # forked branches
+            create_cylinder(f"md_branch_{n}_{j}", 0.08 * k, 1.1 * k, (x + dx * 0.33 * k, y, 2.25 * k), beam, col,
+                            segs=6, rotation=(0.0, dx * 0.65, 0.0))
+        for j, (dx, dy, dz, r) in enumerate(((0.0, 0.0, 3.0, 1.0), (-0.75, 0.1, 2.6, 0.7), (0.75, -0.1, 2.65, 0.72),
+                                             (0.1, -0.5, 2.8, 0.65), (0.05, 0.1, 3.75, 0.7))):
+            foliage(f"crown_{n}_{j}", r * k, (x + dx * k, y + dy * k, dz * k), m, 0.9)
 
     def roof(n, x, y, z, w, d, rise, m):
         _prism(f"md_roof_{n}", w + 0.7, d + 0.5, rise, (x, y, z), m, col)
+        half, rows = (w + 0.7) / 2, 7
+        tilt = math.atan2(rise, half)
+        length = math.hypot(half, rise) / rows
+        for sd in (-1, 1):  # overlapping courses of shingles
+            for r in range(rows):
+                f = (r + 0.5) / rows
+                box(f"tile_{n}_{sd}_{r}", (length * 1.05, d + 0.62, 0.09),
+                    (x + sd * half * (1 - f), y, z + rise * f + 0.07), m, rot=(0.0, sd * (tilt - 0.09), 0.0),
+                    bevel=0.025)
+        box(f"ridge_{n}", (0.24, d + 0.7, 0.18), (x, y, z + rise + 0.08), beam)
+        for sd in (-1, 1):  # timber bargeboards framing the gable
+            box(f"barge_{n}_{sd}", (math.hypot(half, rise), 0.14, 0.18),
+                (x + sd * half / 2, y - d / 2 - 0.3, z + rise / 2), beam, rot=(0.0, sd * tilt, 0.0))
 
     def house(n, side, y, body_mat, roof_mat, barn=False):
         w, d, h = (5.0, 5.4, 3.6) if barn else (4.6, 4.4, 3.1)
@@ -2984,12 +3082,47 @@ def build_medieval_town():
         create_box(f"md_door_{n}", (0.1, dw - 0.06, dh - 0.05), (0.0, dw / 2, dh / 2), red if barn else wood,
                    col, bevel=0.02, parent=hinge)
         hinge["side"], hinge["door_y"] = side, y
+        face = -side * 0.07  # just proud of the door, toward the street
+
+        def on_door(tag, size, at, m, rx=0.0):
+            create_box(f"md_dd_{n}_{tag}", size, at, m, col, bevel=0.01, parent=hinge, rotation=(rx, 0.0, 0.0))
+
+        for j in range(1, 5):
+            on_door(f"gap{j}", (0.03, 0.025, dh - 0.12), (face, j * (dw - 0.06) / 5, dh / 2), beam)
+        for j, z in enumerate((0.35, dh - 0.4)):
+            on_door(f"band{j}", (0.05, dw - 0.14, 0.14), (face, dw / 2, z), trim if barn else iron)
+        on_door("knob", (0.14, 0.12, 0.12), (face * 1.6, dw * 0.82, dh * 0.48), iron)
+        if barn:  # the classic crossed barn-door braces
+            run, up = dw - 0.2, dh - 0.9
+            for j, sg in enumerate((-1, 1)):
+                on_door(f"x{j}", (0.06, math.hypot(run, up), 0.13), (face * 1.2, dw / 2, dh / 2), trim,
+                        rx=sg * math.atan2(up, run))
+            box(f"loft_{n}", (1.0, 0.1, 0.9), (x, y - d / 2 - 0.03, h + 0.55), beam)
+            for sg in (-1, 1):
+                box(f"loftx_{n}_{sg}", (1.25, 0.06, 0.1), (x, y - d / 2 - 0.1, h + 0.55), trim,
+                    rot=(0.0, sg * 0.73, 0.0))
+        box(f"step_{n}", (0.7, dw + 0.4, 0.14), (front - side * 0.4, y, 0.07), stone)
         for dy in (-1.5, 1.5):
             box(f"window_{n}_{dy}", (0.1, 0.8, 0.8), (front - side * 0.08, y + dy, 1.8), glass)
+            for tag, size, dz, oy in (("top", (0.1, 0.96, 0.09), 0.44, 0), ("bot", (0.16, 1.0, 0.09), -0.44, 0),
+                                      ("l", (0.1, 0.09, 0.9), 0, -0.44), ("r", (0.1, 0.09, 0.9), 0, 0.44),
+                                      ("mv", (0.06, 0.05, 0.8), 0, 0), ("mh", (0.06, 0.8, 0.05), 0, 0)):
+                box(f"frame_{n}_{dy}_{tag}", size, (front - side * 0.14, y + dy + oy, 1.8 + dz), beam, bevel=0.01)
+            for sg in (-1, 1):
+                box(f"shutter_{n}_{dy}_{sg}", (0.08, 0.34, 0.88), (front - side * 0.1, y + dy + sg * 0.66, 1.8), wood)
             box(f"flowerbox_{n}_{dy}", (0.3, 0.9, 0.2), (front - side * 0.18, y + dy, 1.3), wood)
             for j in range(3):
                 ball(f"bloom_{n}_{dy}_{j}", 0.13, (front - side * 0.22, y + dy - 0.28 + j * 0.28, 1.48),
                      blooms[j])
+        # braces and framing on the gable end the camera sees
+        for sg in (-1, 1):
+            box(f"gbrace_{n}_{sg}", (1.9, 0.08, 0.13), (x + sg * w * 0.26, y - d / 2 - 0.04, h * 0.72), beam,
+                rot=(0.0, sg * 0.72, 0.0))
+            box(f"gpost_{n}_{sg}", (0.16, 0.1, h), (x + sg * (w / 2 - 0.08), y - d / 2 - 0.04, h / 2), beam)
+        box(f"grail_{n}", (w, 0.1, 0.14), (x, y - d / 2 - 0.04, h - 0.1), beam)
+        for tag, size, dx, dz in (("v", (0.07, 0.08, 0.9), 0, 0), ("h", (0.9, 0.08, 0.07), 0, 0),
+                                  ("s", (1.1, 0.14, 0.1), 0, -0.5)):
+            box(f"gframe_{n}_{tag}", size, (x + dx, y - d / 2 - 0.08, 2.0 + dz), beam, bevel=0.01)
         # gable window facing down the street, toward the camera
         box(f"gable_{n}", (0.9, 0.1, 0.9), (x, y - d / 2 - 0.02, 2.0), glass)
         if not barn:
@@ -2997,10 +3130,20 @@ def build_medieval_town():
 
     box("ground", (200.0, 120.0, 0.3), (0.0, 30.0, -0.17), grass, bevel=0.0)
     box("road", (6.4, 70.0, 0.06), (0.0, 20.0, 0.0), dirt, bevel=0.0)
-    for i in range(110):  # cobbles
-        box(f"cobble_{i}", (rng.uniform(0.3, 0.7), rng.uniform(0.3, 0.6), 0.04),
-            (rng.uniform(-2.8, 2.8), rng.uniform(-6.0, 30.0), 0.035), stone)
-
+    if not _USE_TEXTURES:
+        stones = []
+        for i, c in enumerate(("#8D8A84", "#7E786F", "#9B968C", "#85796A")):
+            create_sphere(f"md_cobble_src{i}", 1.0, (0.0, 0.0, -2.0), mat(f"stone{i}", c), col, segs=8, rings=5)
+            src = col.objects[f"md_cobble_src{i}"]
+            stones.append(src.data)
+            bpy.data.objects.remove(src)
+        for row in range(78):
+            for k in range(11):
+                x = -2.9 + k * 0.56 + (row % 2) * 0.28 + rng.uniform(-0.08, 0.08)
+                _instance(f"md_cob_{row}_{k}", stones[rng.randrange(4)], col,
+                          (x, -6.0 + row * 0.42 + rng.uniform(-0.05, 0.05), 0.01),
+                          (rng.uniform(0.27, 0.35), rng.uniform(0.21, 0.27), rng.uniform(0.05, 0.075)),
+                          rng.uniform(-0.6, 0.6))
     for i, (side, y) in enumerate(((-1, 4.0), (1, 5.0), (-1, 12.0), (1, 13.0))):
         house(i, side, y, walls[i % 3], roofs[i % 3])
     house("barn_a", -1, 21.0, red, roofs[2], barn=True)
@@ -3014,6 +3157,14 @@ def build_medieval_town():
 
     # well, hay, crates, barrels, fences
     create_cylinder("md_well", 0.75, 0.8, (-4.4, 8.4, 0.4), stone, col, segs=14)
+    create_cylinder("md_well_water", 0.6, 0.06, (-4.4, 8.4, 0.81), mat("water", "#3B6E8F", 0.15), col, segs=14)
+    for i in range(14):  # ring of coping stones
+        a = i * math.tau / 14
+        box(f"cope_{i}", (0.34, 0.22, 0.16), (-4.4 + 0.72 * math.cos(a), 8.4 + 0.72 * math.sin(a), 0.86), stone,
+            rot=(0.0, 0.0, a + math.pi / 2))
+    box("well_axle", (1.4, 0.09, 0.09), (-4.4, 8.4, 1.75), wood)
+    box("well_rope", (0.035, 0.035, 0.55), (-4.4, 8.4, 1.47), straw)
+    create_cylinder("md_well_bucket", 0.18, 0.28, (-4.4, 8.4, 1.1), wood, col, segs=10, radius_top=0.22)
     for dx in (-0.65, 0.65):
         box(f"well_post_{dx}", (0.12, 0.12, 1.7), (-4.4 + dx, 8.4, 1.2), beam)
     roof("well", -4.4, 8.4, 2.0, 1.2, 1.1, 0.6, roofs[0])
@@ -3022,6 +3173,8 @@ def build_medieval_town():
                         rotation=(0.0, math.pi / 2, 0.4 * i))
     for i, (x, y) in enumerate(((4.7, 8.6), (5.0, 9.4), (-5.0, 1.0), (4.9, 1.6))):
         create_cylinder(f"md_barrel_{i}", 0.36, 0.9, (x, y, 0.45), wood, col, segs=12)
+        for j, z in enumerate((0.16, 0.74)):
+            create_cylinder(f"md_hoop_{i}_{j}", 0.38, 0.07, (x, y, z), iron, col, segs=12)
     for side in (-1, 1):
         for i in range(18):
             y = 25.5 + i * 0.8
@@ -3037,22 +3190,77 @@ def build_medieval_town():
             tree(n, side * rng.uniform(13.0, 24.0), -2.0 + i * 3.4, rng.uniform(1.1, 1.7)); n += 1
         for i in range(24):
             r = rng.uniform(0.22, 0.48)
-            ball(f"shrub_{side}_{i}", r, (side * rng.uniform(3.7, 5.0), -3.0 + i * 1.25, r * 0.6),
-                 leaves[i % 3], 0.8)
-        for i in range(30):
-            ball(f"tuft_{side}_{i}", 0.09, (side * rng.uniform(3.3, 5.3), rng.uniform(-4.0, 24.0), 0.08),
-                 blooms[i % 3] if i % 3 == 0 else leaves[i % 3])
+            foliage(f"shrub_{side}_{i}", r, (side * rng.uniform(3.7, 5.0), -3.0 + i * 1.25, r * 0.6), i % 3, 0.8)
+        for i in range(150):  # grass, with a flower here and there
+            x, y = side * rng.uniform(3.2, 5.6), rng.uniform(-5.0, 26.0)
+            _instance(f"md_tuft_{side}_{i}", blades[i % 3], col, (x, y, 0.0), (0.17, 0.17, rng.uniform(0.18, 0.32)))
+            if i % 7 == 0:
+                ball(f"wild_{side}_{i}", 0.06, (x, y, 0.27), blooms[i % 3])
     for x, y, k in ((-4.7, 8.0, 0.9), (4.7, 9.0, 1.0), (-4.7, 16.2, 1.0), (4.7, 17.0, 0.9), (4.8, 1.5, 0.8)):
         tree(n, x, y, k); n += 1
     for i in range(30):
         tree(n, -34.0 + i * 2.35, 43.0 + rng.uniform(-1.5, 2.5), rng.uniform(1.3, 2.0)); n += 1
 
+    # market stall, handcart and lanterns along the street
+    cloth = mat("cloth", "#B8402F")
+    for dy in (-1.1, 1.1):
+        for dx in (-0.6, 0.6):
+            box(f"stall_post_{dx}_{dy}", (0.1, 0.1, 2.3), (4.7 + dx, 11.0 + dy, 1.15), beam)
+    for i in range(8):  # striped awning
+        box(f"awning_{i}", (1.7, 0.32, 0.07), (4.6, 9.88 + i * 0.32, 2.35), cloth if i % 2 else trim,
+            rot=(0.0, -0.22, 0.0))
+    box("stall_table", (1.1, 2.3, 0.12), (4.6, 11.0, 0.95), wood)
+    for i in range(36):
+        ball(f"produce_{i}", 0.11, (4.25 + (i % 4) * 0.22, 10.15 + (i // 4) * 0.21, 1.1),
+             (blooms[0], blooms[1], leaves[0])[(i // 12) % 3])
+    box("cart_bed", (1.2, 1.9, 0.12), (-4.5, 5.9, 0.75), wood)
+    for sg in (-1, 1):
+        box(f"cart_side_{sg}", (0.08, 1.9, 0.4), (-4.5 + sg * 0.58, 5.9, 1.0), wood)
+        wx = -4.5 + sg * 0.72
+        create_cylinder(f"md_wheel_{sg}", 0.52, 0.1, (wx, 5.9, 0.52), beam, col, segs=16,
+                        rotation=(0.0, math.pi / 2, 0.0))
+        create_cylinder(f"md_hub_{sg}", 0.13, 0.16, (wx, 5.9, 0.52), iron, col, segs=10,
+                        rotation=(0.0, math.pi / 2, 0.0))
+        box(f"shaft_{sg}", (0.08, 1.2, 0.08), (-4.5 + sg * 0.4, 4.5, 0.6), beam, rot=(-0.22, 0.0, 0.0))
+    for i in range(7):
+        ball(f"sack_{i}", 0.27, (-4.75 + (i % 2) * 0.48, 5.3 + i * 0.2, 1.08), straw, 0.75)
+    for i, y in enumerate((2.4, 9.6, 17.4, 24.5)):
+        for side in (-1, 1):
+            x = side * 3.75
+            box(f"lamp_post_{i}_{side}", (0.13, 0.13, 2.7), (x, y, 1.35), beam)
+            box(f"lamp_arm_{i}_{side}", (0.5, 0.08, 0.08), (x - side * 0.2, y, 2.65), beam)
+            box(f"lantern_{i}_{side}", (0.24, 0.24, 0.32), (x - side * 0.42, y, 2.4), glass)
+            box(f"lantern_cap_{i}_{side}", (0.34, 0.34, 0.08), (x - side * 0.42, y, 2.6), iron)
+
+    # mountains beyond the castle
+    rock, snow = mat("mountain", "#6F82A0", 0.95), mat("snow", "#E8EEF6", 0.9)
+    for i, (x, h) in enumerate(((-30.0, 17.0), (-17.0, 12.0), (-2.0, 15.0), (19.0, 19.0), (34.0, 13.0))):
+        _prism(f"md_mount_{i}", h * 1.8, 0.6, h, (x, 50.0 + i * 0.12, 0.0), rock, col)
+        _prism(f"md_cap_{i}", h * 0.504, 0.6, h * 0.28, (x, 49.9 + i * 0.12, h * 0.72), snow, col)
+
+    # chimney smoke and birds (moved every frame by animate_village)
+    smoke = mat("smoke", "#C9CCD4", 1.0)
+    for c, (side, y) in enumerate(((-1, 4.0), (1, 5.0), (-1, 12.0), (1, 13.0))):
+        for j in range(14):  # many overlapping puffs read as one plume
+            ball(f"smoke_{c}_{j}", 0.34, (side * 8.8, y, 5.5), smoke, 0.85)
+            col.objects[f"md_smoke_{c}_{j}"]["home"] = (side * 8.8, y, 5.4, j / 14.0)
+    ink = mat("bird", "#2E2A28", 0.9)
+    for i in range(6):
+        wing = _mesh_bird(f"md_bird_{i}", ink)
+        obj = link_obj(bpy.data.objects.new(f"md_bird_{i}", wing), col)
+        obj["home"] = (-7.0 + i * 1.3, 30.0 + (i % 3) * 2.0, 9.0 + (i % 2) * 0.9, i * 0.7)
+
     sky = make_mat("md_sky", "#8FD3FF", roughness=0.9)
     box("sky", (500.0, 0.6, 500.0), (0.0, 52.0, 15.0), sky, bevel=0.0)
-    col.objects["md_sky"].visible_shadow = False
+    # Huge slabs casting shadows leave diagonal bands across the frame.
+    for slab in ("md_sky", "md_ground", "md_road"):
+        col.objects[slab].visible_shadow = False
     cloud = mat("cloud", "#FFFFFF", 0.95)
     for i, (x, z, w) in enumerate(((-16.0, 17.0, 7.0), (-3.0, 21.0, 9.0), (12.0, 16.0, 6.0), (22.0, 23.0, 8.0))):
-        create_sphere(f"md_cloud_{i}", w * 0.5, (x, 50.8, z), cloud, col, scale=(1.0, 0.16, 0.40), segs=12, rings=8)
+        for j, (dx, dz, r) in enumerate(((0.0, 0.05, 0.30), (-0.27, -0.03, 0.21), (0.27, -0.02, 0.23),
+                                          (-0.46, -0.07, 0.13), (0.47, -0.08, 0.14), (0.1, 0.16, 0.2))):
+            create_sphere(f"md_cloud_{i}_{j}", w * r, (x + w * dx, 50.8 - j * 0.03, z + w * dz), cloud, col,
+                          scale=(1.0, 0.16, 0.72), segs=16, rings=10)
     return col
 
 
@@ -3071,25 +3279,84 @@ def build_cottage():
         create_box(f"ct_{n}", size, at, m, col, bevel=0.03)
 
     back = 11.0 * 0.30 + 5.5 - 0.2
-    for x in (-4.3, -1.5, 1.5, 4.3):
+    quilt = make_mat("ct_quilt", "#7D3C45", roughness=0.8)
+    linen = make_mat("ct_linen", "#F4F1EA", roughness=0.8)
+    straw = make_mat("ct_straw", "#D9B35B", roughness=0.8)
+    for x in (-4.3, -1.6, 1.6, 4.3):
         box(f"post_{x}", (0.22, 0.12, 5.3), (x, back, 2.65), beam)
     for y in (1.0, 4.0, 7.0):
         box(f"rafter_{y}", (9.0, 0.24, 0.2), (0.0, y, 5.2), beam)
-    box("hearth", (2.4, 0.5, 2.0), (0.0, back - 0.2, 1.0), stone)
-    box("fire", (1.2, 0.1, 0.8), (0.0, back - 0.48, 0.55), fire)
-    for x in (-3.0, 3.0):
-        box(f"window_{x}", (1.4, 0.1, 1.1), (x, back - 0.05, 2.0), glass)
-        box(f"sill_{x}", (1.6, 0.3, 0.12), (x, back - 0.15, 1.4), beam)
-        create_cylinder(f"ct_pot_{x}", 0.22, 0.4, (x, back - 0.3, 1.66), clay, col, segs=10)
-        create_sphere(f"ct_plant_{x}", 0.3, (x, back - 0.3, 2.05), leaf, col, segs=10, rings=6)
-    box("table", (1.8, 1.1, 0.12), (-2.8, 4.0, 0.9), plank)
-    for x in (-3.55, -2.05):
-        box(f"table_leg_{x}", (0.14, 0.9, 0.85), (x, 4.0, 0.43), beam)
-    box("bed", (1.5, 2.4, 0.5), (3.4, 5.6, 0.35), make_mat("ct_quilt", "#7D3C45", roughness=0.8))
-    box("pillow", (1.2, 0.5, 0.2), (3.4, 6.5, 0.7), make_mat("ct_linen", "#F4F1EA", roughness=0.8))
-    for z in (1.4, 2.1):
-        box(f"shelf_{z}", (0.35, 2.2, 0.1), (-4.2, 5.5, z), beam)
+    box("midrail", (9.0, 0.12, 0.18), (0.0, back - 0.02, 3.2), beam)
+
+    # stone fireplace: separate blocks, a dark opening, logs and flames
+    y = back - 0.35
+    stones = [stone, make_mat("ct_stone2", "#77736C", roughness=0.8), make_mat("ct_stone3", "#9C988F", roughness=0.8)]
+    for row in range(6):
+        for k in range(5):
+            x = -1.12 + k * 0.56 + (0.14 if row % 2 else -0.14)
+            if row < 4 and abs(x) < 0.75:
+                continue
+            box(f"brick_{row}_{k}", (0.52, 0.5, 0.3), (x, y, 0.17 + row * 0.33), stones[(row * 2 + k) % 3])
+    box("soot", (1.6, 0.08, 1.35), (0.0, back - 0.14, 0.68), make_mat("ct_soot", "#1E1612", roughness=0.9))
+    box("mantel", (3.0, 0.7, 0.18), (0.0, y - 0.05, 2.08), beam)
+    box("flue", (1.5, 0.4, 3.2), (0.0, back - 0.22, 3.75), stones[1])
+    for i, (x, z, ang) in enumerate(((0.0, 0.14, 0.0), (-0.1, 0.3, 0.25), (0.12, 0.3, -0.25))):
+        create_cylinder(f"ct_log_{i}", 0.11, 1.1, (x, y - 0.1, z), beam, col, segs=8,
+                        rotation=(0.0, math.pi / 2 + ang, 0.0))
+    for i, (x, h) in enumerate(((-0.28, 0.5), (0.0, 0.8), (0.27, 0.6), (-0.1, 0.45), (0.13, 0.4))):
+        create_cylinder(f"ct_flame_{i}", 0.15, h, (x, y - 0.14 - 0.02 * i, 0.35 + h / 2), fire, col, segs=8,
+                        radius_top=0.0)
+
+    for x in (-2.95, 2.95):  # windows with frames and curtains
+        box(f"window_{x}", (1.5, 0.08, 1.3), (x, back - 0.06, 2.3), glass)
+        for tag, size, dx, dz in (("t", (1.7, 0.16, 0.12), 0, 0.7), ("b", (1.8, 0.34, 0.12), 0, -0.7),
+                                  ("l", (0.12, 0.16, 1.45), -0.78, 0), ("r", (0.12, 0.16, 1.45), 0.78, 0),
+                                  ("v", (0.07, 0.1, 1.3), 0, 0), ("h", (1.5, 0.1, 0.07), 0, 0)):
+            box(f"wf_{x}_{tag}", size, (x + dx, back - 0.14, 2.3 + dz), beam)
+        for sg in (-1, 1):
+            box(f"curtain_{x}_{sg}", (0.35, 0.1, 1.55), (x + sg * 0.95, back - 0.22, 2.25), quilt)
+        create_cylinder(f"ct_pot_{x}", 0.18, 0.3, (x + 0.35, back - 0.28, 1.8), clay, col, segs=10)
+        create_sphere(f"ct_plant_{x}", 0.25, (x + 0.35, back - 0.28, 2.1), leaf, col, segs=10, rings=6)
+
+    # dining table with chairs, mugs and bread (left), bed (right)
+    box("table", (1.7, 1.1, 0.12), (-2.3, 6.2, 0.95), plank)
+    for x in (-3.0, -1.6):
+        for yy in (5.8, 6.6):
+            box(f"table_leg_{x}_{yy}", (0.13, 0.13, 0.9), (x, yy, 0.45), beam)
+    for i, x in enumerate((-3.5, -1.1)):
+        box(f"chair_seat_{i}", (0.6, 0.6, 0.1), (x, 6.2, 0.6), plank)
+        box(f"chair_back_{i}", (0.1, 0.6, 0.9), (x + (-0.27 if i == 0 else 0.27), 6.2, 1.1), plank)
+        box(f"chair_legs_{i}", (0.45, 0.45, 0.55), (x, 6.2, 0.28), beam)
+    for i, x in enumerate((-2.75, -1.85)):
+        create_cylinder(f"ct_mug_{i}", 0.11, 0.24, (x, 6.0, 1.13), clay, col, segs=10)
+    create_sphere("ct_bread", 0.24, (-2.3, 6.3, 1.1), straw, col, scale=(1.4, 0.9, 0.7), segs=10, rings=6)
+    box("bed_frame", (1.8, 2.5, 0.4), (2.9, 6.3, 0.25), beam)
+    box("bed", (1.65, 2.3, 0.35), (2.9, 6.2, 0.62), linen)
+    box("quilt", (1.72, 1.55, 0.12), (2.9, 5.85, 0.84), quilt)
+    box("pillow", (1.2, 0.5, 0.22), (2.9, 7.05, 0.9), linen)
+    box("headboard", (1.85, 0.16, 1.4), (2.9, 7.6, 0.7), plank)
+    box("rug", (3.4, 2.2, 0.04), (0.0, 4.2, 0.03), quilt)
+    for z in (2.9, 3.7):
+        box(f"shelf_{z}", (0.35, 2.2, 0.1), (-4.25, 5.5, z), beam)
+        for j in range(4):
+            create_cylinder(f"ct_jar_{z}_{j}", 0.14, 0.36, (-4.22, 4.7 + j * 0.52, z + 0.23), clay, col, segs=10)
     return col
+
+
+def merge_static(col) -> int:
+    """Join the town's 2,000 fixed pieces into a few meshes so each frame draws faster."""
+    parts = [o for o in col.objects
+             if o.type == "MESH" and o.parent is None and not o.hide_render
+             and not o.name.startswith(("md_sky", "md_smoke_", "md_bird_"))]
+    if len(parts) < 2:
+        return 0
+    for obj in parts:
+        if obj.data.users > 1:  # shared leaf and grass meshes
+            obj.data = obj.data.copy()
+    with bpy.context.temp_override(active_object=parts[0], selected_objects=parts,
+                                   selected_editable_objects=parts):
+        bpy.ops.object.join()
+    return len(parts)
 
 
 def animate_doors(col, positions):
@@ -3679,15 +3946,17 @@ def _apply_dof(cam_data, preset: str, cpos, ctgt, cinematic: bool = False):
         return
     tight = str(preset or "").lower().strip() in (
         "closeup_face", "over_shoulder", "reaction", "reaction_shot", "montage_snap", "dutch_twist",
+        "medium", "medium_dialogue", "low_hero",
     )
     try:
-        if not (cinematic and tight):
+        bpy.context.scene.display.shading.use_dof = tight  # soft background in the fast renderer too
+        if not tight:
             dof.use_dof = False
             return
         dof.use_dof = True
         dist = math.sqrt(sum((a - b) ** 2 for a, b in zip(cpos, ctgt)))
         dof.focus_distance = max(0.5, dist)
-        dof.aperture_fstop = 2.2
+        dof.aperture_fstop = 0.5
         if hasattr(dof, "aperture_blades"):
             dof.aperture_blades = 6
     except Exception:
@@ -4158,6 +4427,11 @@ def main():
                 log(f"Town detail: {town_realism.apply(room_cols[rk])} surfaces textured")
             except Exception as exc:  # never let set dressing stop a render
                 log(f"WARN: town detail skipped: {exc}")
+        if rk == "medieval_town":
+            try:
+                log(f"Town: merged {merge_static(room_cols[rk])} static pieces")
+            except Exception as exc:
+                log(f"WARN: merge skipped: {exc}")
         if props_enabled:
             import_background_props(
                 rk,
@@ -4187,6 +4461,8 @@ def main():
                 set_collection_visible(char_rigs[key]["col"], False)
 
     render_fps = safe_int(args.fps if args.fps is not None else manifest.get("render_fps", 12), 12, 1, 120)
+    for rig in char_rigs.values():
+        add_ground_shadow(rig)
     log(f"Rendering {len(shots)} shots at {render_fps} fps (textures={_USE_TEXTURES})...")
 
     active_room = None
@@ -4331,9 +4607,14 @@ def main():
                 # Frame the people staying put, so a passing neighbour can't drag the camera.
                 still = [f for f, a in zip(faces, active_rigs) if a[3] == a[5]] or faces
                 group_pt = tuple(sum(v) / len(still) for v in zip(*still))
+                # A vertical frame is narrow: if the group is spread wide, stay on the lead.
+                if scene.render.resolution_y > scene.render.resolution_x and (
+                        max(f[0] for f in still) - min(f[0] for f in still) > 3.8):
+                    group_pt = focus_pt
                 focus_pt = faces[spk_i or 0]
             animate_set(room_cols[rk], s_idx * 3.0 + t)
             animate_doors(room_cols[rk], now)
+            animate_village(room_cols[rk], s_idx * 3.0 + t)
 
             for i, (c_idx, rig, m, start, rot_z, end) in enumerate(active_rigs):
                 pos = now[i]
@@ -4379,7 +4660,17 @@ def main():
                     turn = clamp(wrap_deg(heading_deg(pos, now[spk_i]) - rot_z), -35.0, 35.0)
                     rig["head"].rotation_euler.z += math.radians(turn)
 
-            cpos, ctgt, clens, croll = get_camera_pose(cam_preset, u, focus_pt, group_pt, rk)
+            # Long lines get a second angle halfway through, like an edited scene.
+            shot_cam, cam_u = cam_preset, u
+            punch = {"medium_dialogue": "closeup_face", "closeup_face": "medium_dialogue",
+                     "low_hero": "closeup_face", "title_wide": "medium_dialogue",
+                     "establishing": "medium_dialogue"}.get(cam_preset)
+            if cam_preset == "wide_push" and rk == "cottage" and all(a[3] == a[5] for a in active_rigs):
+                punch = "medium_dialogue"
+            if punch and n_frames / render_fps > 2.6:
+                shot_cam = punch if u >= 0.5 else cam_preset
+                cam_u = (u * 2.0) % 1.0 if u < 1.0 else 1.0
+            cpos, ctgt, clens, croll = get_camera_pose(shot_cam, cam_u, focus_pt, group_pt, rk)
             if camera_float:
                 # Gentle handheld float: keeps the frame breathing even when the
                 # preset's own move has eased to a stop at u = 0 or u = 1.
@@ -4391,9 +4682,14 @@ def main():
                 )
                 croll = croll + 0.18 * math.sin(2.0 * math.pi * 0.55 * u + ph)
             cam_data.lens = clamp(safe_float(clens, 28.0), 10.0, 200.0)
-            _apply_dof(cam_data, cam_preset, cpos, ctgt, cinematic=cinematic_mode)
+            _apply_dof(cam_data, shot_cam, cpos, ctgt, cinematic=cinematic_mode)
             point_camera_at(cam_obj, cpos, ctgt, roll_deg=croll)
 
+            # Workbench's cast shadows streak diagonally across the open village sky.
+            if is_wb and rk == "medieval_town":
+                scene.display.shading.show_shadows = False
+            elif is_wb and not fast_mode:
+                scene.display.shading.show_shadows = True
             out_path = frames_dir / f"{f_idx + 1:04d}{out_ext}"
             if film_shot:
                 film.lens(cam_data, cpos, ctgt)
