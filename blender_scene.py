@@ -4151,6 +4151,13 @@ def main():
             n_t = bind_cc0_textures(room_cols[rk])
             if n_t:
                 log(f"CC0 textures bound in {rk}: {n_t} materials")
+        if rk == "medieval_town" and _USE_TEXTURES:
+            try:
+                sys.path.insert(0, str(Path(__file__).resolve().parent))
+                import town_realism
+                log(f"Town detail: {town_realism.apply(room_cols[rk])} surfaces textured")
+            except Exception as exc:  # never let set dressing stop a render
+                log(f"WARN: town detail skipped: {exc}")
         if props_enabled:
             import_background_props(
                 rk,
@@ -4183,6 +4190,12 @@ def main():
     log(f"Rendering {len(shots)} shots at {render_fps} fps (textures={_USE_TEXTURES})...")
 
     active_room = None
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import film_look as film
+    except Exception as exc:  # film look is optional
+        log(f"WARN: film look unavailable: {exc}")
+        film = None
     total_frames = 0
     prev_acts: dict = {}
 
@@ -4208,7 +4221,15 @@ def main():
             active_room = rk
 
         mood = str(sh.get("mood") or "storm").lower().strip()
-        apply_mood(scene, lights, mood, is_wb)
+        film_shot = film is not None and film.wanted() and rk == "medieval_town"
+        if film_shot:
+            film.enter(scene)
+            apply_mood(scene, lights, mood, False)
+            film.light(scene, lights)
+        else:
+            if film is not None:
+                film.leave(scene)
+            apply_mood(scene, lights, mood, is_wb)
 
         for rig in char_rigs.values():
             set_collection_visible(rig["col"], False)
@@ -4374,16 +4395,23 @@ def main():
             point_camera_at(cam_obj, cpos, ctgt, roll_deg=croll)
 
             out_path = frames_dir / f"{f_idx + 1:04d}{out_ext}"
-            is_wb = _render_frame_with_fallback(
-                scene,
-                lights,
-                mood,
-                is_wb,
-                scale_pct,
-                out_path,
-                fast_mode=fast_mode,
-                aa_override=aa_override,
-            )
+            if film_shot:
+                film.lens(cam_data, cpos, ctgt)
+                if not film.render(scene, out_path):
+                    film.leave(scene)
+                    apply_mood(scene, lights, mood, is_wb)
+                    film_shot = False
+            if not film_shot:
+                is_wb = _render_frame_with_fallback(
+                    scene,
+                    lights,
+                    mood,
+                    is_wb,
+                    scale_pct,
+                    out_path,
+                    fast_mode=fast_mode,
+                    aa_override=aa_override,
+                )
             if not out_path.exists() or out_path.stat().st_size == 0:
                 raise RuntimeError(f"Blender finished frame {out_path} but file is missing or empty.")
             shot_frames += 1
