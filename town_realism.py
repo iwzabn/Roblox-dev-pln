@@ -241,7 +241,7 @@ def apply(col) -> int:
         if obj.type != "MESH" or not obj.data.materials or obj.data.materials[0] is None:
             continue
         if obj.name.startswith(("md_cobble_", "md_cloud_")):       # replaced by textures
-            obj.hide_render = obj.hide_viewport = True
+            bpy.data.objects.remove(obj)  # hiding is undone when the room is shown
             continue
         name = obj.data.materials[0].name
         if name.startswith("md_sky"):

@@ -3240,6 +3240,7 @@ def build_medieval_town():
 
     # chimney smoke and birds (moved every frame by animate_village)
     smoke = mat("smoke", "#C9CCD4", 1.0)
+    smoke.diffuse_color = (*smoke.diffuse_color[:3], 0.22)  # see-through, so puffs blend into a plume
     for c, (side, y) in enumerate(((-1, 4.0), (1, 5.0), (-1, 12.0), (1, 13.0))):
         for j in range(14):  # many overlapping puffs read as one plume
             ball(f"smoke_{c}_{j}", 0.34, (side * 8.8, y, 5.5), smoke, 0.85)
