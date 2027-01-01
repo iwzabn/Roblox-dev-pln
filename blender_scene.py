@@ -1129,16 +1129,18 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
             create_sphere(f"{name}_orb", 0.14, (0.72, -0.08, 1.78), m_emblem, col, segs=14, rings=10, parent=body)
 
     # Arms (shoulder pivot on body)
-    arms = {}
+    arms, elbows = {}, {}
     for side, sx in (("L", -0.49), ("R", 0.49)):
         arm_p = create_empty(f"{name}_arm_{side}", (sx, 0.0, 0.68), col=col, parent=body)
-        create_box(f"{name}_armbox_{side}", (0.25, 0.26, 0.62), (0.0, 0.0, 0.0), m_sleeve, col, bevel=0.04, pivot_offset=(0.0, 0.0, -0.25), parent=arm_p)
+        create_box(f"{name}_armbox_{side}", (0.25, 0.26, 0.33), (0.0, 0.0, -0.095), m_sleeve, col, bevel=0.04, parent=arm_p)
+        elbow = create_empty(f"{name}_elbow_{side}", (0.0, 0.0, -0.25), col=col, parent=arm_p)
+        # Zane's forearms are bare skin below a short black sleeve, like the reference
+        create_box(f"{name}_forearm_{side}", (0.245, 0.255, 0.33), (0.0, 0.0, -0.155),
+                   m_skin if base_def.get("cuff") else m_sleeve, col, bevel=0.04, parent=elbow)
         create_box(f"{name}_cuff_{side}", (0.265, 0.275, 0.085), (0.0, 0.0, -0.285), m_accent, col,
-                   bevel=0.025, bevel_segs=2, pivot_offset=(0.0, 0.0, -0.25), parent=arm_p)
-        create_box(f"{name}_hand_{side}", (0.21, 0.21, 0.18), (0.0, 0.0, -0.63), m_skin, col, bevel=0.04, parent=arm_p)
-        if base_def.get("cuff"):
-            # Zane's forearms are bare skin below a short black sleeve, like the reference
-            create_box(f"{name}_forearm_{side}", (0.25, 0.26, 0.30), (0.0, 0.0, -0.40), m_skin, col, bevel=0.04, parent=arm_p)
+                   bevel=0.025, bevel_segs=2, parent=elbow)
+        create_box(f"{name}_hand_{side}", (0.21, 0.21, 0.18), (0.0, 0.0, -0.38), m_skin, col, bevel=0.04, parent=elbow)
+        elbows[side] = elbow
         arms[side] = arm_p
 
     # Legs (hip pivot on root at z=0.88, with true knee pivots!)
@@ -1363,7 +1365,7 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
             )
 
     if classic:
-        _classic_proportions(name, col, body, head_p, arms, legs)
+        _classic_proportions(name, col, body, head_p, arms, legs, elbows)
 
     return {
         "name": name,
@@ -1373,6 +1375,7 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
         "body": body,
         "head": head_p,
         "arms": arms,
+        "elbows": elbows,
         "legs": legs,
         "knees": knees,
         "eye_parts": eye_parts,
@@ -1393,7 +1396,7 @@ def build_character_rig(name: str, char_id: str, variant: str = ""):
     }
 
 
-def _classic_proportions(name, col, body, head_p, arms, legs):
+def _classic_proportions(name, col, body, head_p, arms, legs, elbows):
     """Reshape the rig to blocky Roblox proportions: smaller head, wide square
     torso, thick arms and legs, no visible neck."""
     head_p.scale = (0.82, 0.82, 0.82)
@@ -1407,7 +1410,7 @@ def _classic_proportions(name, col, body, head_p, arms, legs):
     for obj in list(col.objects):
         if obj.parent == body and obj not in keep:
             widen(obj, 1.15, 1.08)
-        elif obj.parent in arms.values():
+        elif obj.parent in elbows.values() or (obj.parent in arms.values() and obj not in elbows.values()):
             widen(obj, 1.36, 1.25)
     for side, sx in (("L", -1.0), ("R", 1.0)):
         arms[side].location = (sx * 0.57, 0.0, 0.68)
@@ -1446,6 +1449,39 @@ GESTURE_SECONDS = 0.3
 def heading_deg(src, dst) -> float:
     """rot_z that turns a character (front = -Y) from src toward dst."""
     return math.degrees(math.atan2(dst[0] - src[0], -(dst[1] - src[1])))
+
+
+def fit_under_ceiling(rig, room_col, floating: bool) -> float:
+    """Shrink factor (<= 1) that keeps a posed character below the room's ceiling."""
+    bpy.context.view_layer.update()
+    root = rig["root"]
+    base_z = root.matrix_world.translation.z
+    x, y = root.matrix_world.translation.x, root.matrix_world.translation.y
+    top = max((o.matrix_world @ Vector(c)).z
+              for o in rig["col"].objects if o.type == "MESH" for c in o.bound_box)
+    factor = 1.0
+    for ceil in room_col.objects:
+        if not ceil.name.endswith("_ceil"):
+            continue
+        loc, dim = ceil.matrix_world.translation, ceil.dimensions
+        if abs(x - loc.x) > dim.x / 2 or abs(y - loc.y) > dim.y / 2:
+            continue  # standing outside the room, e.g. a giant beyond the window
+        limit = loc.z - dim.z / 2 - 0.1 - (0.25 if floating else 0.0)
+        if top > limit > base_z:
+            factor = min(factor, (limit - base_z) / (top - base_z))
+    return factor
+
+
+def smooth_joints(rig, memory: dict, blend: float):
+    """Ease joints toward this frame's pose so changes don't pop."""
+    parts = [rig["head"], rig["body"], *rig["arms"].values(), *rig["elbows"].values()]
+    for part in parts:
+        target = tuple(part.rotation_euler)
+        last = memory.get(part.name)
+        if last is not None:
+            target = tuple(a + (b - a) * blend for a, b in zip(last, target))
+            part.rotation_euler = target
+        memory[part.name] = target
 
 
 def animate_set(col, clock: float):
@@ -1489,14 +1525,16 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
 
     act = str(action or "idle").lower().strip()
     rest = (armL_e, armR_e, body_rx, head_rx)
+    elL, elR, elR_side = -0.12, -0.12, 0.0  # elbow bend (negative = forearm forward/up)
     if act == "sit":
         root_dz = -0.34
         hipL_e = (-1.45, 0.0, 0.0)
         hipR_e = (-1.45, 0.0, 0.0)
         kneeL_e = (1.42, 0.0, 0.0)
         kneeR_e = (1.42, 0.0, 0.0)
-        armL_e = (-0.65, 0.0, -0.08)
-        armR_e = (-0.65, 0.0, 0.08)
+        armL_e = (-0.35, 0.0, -0.08)
+        armR_e = (-0.35, 0.0, 0.08)
+        elL = elR = -0.8
     elif act == "talk":
         # Head and hands follow the syllable envelope instead of a fixed sine.
         mo = clamp(safe_float(mouth_open, 0.0), 0.0, 1.0)
@@ -1505,14 +1543,19 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
         head_rz = math.sin(t * 2.6) * 0.08 + 0.05 * math.sin(t * 7.3) * mo
         armR_e = (-0.55 - 0.35 * math.sin(t * 6.5) * (0.4 + energy) - 0.30 * mo, 0.0, 0.20)
         armL_e = (-0.25 + 0.18 * math.cos(t * 5.2) + 0.12 * mo, 0.0, -0.14)
+        armR_e = (armR_e[0] * 0.5, 0.0, 0.20)
+        elR = -0.85 - 0.35 * math.sin(t * 3.4 + phase)
+        elL = -0.40 - 0.20 * math.sin(t * 2.3 + phase)
     elif act == "shock":
         body_rx = 0.16
         head_rx = -0.18
-        armL_e = (-1.85, 0.0, -0.45)
-        armR_e = (-1.85, 0.0, 0.45)
+        armL_e = (-1.15, 0.0, -0.45)
+        armR_e = (-1.15, 0.0, 0.45)
+        elL = elR = -1.1
         root_dz = math.sin(min(shot_t * 9.0, math.pi)) * 0.12 if shot_t < 0.35 else 0.0
     elif act == "wave":
-        armR_e = (-2.45, 0.0, 0.35 + math.sin(t * 10.0) * 0.28)
+        armR_e = (-2.15, 0.0, 0.45)
+        elR, elR_side = -0.55, math.sin(t * 7.0) * 0.55
         armL_e = (0.05, 0.0, -0.10)
         head_ry = 0.08
     elif act == "point":
@@ -1523,11 +1566,13 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
         armR_e = (-1.62, 0.0, 0.02)
         armL_e = (-1.20, 0.0, -0.12)
         body_rx = -0.15
+        elL = -0.35
     elif act == "cheer":
         hop = abs(math.sin(t * 6.5)) * 0.16
         root_dz = hop
         armL_e = (-2.70, 0.0, -0.25)
         armR_e = (-2.70, 0.0, 0.25)
+        elL = elR = -0.25 - 0.5 * abs(math.cos(t * 6.5))
         head_rx = -0.12
     elif act == "walk":
         sw = math.sin(t * 7.2) * 0.55
@@ -1537,6 +1582,9 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
         kneeR_e = (max(0.0, sw) * 0.65, 0.0, 0.0)
         armL_e = (-sw * 0.85, 0.0, -0.08)
         armR_e = (sw * 0.85, 0.0, 0.08)
+        elL = -0.25 - max(0.0, sw) * 0.9
+        elR = -0.25 - max(0.0, -sw) * 0.9
+        body_rx = -0.06
         body_z += abs(math.sin(t * 7.2)) * 0.05
     elif act == "loom":
         body_rx = -0.12 + math.sin(t * 1.1) * 0.03
@@ -1559,6 +1607,7 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
         armR_e = tuple(mix(a, b) for a, b in zip(rest[1], armR_e))
         body_rx = mix(rest[2], body_rx)
         head_rx = mix(rest[3], head_rx)
+        elL, elR = mix(-0.12, elL), mix(-0.12, elR)
 
     # Slow weight shift on the hips with a counter-lean in the shoulders.
     hipL_e = (hipL_e[0], hipL_e[1], hipL_e[2] + weight * 0.03)
@@ -1572,6 +1621,8 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
     head.rotation_euler = (head_rx, head_ry, head_rz)
     armL.rotation_euler = armL_e
     armR.rotation_euler = armR_e
+    rig["elbows"]["L"].rotation_euler = (elL, 0.0, 0.0)
+    rig["elbows"]["R"].rotation_euler = (elR, elR_side, 0.0)
     hipL.rotation_euler = hipL_e
     hipR.rotation_euler = hipR_e
     kneeL.rotation_euler = kneeL_e
@@ -3989,6 +4040,10 @@ def main():
         cam_preset = str(sh.get("camera") or "wide_push").lower().strip()
 
         shot_frames = 0
+        memory: dict = {}
+        fits: dict = {}
+        for _, rig, *_ in active_rigs:
+            rig["root"].scale = (rig["scale"],) * 3
         for f_idx in range(n_frames):
             t = f_idx / float(render_fps)
             u = f_idx / float(max(1, n_frames - 1))
@@ -3998,10 +4053,14 @@ def main():
             wide_val = safe_float(wide_vals[f_idx], 0.5, 0.0, 1.0) if f_idx < len(wide_vals) else 0.5
 
             # Where everyone is on this frame (walkers move from slot to to_slot).
-            now = [tuple(x + (y - x) * u for x, y in zip(pos, end))
+            glide = u * u * (3.0 - 2.0 * u)  # ease in and out of a walk
+            now = [tuple(x + (y - x) * glide for x, y in zip(pos, end))
                    for _, _, _, pos, _, end in active_rigs]
             faces = [(p[0], p[1], fp[2]) for p, fp in zip(now, focus_pts)]
             spk_i = next((i for i, a in enumerate(active_rigs) if a[1]["char_id"] == speaker), None)
+            # Aim the camera at the shrunken head of anyone fitted under a ceiling.
+            faces = [(x, y, z - (1.0 - fits.get(i, 1.0)) * (z - now[i][2]))
+                     for i, (x, y, z) in enumerate(faces)]
             if faces:
                 group_pt = tuple(sum(v) / len(faces) for v in zip(*faces))
                 focus_pt = faces[spk_i or 0]
@@ -4018,7 +4077,7 @@ def main():
                 act = str(m.get("action") or "idle").lower().strip()
                 if moving:
                     act = "walk"
-                elif act == "idle" and speaks and open_val > 0.12:
+                elif act == "idle" and speaks:  # whole line, not per syllable
                     act = "talk"
                 eyes = str(m.get("eyes") or "open").lower().strip()
                 blink = blink_at(t + c_idx * 0.37, rig.get("blink_seed", 0.0)) and (not rig["is_glow"])
@@ -4037,6 +4096,10 @@ def main():
                     mouth_wide=wide_val if speaks else 0.5,
                     shot_t=10.0 if rig["name"] in held else t,
                 )
+                smooth_joints(rig, memory, 1.0 - math.exp(-1.0 / (render_fps * 0.08)))
+                if i not in fits:
+                    fits[i] = fit_under_ceiling(rig, room_cols[rk], act == "float")
+                rig["root"].scale = (rig["scale"] * fits[i],) * 3
                 # Listeners turn their heads toward whoever is talking.
                 if spk_i is not None and i != spk_i and not moving:
                     turn = clamp(wrap_deg(heading_deg(pos, now[spk_i]) - rot_z), -35.0, 35.0)

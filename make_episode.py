@@ -26,7 +26,7 @@ from typing import Literal, get_args
 
 import numpy as np
 import effects
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 # ---------- CONFIG ----------
 # Composition reference size: all overlay/UI pixel values are authored for 720p
@@ -645,6 +645,9 @@ def validate_and_normalize_story(story: dict) -> dict:
             "sfx": sfx,
             "badge": str(shot.get("badge", "")).strip()[:24],
             "title_card": title_card,
+            "flashback": bool(shot.get("flashback", False)),
+            "insert": str(shot.get("insert", "")).strip().lower(),
+            "insert_text": str(shot.get("insert_text", "")).strip()[:60],
             "flash": bool(shot.get("flash", False)),
             "shake": bool(shot.get("shake", False)),
             "music_cut": bool(shot.get("music_cut", False)),
@@ -700,6 +703,9 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
         flash: bool = False
         shake: bool = False
         music_cut: bool = False
+        flashback: bool = False
+        insert: Literal["", "note", "clock"] = ""
+        insert_text: str = ""
         text: str = Field(description="Punchy spoken line, 2-22 words.")
         cast: list[CastMember]
 
@@ -730,6 +736,7 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
             f"Write {act_name} ({act_idx}/4) for an original 'What If...' 3D animated YouTube story about: '{topic}'.\n"
             f"Goal: {act_goal}\nTarget: ~{words_per_act} words, {shots_lo}-{shots_hi} shots.\n"
             f"Last scene: {last_context or 'Opening scene'}\nRecap: {recap or 'None'}\n"
+            "Use flashback=true for backstory lines. When a line is about a written message or a time, set insert=note or clock and put the words or HH:MM in insert_text. "
             "Keep sentences short, visual, kid/teen-friendly. Vary room/camera every 1-2 shots.\n"
             "LOCKED RECURRING CAST (use these exact ids in every story, never invent new main characters): "
             "ZANE is the main character, JAKE is his best friend, MAYA is his crush, VEX is his rival and school bully. "
@@ -801,6 +808,9 @@ def generate_short_story_with_gemini(topic: str, target_seconds: float = 75.0) -
         flash: bool = False
         shake: bool = False
         music_cut: bool = False
+        flashback: bool = False
+        insert: Literal["", "note", "clock"] = ""
+        insert_text: str = ""
         text: str = Field(description="Punchy spoken line, 2-18 words.")
         cast: list[CastMember]
 
@@ -829,6 +839,7 @@ def generate_short_story_with_gemini(topic: str, target_seconds: float = 75.0) -
         "2) Escalate every 2-3 shots: a new rule, a new consequence, a bigger silhouette.\n"
         "3) One hard twist at roughly 60-70% of the runtime.\n"
         "4) End on a payoff plus a loop line that makes the last second feel like the first.\n"
+        "Use flashback=true for backstory lines. When a line is about a written message or a time, set insert=note or clock and put the words or HH:MM in insert_text. "
         "Keep every line short, visual and kid/teen-friendly. Vary room, camera and mood every 1-2 shots. "
         "Use storm/night_neon/lab_alert for tension and morning/day for the payoff.\n"
         "LOCKED RECURRING CAST (use these exact ids, never invent new main characters): "
@@ -2076,7 +2087,7 @@ def _word_chunks(text: str) -> list[str]:
     chunks, held = [], []
     for word in (text or "").split():
         held.append(word)
-        if len(word.strip(".,!?;:'\"")) > 3 or word[-1] in ".,!?;:" or len(held) == 2:
+        if word.strip(".,!?;:'\"-"):
             chunks.append(" ".join(held))
             held = []
     if held:
@@ -2111,6 +2122,50 @@ def _draw_word(overlay: Image.Image, chunk: str, keyword: str) -> None:
     words = [w.lower().strip(".,!?;:'\"") for w in chunk.split()]
     colour = CAPTION_YELLOW if keyword and keyword.lower() in words else CAPTION_WHITE
     _draw_outlined_text(d, (x, y), chunk, font, colour, stroke=10)
+
+
+INSERT_KINDS = ("note", "clock")
+
+
+def _draw_insert(overlay: Image.Image, kind: str, text: str) -> None:
+    """Close-up of a story object: a handwritten-style note, or a clock face."""
+    d = ImageDraw.Draw(overlay)
+    w, h = overlay.size
+    side = int(min(w, h) * 0.66)
+    cx, cy = w // 2, int(h * 0.42)
+    box = (cx - side // 2, cy - side // 2, cx + side // 2, cy + side // 2)
+    ink, paper = (45, 32, 28, 255), (247, 235, 205, 255)
+    if kind == "clock":
+        d.ellipse(box, fill=paper, outline=(120, 70, 35, 255), width=max(6, side // 24))
+        r = side / 2.0
+
+        def point(hour: float, k: float) -> tuple[float, float]:
+            a = math.radians(hour * 30.0)
+            return cx + math.sin(a) * r * k, cy - math.cos(a) * r * k
+
+        num = load_font(max(12, side // 13), heavy=True)
+        for n in range(1, 13):
+            d.text(point(n, 0.74), str(n), font=num, fill=ink, anchor="mm")
+        try:
+            hh, mm = (int(x) for x in (text or "6:00").split(":")[:2])
+        except ValueError:
+            hh, mm = 6, 0
+        d.line([(cx, cy), point(hh % 12 + mm / 60.0, 0.45)], fill=ink, width=max(5, side // 30))
+        d.line([(cx, cy), point(mm / 5.0, 0.62)], fill=ink, width=max(3, side // 55))
+    else:
+        d.rectangle(box, fill=paper)
+        lines = _wrap_balanced(text or "...", width=14, max_lines=4) or ["..."]
+        size = side // 7
+        while size > 12 and max(d.textlength(ln, font=load_font(size)) for ln in lines) > side * 0.85:
+            size -= 2
+        for i, ln in enumerate(lines):
+            d.text((cx, cy + (i - (len(lines) - 1) / 2.0) * size * 1.4), ln,
+                   font=load_font(size), fill=ink, anchor="mm")
+
+
+def _sepia(img: Image.Image) -> Image.Image:
+    """Warm monochrome for flashbacks and backstory."""
+    return ImageOps.colorize(img.convert("L"), black=(28, 18, 10), white=(255, 238, 205), mid=(150, 118, 82))
 
 
 def _draw_hook(overlay: Image.Image, text: str) -> None:
@@ -2333,6 +2388,13 @@ def composite_and_encode(
 
             _prefetch(rf_start, rf_count, mood)
 
+            flashback = bool(shot.get("flashback"))
+            insert_layer = None
+            if shot.get("insert") in INSERT_KINDS:
+                insert_layer = _new_overlay()
+                _draw_insert(insert_layer, shot["insert"], str(shot.get("insert_text", "")))
+                insert_layer = _fit_overlay(insert_layer, (W, H))
+
             badge_layer = None
             if badge_text:
                 badge_layer = _new_overlay()
@@ -2390,6 +2452,10 @@ def composite_and_encode(
                     img = _graded(gi0, mood)
                     if gi1 != gi0 and frac > 0.0:
                         img = Image.blend(img, _graded(gi1, mood), frac)
+                    if flashback:
+                        img = _sepia(img)
+                    if insert_layer is not None:
+                        img = img.filter(ImageFilter.GaussianBlur(8 * _UI))
                     if shake_active:
                         img = apply_shake(img, lf, local_t)
                     if flash_active:
@@ -2397,6 +2463,8 @@ def composite_and_encode(
                     rgba = img.convert("RGBA")
                     if fx:
                         rgba = _blit_overlay(rgba, effects.render(rgba.size, fx, gf / float(OUT_FPS)))
+                    if insert_layer is not None:
+                        rgba = _blit_overlay(rgba, insert_layer)
                     if badge_layer is not None:
                         rgba = _blit_overlay(rgba, badge_layer)
                     if title_card:

@@ -68,6 +68,10 @@ def all_names() -> list[str]:
     return [f"{k}.{s}.{m}.{c}" for k in KINDS for s in STRENGTHS for m in MOTIONS for c in COLOURS]
 
 
+OUTDOOR_ROOMS = {"city_street", "rooftop", "alleyway", "park"}
+WEATHER = {"rain", "snow", "leaves", "petals", "lightning"}
+
+
 def effects_for(shot: dict) -> list[str]:
     """Which effects a shot gets: FX env var, then the shot's "fx", then its mood."""
     chosen = os.getenv("FX", "").strip() or shot.get("fx")
@@ -83,6 +87,10 @@ def effects_for(shot: dict) -> list[str]:
             good.append(str(name).strip().lower())
         elif str(name).strip().lower() not in ("", "none"):
             _warn(str(name))
+    # The overlay covers the whole screen, so weather only belongs outdoors.
+    room = str(shot.get("room", "")).strip().lower()
+    if room and room not in OUTDOOR_ROOMS:
+        good = [name for name in good if parse(name)[0] not in WEATHER]
     return good
 
 

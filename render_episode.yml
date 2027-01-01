@@ -276,12 +276,14 @@ on:
           - "100"
         default: "75"
       out_res:
-        description: "720p (default, fast) or 1080p (YouTube upload; ~2x render time)"
+        description: "720p (default), 1080p, or vertical for 9:16 shorts"
         type: choice
         options:
           - "720p"
           - "1080p"
           - "1440p"
+          - "vertical"
+          - "vertical1080"
         default: "720p"
       render_fps:
         description: "auto = preset decides (long uses 8), or force 8 / 12 / 24"
