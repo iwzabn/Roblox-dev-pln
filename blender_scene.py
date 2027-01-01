@@ -2099,6 +2099,8 @@ def build_city_street():
     m_wheel = make_mat("st_wheel", "#111318", roughness=0.6)
     m_orb = make_mat("st_orb", "#FFE680", roughness=0.15, emission=4.5)
 
+    # Wide ground under the whole street so no camera sees past the pavement.
+    create_box("st_base", (160.0, 70.0, 0.2), (0.0, 16.0, -0.25), m_walk, col, bevel=0.0)
     create_box("st_road", (18.0, 62.0, 0.2), (0.0, 18.0, -0.1), m_road, col, bevel=0.01)
     for sx in (-6.6, 6.6):
         create_box(f"st_walk_{sx}", (5.2, 62.0, 0.34), (sx, 18.0, 0.06), m_walk, col, bevel=0.04)
@@ -2145,8 +2147,10 @@ def build_city_street():
     m_green = make_mat("st_green", "#35D06A", roughness=0.35, emission=1.8)
 
     # bright sky wall with a few soft clouds
-    create_box("st_skywall", (60.0, 0.6, 34.0), (0.0, 46.0, 15.0), m_sky, col, bevel=0.0)
-    create_box("st_skywall_lo", (60.0, 0.5, 9.0), (0.0, 45.6, 3.0), m_sky2, col, bevel=0.0)
+    create_box("st_skywall", (500.0, 0.6, 500.0), (0.0, 46.0, 15.0), m_sky, col, bevel=0.0)
+    # The backdrop must not throw a shadow across the whole street.
+    col.objects["st_skywall"].visible_shadow = False
+    create_box("st_skywall_lo", (500.0, 0.5, 9.0), (0.0, 45.6, 3.0), m_sky2, col, bevel=0.0)
     for i, (cx, cz, cw) in enumerate([(-14.0, 21.0, 7.0), (-2.0, 24.5, 9.0),
                                      (11.0, 20.0, 6.0), (20.0, 25.5, 8.0), (-22.0, 26.5, 7.5)]):
         create_sphere(f"st_cloud_{i}", cw * 0.5, (cx, 44.8, cz), m_cloud, col,
@@ -3875,7 +3879,7 @@ def main():
 
     cam_data = bpy.data.cameras.new("MainCam")
     cam_data.clip_start = 0.1
-    cam_data.clip_end = 150.0
+    cam_data.clip_end = 600.0
     # Portrait (9:16 shorts): keep the horizontal field of view and let the frame
     # grow vertically, so the shot is reframed instead of cropped.
     if height > width:
