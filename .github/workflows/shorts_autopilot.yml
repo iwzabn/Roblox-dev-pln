@@ -95,7 +95,7 @@ jobs:
           [ -f "$f.published" ] && exit 0
           gh release view videos >/dev/null 2>&1 || \
             gh release create videos --title "Video library" \
-              --notes "Every generated episode and short. Newest first: https://iwzabn.github.io/Roblox-dev-pln/"
+              --notes "Every generated episode and short."
           gh release upload videos "$f" --clobber || exit 1
           # "short_20270101_041500__the_one_locker.mp4" -> "the one locker"
           title=$(basename "$f" .mp4 | sed -E 's/^short_[0-9]{8}_[0-9]{6}__?//' | tr '_' ' ' | sed -E 's/ +/ /g; s/^ | $//g')

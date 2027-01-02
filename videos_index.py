@@ -11,16 +11,33 @@ import argparse
 import datetime as dt
 import html
 import json
+import os
+import re
 import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+
+
+def repo_name() -> str:
+    """owner/name of the repo this copy runs in, so a fork links to its own uploads."""
+    name = os.getenv("GITHUB_REPOSITORY", "").strip()
+    if name:
+        return name
+    try:
+        origin = subprocess.run(["git", "-C", str(ROOT), "remote", "get-url", "origin"],
+                                capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        origin = ""
+    found = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$", origin)
+    return found.group(1) if found else "lloydmwangi982/Roblox-dev-pln"
+
+
 CATALOG = ROOT / "videos" / "catalog.json"
 PAGE = ROOT / "docs" / "index.html"
-REPO = "iwzabn/Roblox-dev-pln"
+REPO = repo_name()
 TAG = "videos"
 DOWNLOAD_BASE = f"https://github.com/{REPO}/releases/download/{TAG}"
-PAGES_URL = "https://iwzabn.github.io/Roblox-dev-pln/"
 
 
 def probe(path: Path) -> tuple[float, int, int]:

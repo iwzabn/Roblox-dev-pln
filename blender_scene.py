@@ -25,6 +25,7 @@ from mathutils import Matrix, Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import camera_clear
 import stage_props
+import window_peek
 
 # ---------------------------------------------------------------------------
 # UTILITIES & VERSION-SAFE HELPERS
@@ -4954,6 +4955,7 @@ def main():
             return views[best][1:]
 
         stage_view = stage_camera() if stage else None
+        peek = window_peek.Opening(sys.modules[__name__], room_cols[rk]) if not stage and window_peek.wanted(rk, cast_entries) else None
         if rk == "medieval_town":  # the set's own well steps aside while the story's well is in shot
             for o in room_cols[rk].objects:
                 if o.name.startswith("md_cope_") or "well" in o.name:
@@ -4981,6 +4983,9 @@ def main():
 
             # Where everyone is on this frame (walkers move from slot to to_slot).
             now, spk_i, focus_pt, group_pt, lead_size = staging(u)
+            if peek:
+                spots = window_peek.layout([a[2] for a in active_rigs], [a[1]["scale"] for a in active_rigs], u)
+                now = [at for at, _ in spots]
             animate_set(room_cols[rk], s_idx * 3.0 + t)
             animate_doors(room_cols[rk], now)
             village_lit = not sh.get("dark") and (out_at is None or t < out_at)
@@ -5004,7 +5009,7 @@ def main():
             if punch and n_frames / render_fps > 2.5:
                 shot_cam = punch if u >= 0.5 else cam_preset
                 cam_u = (u * 2.0) % 1.0 if u < 1.0 else 1.0
-            if active_rigs and shot_cam not in angles and not stage:
+            if active_rigs and shot_cam not in angles and not stage and not peek:
                 second = bool(punch) and n_frames / render_fps > 2.5
                 first, last = ((0.5, 1.0) if u >= 0.5 else (0.0, 0.5)) if second else (0.0, 1.0)
                 angles[shot_cam] = clear_angle(shot_cam, first, last)
@@ -5023,7 +5028,7 @@ def main():
                 stage.place(t, shot_len, cast_rigs)
             for i, (c_idx, rig, m, start, rot_z, end) in enumerate(() if stage else active_rigs):
                 pos = now[i]
-                moving = end != start
+                moving = end != start and not peek
                 # Hidden once inside a house; appears as they step out of one.
                 to_door = str(m.get("to_slot") or "").startswith("door")
                 from_door = str(m.get("slot") or "").startswith("door")
@@ -5063,6 +5068,8 @@ def main():
                 if i not in fits:
                     fits[i] = fit_under_ceiling(rig, room_cols[rk], act == "float")
                 rig["root"].scale = (rig["scale"] * fits[i],) * 3
+                if peek:
+                    rig["root"].scale = (spots[i][1],) * 3
                 # Listeners turn their heads toward whoever is talking.
                 if spk_i is not None and i != spk_i and not moving:
                     turn = clamp(wrap_deg(heading_deg(pos, now[spk_i]) - rot_z), -35.0, 35.0)
@@ -5074,6 +5081,16 @@ def main():
                 near = 1.04 - 0.05 * ease_in_out_sine(u)  # slow push in
                 cpos, croll = tuple(q + (p - q) * near for p, q in zip(cpos, ctgt)), 0.0
                 anchor = ctgt
+            if peek:
+                cpos, ctgt, clens, croll, anchor = window_peek.CAMERA, window_peek.TARGET, window_peek.LENS, 0.0, window_peek.TARGET
+                shot_cam = "window_peek"
+                cpos = (cpos[0], cpos[1] + 0.5 * ease_in_out_sine(u), cpos[2])  # slow push in
+                if f_idx == n_frames - 1:
+                    bpy.context.view_layer.update()
+                    for _i, rig, m, *_ in active_rigs:
+                        head = rig["head"].matrix_world @ Vector((0.0, 0.0, 0.32))
+                        if not stage_props.sight(scene, cpos, head, {o.name for o in rig["col"].all_objects}):
+                            raise SystemExit(f"ERROR: shot {s_idx + 1} \"{sh.get('text')}\" cannot show {m.get('id')} at the window. Not rendering it.")
             cpos = camera_clear.turn_about(cpos, anchor, cam_yaw, cam_dist)
             ctgt = camera_clear.turn_about(ctgt, anchor, cam_yaw, cam_dist)
             turn_sky(room_cols[rk], cam_yaw, anchor)
@@ -5101,7 +5118,7 @@ def main():
                 if rk == "cottage":  # the fire in the hearth
                     lamps.append(((0.0, 7.9, 0.9), 9.0, 0.6, stage_props.WARM))
                 for a in active_rigs:
-                    if a[1]["is_glow"]:
+                    if a[1]["is_glow"] and not (peek and window_peek.drop(u) > 0.03):  # no glow through the wall
                         head = a[1]["head"].matrix_world @ Vector((0.0, -0.35, 0.33))
                         tone = (1.0, 0.16, 0.12) if glow.get("colour") == "red" else (0.3, 0.9, 1.0) if a[1]["char_id"] == "TITAN" else (0.75, 0.4, 1.0)
                         lamps.append((head, 0.5 * a[1]["scale"], 0.9, tone))
@@ -5142,6 +5159,8 @@ def main():
             (frames_dir / "lamps.json").write_text(json.dumps(lamp_log))
         for o, mat in painted:
             o.data.materials[0] = mat
+        if peek:
+            peek.close()
         if stage:
             stage.remove()
             for rig in cast_rigs.values():
