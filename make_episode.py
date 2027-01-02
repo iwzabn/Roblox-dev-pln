@@ -26,7 +26,7 @@ from typing import Literal, get_args
 
 import numpy as np
 import effects
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, ImageChops, ImageStat
 
 # ---------- CONFIG ----------
 # Composition reference size: all overlay/UI pixel values are authored for 720p
@@ -704,7 +704,7 @@ def validate_and_normalize_story(story: dict) -> dict:
             "title_card": title_card,
             "flashback": bool(shot.get("flashback", False)),
             "insert": str(shot.get("insert", "")).strip().lower(),
-            "insert_text": str(shot.get("insert_text", "")).strip()[:60],
+            "insert_text": str(shot.get("insert_text", "")).strip()[:110],
             "flash": bool(shot.get("flash", False)),
             "shake": bool(shot.get("shake", False)),
             "music_cut": bool(shot.get("music_cut", False)),
@@ -1402,6 +1402,7 @@ def mix_episode_audio(story: dict, shot_samples: list[np.ndarray], enable_music:
             "room": shot["room"],
             "mood": shot["mood"],
             "sfx": shot.get("sfx", ""),
+            "clock": shot.get("insert") == "clock",
             "music_cut": bool(shot.get("music_cut", False)),
             "start_sec": sec_cursor,
             "end_sec": sec_cursor + target_n / float(sr),
@@ -1434,6 +1435,14 @@ def mix_episode_audio(story: dict, shot_samples: list[np.ndarray], enable_music:
                 e_idx = min(mix.size, s_idx + ch.size)
                 mix[s_idx:e_idx] += ch[:e_idx - s_idx] * 0.14
         prev_room = sp["room"]
+        if sp.get("clock"):
+            ticks = [(k * 0.25, "pop", 0.22) for k in range(int(min(sp["duration"], 4.0) / 0.25))]
+            for at, kind, gain in ticks + [(CLOCK_RUN_SEC, "chime", 0.6)]:
+                a = s_idx + int(at * sr)
+                fx = make_sfx(kind, sr=sr, seed=7)
+                if a < mix.size:
+                    b = min(mix.size, a + fx.size)
+                    mix[a:b] += fx[:b - a] * gain
 
     mix = np.tanh(_normalize_peak(mix, 0.94) * 1.05) * 0.95
     _write_wav_mono(out_wav, mix, sr)
@@ -1491,6 +1500,8 @@ def write_blender_manifest(
         mouth_target = _mouth_target_for_shot(shot)
         if not mouth_target:
             openness = [0.0] * rf_count
+        if str(shot.get("insert", "")) in INSERT_KINDS:
+            rf_count = 1
         render_shots.append({
             **shot,
             "index": sp["index"],
@@ -2024,7 +2035,7 @@ def _blit_overlay(base: Image.Image, overlay: Image.Image) -> Image.Image:
 
 
 def _composite_title_card(rgba: Image.Image, title_card: str, local_t: float) -> Image.Image:
-    tl = _build_title_layers((REF_W, REF_H), title_card, ease_out_back(min(1.0, local_t / 0.28), overshoot=1.18))
+    tl = _build_title_layers(rgba.size, title_card, ease_out_back(min(1.0, local_t / 0.28), overshoot=1.18))
     if tl is None:
         return rgba
     shadow, glow, layer = tl
@@ -2185,9 +2196,29 @@ def _draw_word(overlay: Image.Image, chunk: str, keyword: str) -> None:
 
 
 INSERT_KINDS = ("note", "clock")
+CLOCK_RUN_SEC = 1.6
 
 
-def _draw_insert(overlay: Image.Image, kind: str, text: str) -> None:
+def _clock_layer(text: str, t: float) -> Image.Image:
+    """One animated clock frame: pops in, winds, then rattles as it strikes."""
+    layer = _new_overlay()
+    _draw_insert(layer, "clock", text, t)
+    grow = min(1.0, 0.6 + 0.4 * ease_out_back(min(1.0, t / 0.25)))
+    ring = max(0.0, t - CLOCK_RUN_SEC)
+    angle = 5.0 * math.sin(ring * 38.0) * math.exp(-5.0 * ring) if ring else 0.0
+    centre = (layer.width // 2, int(layer.height * 0.42))
+    if angle:
+        layer = layer.rotate(angle, center=centre, resample=Image.BICUBIC)
+    if grow < 0.999:
+        small = layer.resize((int(layer.width * grow), int(layer.height * grow)), RESAMPLE_LANCZOS)
+        layer = _new_overlay()
+        layer.paste(small, (int(centre[0] * (1 - grow)), int(centre[1] * (1 - grow))))
+    return _fit_overlay(layer, (W, H))
+
+
+
+
+def _draw_insert(overlay: Image.Image, kind: str, text: str, t: float = 99.0) -> None:
     """Close-up of a story object: a handwritten-style note, or a clock face."""
     d = ImageDraw.Draw(overlay)
     w, h = overlay.size
@@ -2210,13 +2241,20 @@ def _draw_insert(overlay: Image.Image, kind: str, text: str) -> None:
             hh, mm = (int(x) for x in (text or "6:00").split(":")[:2])
         except ValueError:
             hh, mm = 6, 0
-        d.line([(cx, cy), point(hh % 12 + mm / 60.0, 0.45)], fill=ink, width=max(5, side // 30))
-        d.line([(cx, cy), point(mm / 5.0, 0.62)], fill=ink, width=max(3, side // 55))
+        # The hands wind forward over the last hour and stop on the time.
+        left = (1.0 - min(1.0, t / CLOCK_RUN_SEC)) ** 2
+        now = (hh % 12) * 60 + mm - 60.0 * left
+        d.line([(cx, cy), point(now / 60.0, 0.45)], fill=ink, width=max(5, side // 30))
+        d.line([(cx, cy), point(now / 5.0, 0.62)], fill=ink, width=max(3, side // 55))
+        sec = math.floor(min(t, 98.0) * 4.0)  # second hand ticks four times a second
+        d.line([(cx, cy), point(sec / 5.0, 0.68)], fill=(190, 55, 40, 255), width=max(2, side // 110))
+        k = side // 36
+        d.ellipse((cx - k, cy - k, cx + k, cy + k), fill=ink)
     else:
         d.rectangle(box, fill=paper)
-        lines = _wrap_balanced(text or "...", width=14, max_lines=4) or ["..."]
-        size = side // 7
-        while size > 12 and max(d.textlength(ln, font=load_font(size)) for ln in lines) > side * 0.85:
+        lines = textwrap.wrap(text or "...", width=16) or ["..."]
+        size = min(side // 7, int(side * 0.62 / len(lines)))
+        while size > 10 and max(d.textlength(ln, font=load_font(size)) for ln in lines) > side * 0.85:
             size -= 2
         for i, ln in enumerate(lines):
             d.text((cx, cy + (i - (len(lines) - 1) / 2.0) * size * 1.4), ln,
@@ -2345,15 +2383,25 @@ def _build_title_layers(size: tuple[int, int], title_card: str, scale: float) ->
     shadow = Image.new("RGBA", size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     ds = ImageDraw.Draw(shadow)
-    font = load_font(max(32, int(round(68 * scale))), heavy=True)
-    y_cursor = size[1] // 2 - int(len(lines) * 44 * scale)
+    base = max(32, int(round(68 * min(size) / 720.0)))
+    probe = load_font(base, heavy=True)
+    # break long lines in two before making the lettering smaller
+    wrapped = []
+    for ln in lines:
+        fits = d.textlength(ln, font=probe) <= size[0] * 0.86
+        wrapped += [ln] if fits else _wrap_balanced(ln, width=max(8, len(ln) // 2 + 2), max_lines=3)
+    widest = max(d.textlength(ln, font=probe) for ln in wrapped)
+    font_px = int(min(base, base * size[0] * 0.86 / max(1.0, widest)) * min(scale, 1.08))
+    font = load_font(max(12, font_px), heavy=True)
+    step = int(font_px * 1.22)
+    y_cursor = size[1] // 2 - step * len(wrapped) // 2
     palette = [(255, 255, 255, 255), (255, 214, 64, 255), (72, 225, 255, 255)]
-    for i, ln in enumerate(lines):
+    for i, ln in enumerate(wrapped):
         bb = d.textbbox((0, 0), ln, font=font, stroke_width=6)
         x = (size[0] - (bb[2] - bb[0])) // 2
         ds.text((x + 4, y_cursor + 8), ln, font=font, fill=(0, 0, 0, 185), stroke_width=8, stroke_fill=(0, 0, 0, 150))
         d.text((x, y_cursor), ln, font=font, fill=palette[i % len(palette)], stroke_width=6, stroke_fill=(8, 12, 24, 248))
-        y_cursor += int(80 * scale)
+        y_cursor += step
     shadow = shadow.filter(ImageFilter.GaussianBlur(radius=5))
     glow = layer.filter(ImageFilter.GaussianBlur(radius=6))
     return shadow, glow, layer
@@ -2502,7 +2550,8 @@ def composite_and_encode(
                 shake_active = has_shake and int(round(12.0 * _UI * math.exp(-3.5 * local_t))) > 0
                 flash_active = has_flash and local_t < 0.22
                 title_animating = bool(title_card) and local_t < 0.28
-                is_static = not (fx or shake_active or flash_active or title_animating)
+                clock = shot.get("insert") == "clock"
+                is_static = not (fx or shake_active or flash_active or title_animating or clock)
                 word_i = _chunk_at(chunks, local_t, sp.get("speech_sec", sp["duration"])) if chunks else 0
                 static_key = (s_idx, gi0, gi1, round(frac, 4), word_i)
 
@@ -2510,7 +2559,11 @@ def composite_and_encode(
                     proc.stdin.write(last_static_bytes)
                 else:
                     img = _graded(gi0, mood)
-                    if gi1 != gi0 and frac > 0.0:
+                    if gi1 != gi0 and frac > 0.0 and ImageStat.Stat(ImageChops.difference(
+                            _graded(gi0, mood).resize((36, 64)).convert("L"),
+                            _graded(gi1, mood).resize((36, 64)).convert("L"))).mean[0] > 9.0:
+                        img = _graded(gi0 if frac < 0.5 else gi1, mood)  # too different to blend
+                    elif gi1 != gi0 and frac > 0.0:
                         img = Image.blend(img, _graded(gi1, mood), frac)
                     if flashback:
                         img = _sepia(img)
@@ -2523,7 +2576,9 @@ def composite_and_encode(
                     rgba = img.convert("RGBA")
                     if fx:
                         rgba = _blit_overlay(rgba, effects.render(rgba.size, fx, gf / float(OUT_FPS)))
-                    if insert_layer is not None:
+                    if clock:
+                        rgba = _blit_overlay(rgba, _clock_layer(str(shot.get("insert_text", "")), local_t))
+                    elif insert_layer is not None:
                         rgba = _blit_overlay(rgba, insert_layer)
                     if badge_layer is not None:
                         rgba = _blit_overlay(rgba, badge_layer)

@@ -1443,8 +1443,33 @@ def blink_at(t: float, seed: float) -> bool:
     return False
 
 
-GESTURES = frozenset({"shock", "wave", "point", "reach", "cheer"})
+GESTURES = frozenset({"shock", "wave", "point", "reach", "cheer", "talk"})
 GESTURE_SECONDS = 0.3
+
+
+def separate(points: list, radii: list, limit: float) -> list:
+    """Nudge characters apart so no two ever stand inside each other (mostly sideways, so both stay visible)."""
+    pts = [list(p) for p in points]
+    for _ in range(12):
+        moved = False
+        for i in range(len(pts)):
+            for j in range(i + 1, len(pts)):
+                need = radii[i] + radii[j]
+                dx, dy = pts[j][0] - pts[i][0], (pts[j][1] - pts[i][1]) * 1.4
+                gap = math.hypot(dx, dy)
+                if gap >= need - 0.01:
+                    continue
+                side = 1.0 if dx > 0 else -1.0 if dx < 0 else (1.0 if pts[i][0] <= 0 else -1.0)
+                ux, uy = (dx / gap, dy / gap) if abs(dx) > 0.35 else (side, 0.0)
+                push = (need - gap) / 2.0
+                for k, sign in ((i, -1.0), (j, 1.0)):
+                    x = pts[k][0] + sign * ux * push
+                    pts[k][0] = clamp(x, -max(limit, abs(points[k][0])), max(limit, abs(points[k][0])))
+                    pts[k][1] += sign * uy * push / 1.4
+                moved = True
+        if not moved:
+            break
+    return [tuple(p) for p in pts]
 
 
 def heading_deg(src, dst) -> float:
@@ -1499,7 +1524,7 @@ def animate_set(col, clock: float):
 
 def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energy, blink,
                    mouth_open: float = 0.0, mouth_wide: float = 0.5,
-                   shot_t: float = 10.0):
+                   shot_t: float = 10.0, variant: int = 0):
     root = rig["root"]
     body = rig["body"]
     head = rig["head"]
@@ -1547,6 +1572,20 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
         armR_e = (armR_e[0] * 0.5, 0.0, 0.20)
         elR = -0.85 - 0.35 * math.sin(t * 3.4 + phase)
         elL = -0.40 - 0.20 * math.sin(t * 2.3 + phase)
+        beat = math.sin(t * 5.4 + phase)
+        style = variant % 4
+        if style == 1:  # both hands open, explaining
+            armL_e = (-0.55 - 0.12 * beat, 0.0, -0.38 - 0.1 * mo)
+            armR_e = (-0.55 + 0.12 * beat, 0.0, 0.38 + 0.1 * mo)
+            elL, elR = -1.05 - 0.25 * beat, -1.05 + 0.25 * beat
+        elif style == 2:  # leaning in, hand to chest
+            armR_e, elR = (-0.35, 0.0, -0.12), -1.9 - 0.15 * beat
+            body_rx = -0.1 - 0.04 * mo
+        elif style == 3:  # punching the words out with one finger
+            armR_e, elR = (-1.0 - 0.25 * max(0.0, beat), 0.0, 0.18), -0.75 + 0.45 * max(0.0, beat)
+            armL_e, elL = (0.08, 0.0, -0.12), -0.2
+        head_rx -= 0.11 * max(0.0, math.sin(t * 3.1 + phase)) ** 3  # nod on the stress
+        head_ry = 0.06 * math.sin(t * 1.9 + phase)
     elif act == "shock":
         body_rx = 0.16
         head_rx = -0.18
@@ -1599,6 +1638,13 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
         armR_e = (-0.42, 0.0, 0.62)
         hipL_e = (0.18, 0.0, 0.0)
         hipR_e = (-0.12, 0.0, 0.0)
+
+    if act == "idle":  # listeners shift about and nod along instead of freezing
+        head_rx -= 0.13 * max(0.0, math.sin(t * 2.2 + phase * 1.7)) ** 6
+        sway = math.sin(t * 1.15 + phase)
+        armL_e = (armL_e[0] + 0.07 * sway, armL_e[1], armL_e[2])
+        armR_e = (armR_e[0] - 0.07 * sway, armR_e[1], armR_e[2])
+        elL, elR = -0.16 - 0.1 * max(0.0, sway), -0.16 - 0.1 * max(0.0, -sway)
 
     # Gestures swing up from rest (slight overshoot) instead of snapping.
     if act in GESTURES and shot_t < GESTURE_SECONDS:
@@ -4599,7 +4645,8 @@ def main():
             glide = u * u * (3.0 - 2.0 * u)  # ease in and out of a walk
             now = [tuple(x + (y - x) * glide for x, y in zip(pos, end))
                    for _, _, _, pos, _, end in active_rigs]
-            faces = [(p[0], p[1], fp[2]) for p, fp in zip(now, focus_pts)]
+            now = separate(now, [0.82 * a[1]["scale"] for a in active_rigs], 3.4)
+            faces = [(p[0], p[1], fp[2]) for p, fp in zip(now, focus_pts)]  # after separating
             spk_i = next((i for i, a in enumerate(active_rigs) if a[1]["char_id"] == speaker), None)
             # Aim the camera at the shrunken head of anyone fitted under a ceiling.
             faces = [(x, y, z - (1.0 - fits.get(i, 1.0)) * (z - now[i][2]))
@@ -4650,7 +4697,8 @@ def main():
                     rig, pos, rot_z, act, eyes, ms, t + s_idx * 0.3, en, blink,
                     mouth_open=open_val if speaks else 0.0,
                     mouth_wide=wide_val if speaks else 0.5,
-                    shot_t=10.0 if rig["name"] in held else t,
+                    shot_t=10.0 if rig["name"] in held and act != "talk" else t,
+                    variant=s_idx + c_idx,
                 )
                 smooth_joints(rig, memory, 1.0 - math.exp(-1.0 / (render_fps * 0.08)))
                 if i not in fits:

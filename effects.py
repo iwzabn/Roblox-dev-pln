@@ -91,6 +91,8 @@ def effects_for(shot: dict) -> list[str]:
     room = str(shot.get("room", "")).strip().lower()
     if room and room not in OUTDOOR_ROOMS:
         good = [name for name in good if parse(name)[0] not in WEATHER]
+    if room == "medieval_town":  # its painted sky is sunny, so no rain falls from it
+        good = [name for name in good if parse(name)[0] not in {"rain", "lightning"}]
     return good
 
 
