@@ -461,6 +461,17 @@
    "aspect": "9:16",
    "created": "2027-01-02T03:40:38Z",
    "run": "53242595338"
+  },
+  {
+   "title": "Episode 2027-01-02",
+   "file": "20270102_082229__Episode_2027_01_02.mp4",
+   "url": "https://github.com/iwzabn/Roblox-dev-pln/releases/download/videos/20270102_082229__Episode_2027_01_02.mp4",
+   "duration_s": 25.42,
+   "size_mb": 45.48,
+   "kind": "episode",
+   "aspect": "16:9",
+   "created": "2027-01-02T08:22:32Z",
+   "run": "53270495497"
   }
  ]
 }
