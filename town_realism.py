@@ -88,12 +88,32 @@ def texture(kind: str, base) -> np.ndarray:
     return img.astype(np.uint8)
 
 
-def sky_texture() -> np.ndarray:
+SKIES = {  # top, middle, horizon
+    "morning": ((108, 150, 205), (196, 208, 232), (255, 214, 190)),
+    "day": ((62, 112, 186), (140, 184, 226), (244, 208, 170)),
+    "sunset": ((70, 70, 140), (214, 118, 128), (255, 178, 90)),
+    "night": ((24, 34, 82), (52, 70, 128), (112, 124, 170)),
+}
+
+
+def set_time(col, time: str) -> None:
+    """Swap the town's sky for the time of day."""
+    import bpy
+
+    name = f"real_sky_mat_{time}"
+    mat = bpy.data.materials.get(name) or _material(
+        bpy, name, _image(bpy, f"real_sky_{time}", sky_texture(time)), extend=True)
+    for obj in col.objects:
+        if obj.name.startswith("md_sky"):
+            obj.data.materials[0] = mat
+
+
+def sky_texture(time: str = "day") -> np.ndarray:
     """Blue-to-warm gradient with layered clouds. Row 0 is the top."""
     h, w = 512, 1024
     rng = np.random.default_rng(11)
     t = np.linspace(0, 1, h, dtype=np.float32)[:, None]
-    top, mid, low = (np.array(c, np.float32) for c in ((62, 112, 186), (140, 184, 226), (244, 208, 170)))
+    top, mid, low = (np.array(c, np.float32) for c in SKIES.get(time, SKIES["day"]))
     a = np.clip(t / 0.6, 0, 1)[..., None]
     b = np.clip((t - 0.6) / 0.4, 0, 1)[..., None]
     sky = top * (1 - a) + mid * a
@@ -103,7 +123,21 @@ def sky_texture() -> np.ndarray:
     cover = cover * np.clip((t - 0.04) / 0.22, 0, 1)[..., None]   # clear top row, so the edge cannot streak
     lit = np.clip((n - np.roll(n, -14, axis=0)) * 7 + 0.5, 0, 1)[..., None]
     cloud = np.array((150, 156, 180), np.float32) * (1 - lit) + np.array((255, 244, 228), np.float32) * lit
-    return np.clip(sky * (1 - cover) + cloud * cover, 0, 255).astype(np.uint8)
+    if time == "sunset":
+        cloud = cloud * np.array((1.05, 0.72, 0.68), np.float32)
+    if time == "night":
+        cover, cloud = cover * 0.35, cloud * 0.4
+    out = sky * (1 - cover) + cloud * cover
+    if time == "night":  # stars and a full moon
+        stars = np.random.default_rng(4)
+        for y, x in zip(stars.integers(4, 420, 420), stars.integers(4, w - 4, 420)):
+            out[y:y + 2, x:x + 2] = 255
+        yy, xx = np.mgrid[0:h, 0:w]
+        # the sky is 120 m wide and 45 m tall, so a round moon is an ellipse in the texture
+        d = np.sqrt(((xx - w * 0.545) / (w / 120.0)) ** 2 + ((yy - h * 0.52) / (h / 45.0)) ** 2)
+        out += np.clip(1 - d / 5.0, 0, 1)[..., None] * 70
+        out = np.where((d < 1.7)[..., None], np.array((255, 250, 225), np.float32), out)
+    return np.clip(out, 0, 255).astype(np.uint8)
 
 
 def hazed(img: np.ndarray, amount: float) -> np.ndarray:

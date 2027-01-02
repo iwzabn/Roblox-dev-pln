@@ -3025,18 +3025,25 @@ def _mesh_bird(name, mat):
     return mesh
 
 
-def animate_village(col, clock: float):
+def animate_village(col, clock: float, time_of_day: str = "day"):
     """Drifting chimney smoke and a small flock of birds."""
     for obj in col.objects:
         home = obj.get("home")
         if home is None:
             continue
         x, y, z, phase = home
-        if obj.name.startswith("md_smoke_"):
+        if obj.name.startswith("md_flag_"):
+            obj.rotation_euler = (0.35 * math.sin(clock * 4.0 + phase), 0.18 * math.sin(clock * 2.7 + phase), 0.0)
+        elif obj.name.startswith("md_fly_"):
+            obj.location = (x + 0.5 * math.sin(clock * 0.9 + phase), y + 0.6 * math.cos(clock * 0.7 + phase),
+                            z + 0.25 * math.sin(clock * 2.1 + phase))
+            obj.scale = (0.2, 0.2, 0.2 * math.sin(clock * 14.0 + phase))
+            obj.hide_render = obj.hide_viewport = time_of_day in ("night", "sunset")
+        elif obj.name.startswith("md_smoke_"):
             age = (clock * 0.22 + phase) % 1.0
             obj.location = (x + 0.9 * age + 0.16 * math.sin(phase * 40.0), y, z + 2.6 * age)
             obj.scale = (0.5 + 1.2 * age,) * 3 if age < 0.85 else ((1.0 - age) * 10.0,) * 3
-        else:
+        elif obj.name.startswith("md_bird_"):
             obj.location = ((x + 1.6 * clock + 14.0) % 28.0 - 14.0, y, z + 0.35 * math.sin(clock * 1.3 + phase))
             obj.scale = (1.0, 1.0, math.sin(clock * 9.0 + phase * 3.0))
 
@@ -3297,6 +3304,23 @@ def build_medieval_town():
         obj = link_obj(bpy.data.objects.new(f"md_bird_{i}", wing), col)
         obj["home"] = (-7.0 + i * 1.3, 30.0 + (i % 3) * 2.0, 9.0 + (i % 2) * 0.9, i * 0.7)
 
+    flags = [mat(f"flag{i}", c) for i, c in enumerate(("#B8402F", "#F4F1EA", "#3D6FA8", "#D9A52E"))]
+    for row, y in enumerate((7.0, 15.0, 22.0)):  # bunting strung across the street
+        for i in range(17):
+            x = -4.0 + i * 0.5
+            sag = 0.55 * (1.0 - (x / 4.0) ** 2)
+            mesh = bpy.data.meshes.new(f"md_flag_{row}_{i}")
+            mesh.from_pydata([(-0.16, 0, 0), (0.16, 0, 0), (0.0, 0, -0.36)], [], [(0, 1, 2)])
+            mesh.materials.append(flags[(i + row) % 4])
+            flag = link_obj(bpy.data.objects.new(mesh.name, mesh), col)
+            flag.location = (x, y, 3.9 - sag)
+            flag["home"] = (x, y, 3.9 - sag, i * 0.6 + row)
+        box(f"rope_{row}", (8.0, 0.03, 0.03), (0.0, y, 3.62), beam, bevel=0.0)
+    for i in range(7):
+        obj = link_obj(bpy.data.objects.new(f"md_fly_{i}", _mesh_bird(f"md_fly_{i}", flags[(i * 3) % 4])), col)
+        obj.scale = (0.2, 0.2, 0.2)
+        obj["home"] = ((-1) ** i * (3.6 + (i % 3) * 0.4), 1.5 + i * 2.6, 0.9 + (i % 3) * 0.3, i * 1.3)
+
     sky = make_mat("md_sky", "#8FD3FF", roughness=0.9)
     box("sky", (500.0, 0.6, 500.0), (0.0, 52.0, 15.0), sky, bevel=0.0)
     # Huge slabs casting shadows leave diagonal bands across the frame.
@@ -3394,7 +3418,7 @@ def merge_static(col) -> int:
     """Join the town's 2,000 fixed pieces into a few meshes so each frame draws faster."""
     parts = [o for o in col.objects
              if o.type == "MESH" and o.parent is None and not o.hide_render
-             and not o.name.startswith(("md_sky", "md_smoke_", "md_bird_"))]
+             and not o.name.startswith(("md_sky", "md_smoke_", "md_bird_", "md_flag_", "md_fly_"))]
     if len(parts) < 2:
         return 0
     for obj in parts:
@@ -4662,7 +4686,15 @@ def main():
                 focus_pt = faces[spk_i or 0]
             animate_set(room_cols[rk], s_idx * 3.0 + t)
             animate_doors(room_cols[rk], now)
-            animate_village(room_cols[rk], s_idx * 3.0 + t)
+            day_time = str(sh.get("time") or "day")
+            animate_village(room_cols[rk], s_idx * 3.0 + t, day_time)
+            if rk == "medieval_town" and f_idx == 0 and _USE_TEXTURES:
+                try:
+                    import town_realism
+
+                    town_realism.set_time(room_cols[rk], day_time)
+                except Exception as exc:
+                    log(f"WARN: sky change skipped: {exc}")
 
             for i, (c_idx, rig, m, start, rot_z, end) in enumerate(active_rigs):
                 pos = now[i]

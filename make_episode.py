@@ -562,15 +562,15 @@ def village_room(room: str) -> str:
 
 def add_neighbour(cast: list[dict], shot_index: int) -> None:
     """In every third village shot a neighbour heads into or out of a house."""
-    if shot_index % 3 or len(cast) > 2 or _cast_roles is None:
+    if shot_index % 2 or len(cast) > 2 or _cast_roles is None:
         return
     roles = _cast_roles.load_cast_file().get("roles") or {}
     cid = str(roles.get("EXTRA") or "").upper()
     if cid not in VALID_CAST_IDS or any(m["id"] == cid for m in cast):
         return
-    door = ("door_left", "door_right")[(shot_index // 3) % 2]
+    door = ("door_left", "door_right")[(shot_index // 2) % 2]
     path = ("far_" + door[5:], door)
-    if (shot_index // 6) % 2:
+    if (shot_index // 4) % 2:
         path = path[::-1]
     cast.append({"id": cid, "slot": path[0], "to_slot": path[1], "action": "idle", "eyes": "happy"})
 
@@ -598,6 +598,156 @@ def direct_cameras(shots: list[dict]) -> None:
                      "over_shoulder" if len(cast) > 1 else "medium_dialogue")
             camera, turn = cycle[turn % 4], turn + 1
         shot["camera"], last_room = camera, room
+
+
+TIME_WORDS = {
+    "night": r"\b(night|nights|tonight|midnight|moon|moonlight|bedtime|after dark)\b",
+    "sunset": r"\b(evening|dusk|sunset|twilight|nightfall)\b",
+    "morning": r"\b(morning|dawn|sunrise|daybreak|woke)\b",
+    "day": r"\b(noon|midday|afternoon|lunch)\b",
+}
+# colour multiplied over each finished frame
+TIME_TINT = {"morning": (1.05, 1.0, 0.93), "day": (1.0, 1.0, 1.0),
+             "sunset": (1.08, 0.85, 0.70), "night": (0.46, 0.55, 0.84)}
+TIME_FX = {"morning": [], "day": ["leaves.light.breeze"], "sunset": ["leaves.light.breeze", "dust.light"],
+           "night": ["fireflies.medium"]}
+
+
+def set_time_of_day(shots: list[dict]) -> None:
+    """The light follows the story: evening lines look like evening until the story moves on."""
+    found = []
+    for shot in shots:
+        text = str(shot.get("text", "")).lower()
+        hits = [(m.start(), name) for name, pat in TIME_WORDS.items() for m in re.finditer(pat, text)]
+        found.append(max(hits)[1] if hits else "")
+    now = "day"
+    for i, (shot, said) in enumerate(zip(shots, found)):
+        if not any(found):  # nothing said about time: let the day wear on by itself
+            said = "sunset" if i >= len(shots) * 0.66 else "day"
+        now = said or now
+        if shot["room"] not in ("medieval_town", "cottage"):
+            continue
+        shot["time"], shot["mood"] = now, "day"
+        shot["fx"] = TIME_FX[now] if shot["room"] == "medieval_town" else []
+
+
+def apply_time(img: Image.Image, before: str, now: str, k: float) -> Image.Image:
+    """Tint a frame for its time of day, fading over from the previous one."""
+    a, b = TIME_TINT.get(before or now, (1, 1, 1)), TIME_TINT.get(now, (1, 1, 1))
+    tint = [x + (y - x) * k for x, y in zip(a, b)]
+    if max(abs(c - 1.0) for c in tint) < 0.01:
+        return img
+    rgb = np.asarray(img.convert("RGB"), np.float32)
+    out = rgb * np.array(tint, np.float32)
+    dark = max(0.0, min(1.0, (1.0 - tint[0]) * 1.8))
+    if dark > 0:  # lanterns, windows and fires stay lit after dark
+        r, g, bl = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+        lit = ((r > 236) & (g > 194) & (bl > 118) & (bl < 185) & (r - bl > 75)).astype(np.float32)
+        halo = Image.fromarray((lit * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(10 * _UI))
+        glow = np.asarray(halo, np.float32)[..., None] / 255.0
+        out = out * (1 - lit[..., None] * dark) + rgb * lit[..., None] * dark
+        out = out + glow * np.array((150, 95, 35), np.float32) * dark
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
+
+
+def cinema_on() -> bool:
+    return os.getenv("LOOK_STYLE", "aura").strip().lower() != "plain"
+
+
+def set_hits(shots: list[dict]) -> None:
+    """Pick one or two shocked moments as impact hits; the last one is the big one."""
+    if not cinema_on():
+        return
+    shocked = [i for i, sh in enumerate(shots) if i and not sh.get("insert")
+               and (any(m.get("action") == "shock" or m.get("eyes") == "shock" for m in sh["cast"])
+                    or "!" in str(sh.get("text", "")))]
+    late = [i for i in shocked if i >= len(shots) * 0.5]
+    early = [i for i in shocked if i < len(shots) * 0.4]
+    big = late[0] if late else (shocked[-1] if shocked else None)
+    for i in ([early[0]] if early else []) + ([big] if big is not None else []):
+        shots[i]["hit"] = "big" if i == big else "small"
+        shots[i]["sfx"] = "boom"
+
+
+_VIGNETTE: dict = {}
+
+
+def cinematic_finish(img: Image.Image) -> Image.Image:
+    """Glow around bright things, deeper blacks, warm light from one side and dark corners."""
+    img = img.convert("RGB")
+    w, h = img.size
+    small = img.resize((w // 8, h // 8))
+    bright = Image.fromarray(np.clip((np.asarray(small, np.float32) - 175.0) * 2.4, 0, 255).astype(np.uint8))
+    bloom = bright.filter(ImageFilter.GaussianBlur(5)).resize((w, h), Image.BILINEAR)
+    if (w, h) not in _VIGNETTE:
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        r = np.sqrt(((xx / w - 0.5) * 1.5) ** 2 + ((yy / h - 0.46) * 1.15) ** 2)
+        shade = 1.0 - 0.52 * np.clip((r - 0.33) / 0.62, 0, 1) ** 1.4
+        side = np.clip(1.0 - xx / w * 1.3, 0, 1) * np.clip(1.0 - yy / h, 0, 1)  # low sun, upper left
+        _VIGNETTE[(w, h)] = (shade[..., None], side[..., None])
+    shade, side = _VIGNETTE[(w, h)]
+    x = np.asarray(img, np.float32) / 255.0
+    x = x * x * (3.0 - 2.0 * x) * 0.38 + x * 0.62  # contrast with soft ends
+    x += side * np.array((0.13, 0.065, -0.02), np.float32)
+    x = 1.0 - (1.0 - np.clip(x, 0, 1)) * (1.0 - np.asarray(bloom, np.float32) / 255.0 * 0.55)
+    return Image.fromarray(np.clip(x * shade * 255.0, 0, 255).astype(np.uint8))
+
+
+def float_bits(img: Image.Image, t: float, seed: int) -> Image.Image:
+    """Dust and embers drifting past the lens: near ones large and soft, far ones small."""
+    w, h = img.size
+    sw, sh_ = w // 3, h // 3
+    layer = Image.new("RGB", (sw, sh_), (0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    rng = random.Random(seed)
+    for i in range(34):
+        near = i < 7
+        r = rng.uniform(3.5, 7.5) if near else rng.uniform(0.7, 2.0)
+        x = (rng.uniform(0, sw) + t * rng.uniform(6, 26) * (2.2 if near else 1.0)) % sw
+        y = (rng.uniform(0, sh_) - t * rng.uniform(3, 16) + 5.0 * math.sin(t * 2.0 + i)) % sh_
+        k = rng.uniform(0.16, 0.32) if near else rng.uniform(0.28, 0.62)
+        d.ellipse((x - r, y - r, x + r, y + r), fill=(int(255 * k), int(214 * k), int(150 * k)))
+    layer = layer.filter(ImageFilter.GaussianBlur(1.6)).resize((w, h), Image.BILINEAR)
+    return ImageChops.screen(img.convert("RGB"), layer)
+
+
+def impact(img: Image.Image, local_t: float, kind: str) -> Image.Image:
+    """Three ink frames before the big hit, then flash, shake, rings and sparks."""
+    img = img.convert("RGB")
+    frame = int(local_t * OUT_FPS)
+    if kind == "big" and frame < 3:
+        grey = img.convert("L")
+        ink = grey.point(lambda v, cut=(118, 96, 140)[frame]: 255 if v > cut else 0)
+        if frame == 1:
+            ink = ImageOps.invert(ink)
+        return ink.convert("RGB")
+    u = local_t - (3 / OUT_FPS if kind == "big" else 0.0)
+    if u < 0 or u > 0.8:
+        return img
+    w, h = img.size
+    power = math.exp(-u * 6.0) * (1.0 if kind == "big" else 0.6)
+    dx, dy = int(math.sin(u * 90.0) * w * 0.035 * power), int(math.cos(u * 71.0) * h * 0.018 * power)
+    zoomed = img.resize((int(w * 1.08), int(h * 1.08)), Image.BILINEAR)
+    ox, oy = (zoomed.width - w) // 2 + dx, (zoomed.height - h) // 2 + dy
+    img = zoomed.crop((ox, oy, ox + w, oy + h))
+    layer = Image.new("RGB", (w // 2, h // 2), (0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    cx, cy = w // 4, int(h * 0.34)
+    fade = max(0.0, 1.0 - u / 0.8)
+    colour = (int(255 * fade), int(205 * fade), int(120 * fade))
+    radius = (0.05 + u * 1.1) * w / 2
+    d.ellipse((cx - radius, cy - radius * 0.6, cx + radius, cy + radius * 0.6), outline=colour,
+              width=max(2, int(10 * fade)))
+    rng = random.Random(5)
+    for _ in range(46):
+        a, speed = rng.uniform(0, math.tau), rng.uniform(0.5, 1.5) * w / 2
+        far, near = speed * u, max(0.0, speed * u - speed * 0.07)
+        d.line((cx + math.cos(a) * near, cy + math.sin(a) * near + 260 * u * u,
+                cx + math.cos(a) * far, cy + math.sin(a) * far + 260 * u * u), fill=colour, width=2)
+    img = ImageChops.screen(img, layer.resize((w, h), Image.BILINEAR))
+    if u < 0.1:
+        img = Image.blend(img, Image.new("RGB", (w, h), (255, 244, 214)), 0.65 * (1.0 - u / 0.1))
+    return img
 
 
 def validate_and_normalize_story(story: dict) -> dict:
@@ -715,6 +865,8 @@ def validate_and_normalize_story(story: dict) -> dict:
     if not cleaned:
         raise ValueError("Story contained zero valid shots after normalization.")
     direct_cameras(cleaned)
+    set_time_of_day(cleaned)
+    set_hits(cleaned)
     return {**story, "title": str(story.get("title", "Untitled")).strip() or "Untitled", "shots": cleaned}
 
 
@@ -782,8 +934,8 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
     shots_hi = max(shots_lo + 2, round(words_per_act / 8))
 
     acts = [
-        ("Act 1: Cold Open Hook & Title Drop", "Drop into second-person present tense, escalate in storm/night_neon, reveal TITAN/ENTITY, hit title_card with camera='title_wide' and sfx='boom', do a list montage, snap to morning with music_cut=true."),
-        ("Act 2: Testing the Rules & Escalation", "ZANE (the main character) tests rules in classroom, hallway, lab_interior, alleyway, subway_platform, and city_street with his best friend JAKE and his crush MAYA. No title_card."),
+        ("Act 1: Cold Open Hook & Title Drop", "Open on the town and its rule, escalate in storm/night_neon, reveal TITAN/ENTITY, hit title_card with camera='title_wide' and sfx='boom', do a list montage, snap to morning with music_cut=true."),
+        ("Act 2: Testing the Rules & Escalation", "ZANE (the main character) tests the town's rules in its streets, barns and cottages with his best friend JAKE and his crush MAYA. No title_card."),
         ("Act 3: Midpoint Twist & Stakes Spike", "DOC warns of real danger, TITAN or ENTITY returns under lab_alert/storm/sunset lighting. No title_card."),
         ("Act 4: Climax, Payoff & Final Joke", "ZANE, JAKE, and MAYA solve the crisis on rooftop/city_street in gold_epic, ending with a morning joke. No title_card."),
     ]
@@ -792,13 +944,13 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
     for act_idx, (act_name, act_goal) in enumerate(acts, start=1):
         prompt = (
             f"Write {act_name} ({act_idx}/4) for an original 'What If...' 3D animated YouTube story about: '{topic}'.\n"
-            f"Goal: {act_goal}\nTarget: ~{words_per_act} words, {shots_lo}-{shots_hi} shots.\n"
+            f"{SETTING_RULE}\nGoal: {act_goal}\nTarget: ~{words_per_act} words, {shots_lo}-{shots_hi} shots.\n"
             f"Last scene: {last_context or 'Opening scene'}\nRecap: {recap or 'None'}\n"
             "The world is a medieval village: use room=medieval_town outdoors and room=cottage indoors, with no modern things in the story. A character can walk into a house with to_slot=door_left, door_right or door_barn, or come out by starting at that slot. "
         "Use flashback=true for backstory lines. When a line is about a written message or a time, set insert=note or clock and put the words or HH:MM in insert_text. "
             "Keep sentences short, visual, kid/teen-friendly. Vary room/camera every 1-2 shots.\n"
             "LOCKED RECURRING CAST (use these exact ids in every story, never invent new main characters): "
-            "ZANE is the main character, JAKE is his best friend, MAYA is his crush, VEX is his rival and school bully. "
+            "ZANE is the main character, JAKE is his best friend, MAYA is his crush, VEX is his rival and the village bully. "
             "Every story features ZANE and uses JAKE, MAYA and VEX in those roles whenever another character is needed. "
             "DOC, TITAN and ENTITY are optional supporting roles. Give each of them a distinct voice and reaction."
         )
@@ -834,6 +986,13 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
     story = validate_and_normalize_story({"title": topic, "shots": all_shots})
     _atomic_write_json(BUILD_DIR / "story.json", story)
     return story
+
+
+SETTING_RULE = (
+    "Every story is about a whole town or village and its strange rule or secret, never a school: no classrooms, "
+    "teachers, lockers, homework or wifi. The very first spoken line must begin with 'In this town,' or "
+    "'In this village,'. "
+)
 
 
 # ---------- SHORT-FORM STORY GENERATOR (60-90 s) ----------
@@ -890,6 +1049,7 @@ def generate_short_story_with_gemini(topic: str, target_seconds: float = 75.0) -
     prompt = (
         f"{SHORT_HOOK_PROMPT}\n\n"
         f"Subject: {subject}\n"
+        f"{SETTING_RULE}\n"
         f"Format: ONE vertical short, {target:.0f} seconds, {shots_target} shots "
         f"({max(8, shots_target - 3)}-{shots_target + 3} is fine).\n"
         "Structure that keeps retention on Roblox shorts:\n"
@@ -903,7 +1063,7 @@ def generate_short_story_with_gemini(topic: str, target_seconds: float = 75.0) -
         "Keep every line short, visual and kid/teen-friendly. Vary room, camera and mood every 1-2 shots. "
         "Use storm/night_neon/lab_alert for tension and morning/day for the payoff.\n"
         "LOCKED RECURRING CAST (use these exact ids, never invent new main characters): "
-        "ZANE is the main character, JAKE is his best friend, MAYA is his crush, VEX is his rival and school bully. "
+        "ZANE is the main character, JAKE is his best friend, MAYA is his crush, VEX is his rival and the village bully. "
             "Every story features ZANE and uses JAKE, MAYA and VEX in those roles whenever another character is needed. "
         "DOC, TITAN and ENTITY are optional supporting roles."
     )
@@ -2181,18 +2341,28 @@ def _chunk_at(chunks: list[str], t: float, speech_sec: float, lead: float = 0.05
 def _draw_word(overlay: Image.Image, chunk: str, keyword: str) -> None:
     """One large caption pop in the lower third."""
     d = ImageDraw.Draw(overlay)
-    size = int(overlay.width * 0.075)
+    words = [w.lower().strip(".,!?;:'\"") for w in chunk.split()]
+    loud = chunk.rstrip("'\"").endswith("!") or bool(keyword and keyword.lower() in words)
+    if loud:
+        chunk = chunk.upper()
+    size = int(min(overlay.width, overlay.height) * (0.105 if loud else 0.083))
     while True:
-        font = load_font(size, heavy=True)
-        bb = d.textbbox((0, 0), chunk, font=font, stroke_width=10)
+        font = _serif_font(size)
+        bb = d.textbbox((0, 0), chunk, font=font, stroke_width=9)
         if bb[2] - bb[0] <= overlay.width * 0.9 or size <= 24:
             break
         size -= 4
     x = (overlay.width - (bb[2] - bb[0])) // 2 - bb[0]
-    y = int(overlay.height * 0.80) - (bb[3] - bb[1]) // 2 - bb[1]
-    words = [w.lower().strip(".,!?;:'\"") for w in chunk.split()]
-    colour = CAPTION_YELLOW if keyword and keyword.lower() in words else CAPTION_WHITE
-    _draw_outlined_text(d, (x, y), chunk, font, colour, stroke=10)
+    y = int(overlay.height * 0.71) - (bb[3] - bb[1]) // 2 - bb[1]
+    _draw_outlined_text(d, (x, y), chunk, font, (255, 221, 138, 255) if loud else CAPTION_WHITE, stroke=9)
+
+
+def _serif_font(size: int):
+    for path in ("/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+                 "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf"):
+        if os.path.exists(path):
+            return ImageFont.truetype(path, int(size))
+    return load_font(size, heavy=True)
 
 
 INSERT_KINDS = ("note", "clock")
@@ -2551,9 +2721,12 @@ def composite_and_encode(
                 flash_active = has_flash and local_t < 0.22
                 title_animating = bool(title_card) and local_t < 0.28
                 clock = shot.get("insert") == "clock"
-                is_static = not (fx or shake_active or flash_active or title_animating or clock)
+                is_static = not (fx or shake_active or flash_active or title_animating or clock or cinema_on())
                 word_i = _chunk_at(chunks, local_t, sp.get("speech_sec", sp["duration"])) if chunks else 0
-                static_key = (s_idx, gi0, gi1, round(frac, 4), word_i)
+                day_time = shot.get("time", "")
+                day_before = story["shots"][s_idx - 1].get("time", "") if s_idx else ""
+                fade = 1.0 if not day_before or day_before == day_time else min(1.0, local_t / 1.2)
+                static_key = (s_idx, gi0, gi1, round(frac, 4), word_i, round(fade, 3))
 
                 if is_static and last_static_key == static_key and last_static_bytes is not None:
                     proc.stdin.write(last_static_bytes)
@@ -2565,6 +2738,14 @@ def composite_and_encode(
                         img = _graded(gi0 if frac < 0.5 else gi1, mood)  # too different to blend
                     elif gi1 != gi0 and frac > 0.0:
                         img = Image.blend(img, _graded(gi1, mood), frac)
+                    if day_time:
+                        img = apply_time(img, day_before, day_time, fade)
+                    if cinema_on():
+                        img = cinematic_finish(img)
+                        if insert_layer is None:
+                            img = float_bits(img, local_t + s_idx * 2.3, seed=s_idx % 5)
+                        if shot.get("hit"):
+                            img = impact(img, local_t, shot["hit"])
                     if flashback:
                         img = _sepia(img)
                     if insert_layer is not None:
