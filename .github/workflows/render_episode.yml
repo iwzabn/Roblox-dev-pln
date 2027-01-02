@@ -679,7 +679,7 @@ jobs:
           # One rolling release holds every MP4, so downloads never expire the way
           # workflow artifacts do, and the Pages index lists them all.
           gh release view videos >/dev/null 2>&1 ||             gh release create videos --title "Video library" \
-              --notes "Every generated episode and short. Newest first: https://iwzabn.github.io/Roblox-dev-pln/"
+              --notes "Every generated episode and short."
           TITLE=$(python3 -c "import json;print(json.load(open('build/story.json')).get('title',''))" 2>/dev/null || true)
           [ -z "$TITLE" ] && TITLE="Episode $(date -u +%Y-%m-%d)"
           # Unique asset name so a new episode never overwrites the previous one.
