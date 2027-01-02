@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import math
 from array import array
 import sys
@@ -20,6 +21,11 @@ import random
 import bpy
 import bmesh
 from mathutils import Matrix, Vector
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import camera_clear
+import stage_props
+import window_peek
 
 # ---------------------------------------------------------------------------
 # UTILITIES & VERSION-SAFE HELPERS
@@ -1639,6 +1645,80 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
         hipL_e = (0.18, 0.0, 0.0)
         hipR_e = (-0.12, 0.0, 0.0)
 
+    elif act in ("shove", "punch", "windup"):
+        lean = {"shove": -1.55, "punch": -1.55, "windup": 0.55}[act]
+        armR_e, elR = (lean, 0.0, 0.0), (-0.05 if act != "windup" else -1.5)
+        armL_e, elL = ((lean, 0.0, 0.0), elR) if act == "shove" else ((-0.5, 0.0, -0.1), -1.3)
+        body_rx = 0.20 if act != "windup" else -0.12
+        hipL_e, hipR_e, kneeR_e = (-0.45, 0.0, 0.0), (0.45, 0.0, 0.0), (0.25, 0.0, 0.0)
+    elif act == "kick":
+        hipR_e, hipL_e, body_rx = (-1.35, 0.0, 0.0), (0.1, 0.0, 0.0), -0.28
+        armL_e, armR_e = (-0.7, 0.0, -0.6), (0.3, 0.0, 0.6)
+    elif act == "floor":  # sitting where they landed, propped on both arms
+        root_dz, body_rx, head_rx = -0.72, -0.28, 0.12
+        hipL_e, hipR_e = (-1.45, 0.0, -0.16), (-1.30, 0.0, 0.16)
+        kneeL_e, kneeR_e = (0.25, 0.0, 0.0), (0.75, 0.0, 0.0)
+        armL_e, armR_e = (0.75, 0.0, -0.35), (0.75, 0.0, 0.35)
+        elL = elR = -0.05
+    elif act == "flail":
+        armL_e, armR_e = (-2.3, 0.0, -0.8), (-2.0, 0.0, 0.8)
+        hipL_e, hipR_e, head_rx = (-0.7, 0.0, 0.0), (-0.25, 0.0, 0.0), -0.2
+    elif act == "stagger":
+        armL_e, armR_e, body_rx = (-0.6, 0.0, -0.7), (-0.3, 0.0, 0.7), -0.18
+        hipL_e, hipR_e = (-0.35, 0.0, 0.0), (0.3, 0.0, 0.0)
+    elif act in ("run", "climb"):
+        sw = math.sin(t * (11.0 if act == "run" else 8.0))
+        hipL_e, hipR_e = (sw * 0.95, 0.0, 0.0), (-sw * 0.95, 0.0, 0.0)
+        kneeL_e, kneeR_e = (0.3 + max(0.0, sw) * 1.1, 0.0, 0.0), (0.3 + max(0.0, -sw) * 1.1, 0.0, 0.0)
+        armL_e, armR_e, elL, elR = (-sw * 1.1, 0.0, -0.08), (sw * 1.1, 0.0, 0.08), -1.45, -1.45
+        body_rx = 0.22
+        if act == "climb":
+            armL_e, armR_e, elL, elR = (-2.3 - 0.5 * sw, 0.0, 0.0), (-2.3 + 0.5 * sw, 0.0, 0.0), -0.4, -0.4
+            hipL_e, hipR_e, body_rx = (-0.6 + 0.5 * sw, 0.0, 0.0), (-0.6 - 0.5 * sw, 0.0, 0.0), 0.0
+        else:
+            body_z += abs(math.cos(t * 11.0)) * 0.09
+    elif act in ("crouch", "kneel"):
+        root_dz = -0.42
+        hipL_e, kneeL_e = (-1.45, 0.0, 0.0), (1.5, 0.0, 0.0)
+        hipR_e, kneeR_e = (0.0, 0.0, 0.0), (1.5, 0.0, 0.0)
+        body_rx, head_rx = (0.12, -0.1) if act == "crouch" else (0.28, 0.35)
+        armL_e, armR_e, elL, elR = (-0.5, 0.0, 0.0), (-0.5, 0.0, 0.0), -0.9, -0.9
+    elif act == "peek":
+        body_ry, armR_e, elR = 0.3, (-1.1, 0.0, 0.1), -0.9
+        head_rz = 0.15 * math.sin(t * 2.5)
+    elif act == "hug":
+        armL_e, armR_e, elL, elR, body_rx = (-1.35, 0.0, 0.35), (-1.35, 0.0, -0.35), -0.5, -0.5, 0.1
+    elif act == "laugh":
+        ha = abs(math.sin(t * 10.0))
+        body_rx, head_rx, body_z = -0.14 + 0.10 * ha, -0.28 + 0.12 * ha, body_z + 0.035 * ha
+        armL_e, armR_e, elL, elR = (-0.45, 0.0, 0.1), (-0.45, 0.0, -0.1), -1.75, -1.75
+    elif act == "cry":
+        body_rx, head_rx = 0.16, 0.34 + 0.05 * math.sin(t * 9.0)
+        armL_e, armR_e, elL, elR = (-1.35, 0.0, 0.25), (-1.35, 0.0, -0.25), -1.75, -1.75
+    elif act == "dance":
+        sw = math.sin(t * 6.5)
+        root_dz, body_ry, head_rz = abs(sw) * 0.1, 0.16 * sw, 0.15 * sw
+        armL_e, armR_e, elL, elR = (-1.6 - 0.9 * sw, 0.0, -0.5), (-1.6 + 0.9 * sw, 0.0, 0.5), -0.7, -0.7
+        hipL_e, hipR_e = (-0.5 * max(0.0, sw), 0.0, 0.0), (-0.5 * max(0.0, -sw), 0.0, 0.0)
+    elif act == "dig":
+        sw = math.sin(t * 5.0)
+        body_rx, head_rx = 0.38 + 0.18 * sw, 0.1
+        armL_e, armR_e, elL, elR = (-1.0 + 0.45 * sw, 0.0, 0.2), (-0.8 + 0.45 * sw, 0.0, -0.1), -0.5, -0.5
+    elif act == "lie":
+        root_dz, head_rx = 0.25, 0.1 + 0.03 * math.sin(t * 1.6)
+    elif act == "summon":
+        up = math.sin(t * 4.0) * 0.08
+        armL_e, armR_e, elL, elR = (-2.55 + up, 0.0, -0.5), (-2.55 - up, 0.0, 0.5), -0.2, -0.2
+        body_rx, head_rx = -0.10, -0.25
+    elif act == "pickup":
+        armR_e, elR, body_rx = (-1.25, 0.0, 0.35), -0.1, 0.3
+    elif act == "hold":
+        armR_e, elR = (-1.05, 0.0, 0.18), -0.75
+    elif act == "readit":
+        armL_e, armR_e, elL, elR, head_rx = (-0.8, 0.0, 0.2), (-0.8, 0.0, 0.0), -1.0, -1.0, 0.2
+    elif act == "drinkit":
+        armR_e, elR, head_rx = (-1.35, 0.0, -0.25), -1.45, -0.12
+
     if act == "idle":  # listeners shift about and nod along instead of freezing
         head_rx -= 0.13 * max(0.0, math.sin(t * 2.2 + phase * 1.7)) ** 6
         sway = math.sin(t * 1.15 + phase)
@@ -2978,6 +3058,45 @@ def _prism(name, w, d, h, loc, mat, col):
     return link_obj(obj, col)
 
 
+VILLAGE_LAMPS = [(side * 3.33, y, 2.4) for y in (2.4, 9.6, 17.4, 24.5) for side in (-1, 1)]
+
+
+def light_village(on: bool) -> None:
+    """Windows and street lanterns glow, or go black."""
+    lit = bpy.data.materials.get("md_glass")
+    black = make_mat("unlit_glass", "#131A2B", roughness=0.3, pattern="solid")
+    old, new = (black, lit) if on else (lit, black)
+    if lit is not None and old.users:
+        old.user_remap(new)
+
+
+def moonlight(scene, cam, col) -> list:
+    """The moon painted on the sky (town_realism.sky_texture), when nothing stands in front of it."""
+    sky = next((o for o in col.objects if o.name.startswith("md_sky")), None)
+    pivot = bpy.data.objects.get(f"{col.name}_sky_pivot")
+    at = Vector((5.4, 51.5, 21.6))
+    if sky is None:
+        return []
+    if pivot is not None:
+        at = pivot.matrix_world @ at
+    start = cam.matrix_world.translation
+    ray = at - start
+    hit, _p, _n, _i, obj, _m = scene.ray_cast(bpy.context.evaluated_depsgraph_get(), start, ray.normalized(), distance=ray.length)
+    return [] if hit and not obj.name.startswith(("md_sky", "md_cloud")) else [(at, 8.0, 0.7, (0.60, 0.75, 1.0))]
+
+
+def lamps_in_frame(scene, cam, lamps: list) -> list:
+    """Lamps as the camera sees them, for nightlight.py: [x, y, reach, strength, r, g, b], sizes as a share of the width."""
+    from bpy_extras.object_utils import world_to_camera_view
+    bpy.context.view_layer.update()
+    out = []
+    for at, reach, strength, colour in lamps:
+        x, y, depth = world_to_camera_view(scene, cam, Vector(at))
+        size = reach * cam.data.lens / cam.data.sensor_width / max(0.1, depth)
+        out.append([round(v, 4) for v in (x, 1.0 - y, size, strength if depth > 0.4 else 0.0, *colour)])
+    return out
+
+
 # (side, y): the doors the "door_*" slots walk into.
 VILLAGE_DOORS = {"door_left": (-1, 4.0), "door_right": (1, 5.0),
                  "door_far_left": (-1, 12.0), "door_far_right": (1, 13.0),
@@ -3201,12 +3320,10 @@ def build_medieval_town():
         house(i, side, y, walls[i % 3], roofs[i % 3])
     house("barn_a", -1, 21.0, red, roofs[2], barn=True)
     house("barn_b", 1, 22.0, wood, roofs[0], barn=True)
-    for i, (x, y) in enumerate(((-7.5, 31.0), (-2.5, 38.0), (5.5, 34.0))):  # houses closing the far end
-        box(f"far_{i}", (4.6, 4.0, 3.2), (x, y, 1.6), walls[i])
-        roof(f"far_{i}", x, y, 3.2, 4.6, 4.0, 2.2, roofs[i])
-        box(f"far_door_{i}", (1.1, 0.1, 2.0), (x, y - 2.05, 1.0), wood)
-        for dx in (-1.4, 1.4):
-            box(f"far_win_{i}_{dx}", (0.8, 0.1, 0.8), (x + dx, y - 2.05, 1.9), glass)
+    for i, (x, y, k) in enumerate(((-4.5, 26.0, 1.25), (4.5, 27.0, 1.25), (0.0, 34.0, 1.35))):  # houses closing the far end
+        parts = stage_props.FRAME + stage_props.HOUSE + [(p[0], p[1], (p[2][0] - 0.65, *p[2][1:]), *p[3:]) for p in stage_props.BIG_PARTS["door.leaf"]]
+        stage_props.build_parts(sys.modules[__name__], parts, col, f"md_far_{i}", at=(x, y, 0.0), scale=k,
+                                swap={"@plaster0": f"@plaster{i}", "@roof0": f"@roof{i}"})
 
     # well, hay, crates, barrels, fences
     create_cylinder("md_well", 0.75, 0.8, (-4.4, 8.4, 0.4), stone, col, segs=14)
@@ -3228,11 +3345,6 @@ def build_medieval_town():
         create_cylinder(f"md_barrel_{i}", 0.36, 0.9, (x, y, 0.45), wood, col, segs=12)
         for j, z in enumerate((0.16, 0.74)):
             create_cylinder(f"md_hoop_{i}_{j}", 0.38, 0.07, (x, y, z), iron, col, segs=12)
-    for side in (-1, 1):
-        for i in range(18):
-            y = 25.5 + i * 0.8
-            box(f"fence_{side}_{i}", (0.1, 0.12, 0.9), (side * 4.4, y, 0.45), wood)
-        box(f"fence_rail_{side}", (0.07, 14.4, 0.1), (side * 4.4, 32.3, 0.65), wood)
 
     # greenery: trees between and behind the houses, shrubs and tufts by the road
     n = 0
@@ -3249,8 +3361,6 @@ def build_medieval_town():
             _instance(f"md_tuft_{side}_{i}", blades[i % 3], col, (x, y, 0.0), (0.17, 0.17, rng.uniform(0.18, 0.32)))
             if i % 7 == 0:
                 ball(f"wild_{side}_{i}", 0.06, (x, y, 0.27), blooms[i % 3])
-    for x, y, k in ((-4.7, 8.0, 0.9), (4.7, 9.0, 1.0), (-4.7, 16.2, 1.0), (4.7, 17.0, 0.9), (4.8, 1.5, 0.8)):
-        tree(n, x, y, k); n += 1
     for i in range(30):
         tree(n, -34.0 + i * 2.35, 43.0 + rng.uniform(-1.5, 2.5), rng.uniform(1.3, 2.0)); n += 1
 
@@ -3418,7 +3528,8 @@ def merge_static(col) -> int:
     """Join the town's 2,000 fixed pieces into a few meshes so each frame draws faster."""
     parts = [o for o in col.objects
              if o.type == "MESH" and o.parent is None and not o.hide_render
-             and not o.name.startswith(("md_sky", "md_smoke_", "md_bird_", "md_flag_", "md_fly_"))]
+             and not o.name.startswith(("md_sky", "md_cloud_", "md_smoke_", "md_bird_", "md_flag_", "md_fly_", "md_cope_"))
+             and "well" not in o.name]
     if len(parts) < 2:
         return 0
     for obj in parts:
@@ -3428,6 +3539,30 @@ def merge_static(col) -> int:
                                    selected_editable_objects=parts):
         bpy.ops.object.join()
     return len(parts)
+
+
+def turn_sky(col, yaw_deg: float, anchor) -> None:
+    """Keep the painted sky behind a turned camera: it is one flat wall, not a dome."""
+    name = f"{col.name}_sky_pivot"
+    pivot = bpy.data.objects.get(name)
+    if pivot is None:
+        if not yaw_deg:
+            return
+        pivot = link_obj(bpy.data.objects.new(name, None), col)
+        for obj in col.objects:
+            if obj.name.startswith(("md_sky", "md_cloud_", "st_sky", "st_cloud_", "st_sun_orb")):
+                obj.parent = pivot
+    x, y, _ = camera_clear.turn_about((0.0, 0.0, 0.0), anchor, yaw_deg)
+    pivot.location = (x, y, 0.0)
+    pivot.rotation_euler = (0.0, 0.0, math.radians(yaw_deg))
+    if pivot.get("lit_for") != yaw_deg:  # keep the sky lit as if it still faced the street
+        pivot["lit_for"] = yaw_deg
+        facing = camera_clear.turn_about((0.0, -1.0, 0.0), (0.0, 0.0, 0.0), -yaw_deg)
+        for obj in pivot.children:
+            if obj.name.startswith(("md_sky", "st_sky")):
+                if hasattr(obj.data, "use_auto_smooth"):  # Blender 4.0 and older
+                    obj.data.use_auto_smooth = True
+                obj.data.normals_split_custom_set([facing] * len(obj.data.loops))
 
 
 def animate_doors(col, positions):
@@ -4000,6 +4135,33 @@ def get_camera_pose(preset, u: float, focus_pt: tuple, group_pt: tuple, room_key
     return pos, tgt, 28.0 + 4.0 * e, 0.0
 
 
+def scenery_between(rigs):
+    """Return blocked(a, b): is any scenery (not a character) between two points?"""
+    people = {o.name for rig in rigs for o in rig["col"].all_objects}
+
+    def blocked(a, b) -> bool:
+        start, end = Vector(a), Vector(b)
+        ray = end - start
+        left = ray.length
+        if left < 1e-4:
+            return False
+        ray.normalize()
+        graph = bpy.context.evaluated_depsgraph_get()
+        for _ in range(64):  # step through the characters themselves
+            hit, where, _n, _i, obj, _m = bpy.context.scene.ray_cast(graph, start, ray, distance=left)
+            if not hit:
+                return False
+            if obj.name not in people:
+                return True
+            step = (where - start).length + 0.01
+            start, left = start + ray * step, left - step
+            if left <= 0:
+                return False
+        return False
+
+    return blocked
+
+
 # ---------------------------------------------------------------------------
 # RENDER ENGINE CONFIG (Blender 3.6 / 4.x / 5.x safe!)
 # ---------------------------------------------------------------------------
@@ -4414,7 +4576,7 @@ def main():
 
     engine_choice = args.engine or manifest.get("engine", "workbench")
     width = safe_int(args.width if args.width is not None else manifest.get("width", 1280), 1280, 64, 7680)
-    height = safe_int(args.height if args.height is not None else manifest.get("height", 720), 720, 64, 4320)
+    height = safe_int(args.height if args.height is not None else manifest.get("height", 720), 720, 64, 7680)
     # Honor pre-scaled manifests (resolution_percentage=100) so we never double-scale.
     if args.scale is not None:
         scale_pct = safe_int(args.scale, 100, 25, 100)
@@ -4611,8 +4773,6 @@ def main():
                 rot_z = 0.0
             act_name = str(m.get("action") or "idle").lower().strip()
             face_z = pos[2] + (2.05 if act_name != "sit" else 1.72) * rig["scale"]
-            if cid == "TITAN":
-                face_z = max(2.2, min(4.2, pos[2] + 2.05 * rig["scale"]))
             fpt = (pos[0], pos[1], face_z)
             focus_pts.append(fpt)
             if cid == speaker:
@@ -4657,15 +4817,11 @@ def main():
         fits: dict = {}
         for _, rig, *_ in active_rigs:
             rig["root"].scale = (rig["scale"],) * 3
-        for f_idx in range(n_frames):
-            t = f_idx / float(render_fps)
-            u = f_idx / float(max(1, n_frames - 1))
-            mf = bool(mouth_flags[f_idx]) if f_idx < len(mouth_flags) else False
-            en_val = safe_float(energy_vals[f_idx], 0.0, 0.0, 2.0) if f_idx < len(energy_vals) else 0.0
-            open_val = safe_float(open_vals[f_idx], 0.0, 0.0, 1.0) if f_idx < len(open_vals) else (0.55 if mf else 0.0)
-            wide_val = safe_float(wide_vals[f_idx], 0.5, 0.0, 1.0) if f_idx < len(wide_vals) else 0.5
+        angles: dict = {}  # camera move -> (yaw, distance) that keeps the face in view
+        face_turn = 0.0
 
-            # Where everyone is on this frame (walkers move from slot to to_slot).
+        def staging(u):
+            """Where everyone stands at u, plus the points the camera works from."""
             glide = u * u * (3.0 - 2.0 * u)  # ease in and out of a walk
             now = [tuple(x + (y - x) * glide for x, y in zip(pos, end))
                    for _, _, _, pos, _, end in active_rigs]
@@ -4675,18 +4831,165 @@ def main():
             # Aim the camera at the shrunken head of anyone fitted under a ceiling.
             faces = [(x, y, z - (1.0 - fits.get(i, 1.0)) * (z - now[i][2]))
                      for i, (x, y, z) in enumerate(faces)]
+            focus, group, size = focus_pt, group_pt, 1.0
             if faces:
+                lead = spk_i or 0
+                focus = faces[lead]
+                size = max(1.0, active_rigs[lead][1]["scale"] * fits.get(lead, 1.0))
                 # Frame the people staying put, so a passing neighbour can't drag the camera.
                 still = [f for f, a in zip(faces, active_rigs) if a[3] == a[5]] or faces
-                group_pt = tuple(sum(v) / len(still) for v in zip(*still))
+                if len(still) > 1:  # a giant must not lift the shot above everyone else
+                    still = [(x, y, min(z, 4.2)) for x, y, z in still]
+                group = tuple(sum(v) / len(still) for v in zip(*still))
                 # A vertical frame is narrow: if the group is spread wide, stay on the lead.
                 if scene.render.resolution_y > scene.render.resolution_x and (
                         max(f[0] for f in still) - min(f[0] for f in still) > 3.8):
-                    group_pt = focus_pt
-                focus_pt = faces[spk_i or 0]
+                    group = focus
+            return now, spk_i, focus, group, size
+
+        def camera_at(preset, cam_u, focus, group, size):
+            """Camera pose, stepped back for a giant, plus the point it turns around."""
+            pos, tgt, lens, roll = get_camera_pose(preset, cam_u, focus, group, rk)
+            solo = preset in camera_clear.FOCUS_PRESETS
+            anchor = focus if solo else group
+            if size > 1.5 and (solo or len(active_rigs) == 1):
+                pos = camera_clear.scale_about(pos, anchor, size)
+                tgt = camera_clear.scale_about(tgt, anchor, size)
+                pos = (pos[0], pos[1], max(0.6, pos[2] - 0.5 * (size - 1.0)))  # look up at it
+            return pos, tgt, lens, roll, anchor
+
+        def clear_angle(preset, first, last):
+            """Smallest turn that stops scenery hiding the lead during this camera move."""
+            bpy.context.view_layer.update()
+            views = []
+            for k in (0.1, 0.5, 0.9):
+                _, _, focus, group, size = staging(first + (last - first) * k)
+                pos, _t, _l, _r, anchor = camera_at(preset, k, focus, group, size)
+                x, y, z = focus
+                views.append((pos, anchor, [(x, y, z), (x - 0.35 * size, y, z), (x + 0.35 * size, y, z),
+                                            (x, y, z - 0.8 * size)]))
+            return camera_clear.choose_angle(views, scenery_between([a[1] for a in active_rigs]), face_turn)
+
+        stage = None
+        if sh.get("stage") and cam_preset == "stage":
+            stage = stage_props.Stage(sys.modules[__name__], scene, sh, resolve_slot_pos(rk, "center"), s_idx)
+        shot_len = n_frames / float(render_fps)
+        cast_rigs = {str(a[2].get("id")): a[1] for a in active_rigs}
+
+        def act_out(t):
+            """Pose everyone and everything for the action at time t; returns who is where."""
+            states = {}
+            for c_idx, rig, m, _pos, _rot, _end in active_rigs:
+                who = str(m.get("id"))
+                st = states[who] = stage.person(who, t, shot_len)
+                set_collection_visible(rig["col"], not st["hidden"])
+                act = st["act"] or str(m.get("action") or "idle").lower().strip()
+                speaks = bool(mouth_target) and rig["char_id"].upper() == mouth_target.upper()
+                f_i = min(n_frames - 1, int(t * render_fps))
+                if act == "idle" and speaks:
+                    act = "talk"
+                eyes = str(m.get("eyes") or "open").lower().strip()
+                open_now = safe_float(open_vals[f_i], 0.0, 0.0, 1.0) if speaks and f_i < len(open_vals) else 0.0
+                if act == "laugh":
+                    open_now = 0.35 + 0.3 * abs(math.sin(t * 10.0))
+                clock = st["k"] if st["still"] else t
+                pose_character(
+                    rig, st["pos"], st["rot"] if st["rot"] is not None else 0.0, act, eyes,
+                    "shock" if eyes == "shock" else "smile" if eyes == "happy" else "open" if open_now > 0.05 else "closed",
+                    clock + s_idx * 0.3, 0.0, blink_at(t + c_idx * 0.37, rig.get("blink_seed", 0.0)) and not rig["is_glow"],
+                    mouth_open=open_now, mouth_wide=0.5, shot_t=clock, variant=s_idx + c_idx)
+                rig["root"].rotation_euler.x = st["tilt"] - (1.45 if act == "lie" else 0.0)
+            return states
+
+        def stage_camera():
+            """A view that holds the whole action, tested by looking: stop if anything mentioned is hidden."""
+            times = stage_props.staging.moments(sh, shot_len)
+            points, faces, people = [], [], set(cast_rigs)
+            for t in times:  # a giant indoors is measured at the size it is drawn, head below the ceiling
+                act_out(t)
+                for i, a in enumerate(active_rigs):
+                    fits[i] = min(fits.get(i, 1.0), fit_under_ceiling(a[1], room_cols[rk], False))
+            for i, a in enumerate(active_rigs):
+                a[1]["root"].scale = (a[1]["scale"] * fits[i],) * 3
+            sizes = {str(a[2].get("id")): a[1]["scale"] * fits[i] for i, a in enumerate(active_rigs)}
+            for t in times:
+                states = act_out(t)
+                stage.place(t, shot_len, cast_rigs)
+                for who, st in states.items():
+                    if not st["hidden"]:
+                        size, (x, y, z) = sizes[who], st["pos"]
+                        points += [(x + dx * size, y, z + dz * size) for dx, dz in ((-0.5, 0.1), (0.5, 0.1), (0.0, 2.35))]
+                        faces.append(tuple(cast_rigs[who]["head"].matrix_world.translation))
+                for name in stage.spots["things"]:
+                    points += [tuple(p) for p in stage.frame_points(name)]
+            aspect = scene.render.resolution_x / scene.render.resolution_y
+            roof = 0.64 if sh.get("badge") else 0.72  # room for the clock at the top
+            views = [(yaw, *stage_props.staging.fit_camera(points, faces, aspect, yaw, roof=roof)) for yaw in (0, 12, -12, 25, -25, 40, -40, 55, -55)]
+            seen = [dict() for _ in views]
+            for t in times:
+                states = act_out(t)
+                stage.place(t, shot_len, cast_rigs)
+                for v, (_yaw, cpos, _tgt, _lens) in enumerate(views):
+                    for who, st in states.items():
+                        if st["hidden"]:
+                            continue
+                        rig = cast_rigs[who]
+                        mine = {o.name for o in rig["col"].all_objects}
+                        head = rig["head"].matrix_world @ Vector((0.0, 0.0, 0.32))
+                        seen[v].setdefault(who, []).append(stage_props.sight(scene, cpos, head, mine))
+                    for name in stage.spots["things"]:
+                        pts = stage.key_points(name)
+                        ok = sum(stage_props.sight(scene, cpos, p, stage.owned[name]) for p in pts)
+                        seen[v].setdefault(name, []).append(ok >= max(1, len(pts) // 4))
+            def score(v):
+                never = sum(not any(r) for r in seen[v].values())
+                return never, sum(r.count(False) for r in seen[v].values()), off_road[v] + abs(views[v][0] - (lean if plain else 0))
+            plain = rk == "medieval_town" and not set(stage.spots["things"]) & set(stage_props.WIDE)
+            off_road = [20.0 * (abs(v[1][0]) > 3.2) for v in views]  # not from among the flowers
+            lean = 20 if s_idx % 2 else -20  # turned a little, so a row of houses stands behind them
+            best = min(range(len(views)), key=score)
+            lost = [n for n, r in seen[best].items() if not any(r)] + [p for p in people if p not in seen[best]]
+            if lost:
+                raise SystemExit(f"ERROR: shot {s_idx + 1} \"{sh.get('text')}\" cannot show {', '.join(lost)}. Not rendering it.")
+            log(f"  Shot {s_idx + 1}: on screen {', '.join(seen[best])}; acted out {', '.join(m['do'] for m in sh['stage']['moves']) or 'nothing'}")
+            return views[best][1:]
+
+        stage_view = stage_camera() if stage else None
+        peek = window_peek.Opening(sys.modules[__name__], room_cols[rk]) if not stage and window_peek.wanted(rk, cast_entries) else None
+        if rk == "medieval_town":  # the set's own well steps aside while the story's well is in shot
+            for o in room_cols[rk].objects:
+                if o.name.startswith("md_cope_") or "well" in o.name:
+                    o.hide_render = o.hide_viewport = bool(stage) and "well" in stage.spots["things"]
+
+        day_time, lamp_log = str(sh.get("time") or "day"), []
+        out_at = None if sh.get("lights_out") is None else stage_props.staging.clock({"at": sh["lights_out"]}, shot_len)
+        glow = sh.get("eye_glow") or {}
+        painted = []  # eyes recoloured for this line only
+        for a in active_rigs:
+            if str(a[2].get("id")) == glow.get("who"):
+                shade = {"red": "#FF2A1F", "green": "#3DFF6E", "blue": "#3DA5FF", "yellow": "#FFE14D", "white": "#FFFFFF",
+                         "golden": "#FFC83D", "orange": "#FF8A1F", "purple": "#B44CFF"}[glow["colour"]]
+                for o in a[1]["col"].all_objects:
+                    if re.search(r"_(?:eye|iris|blink)_", o.name) and o.type == "MESH" and o.data.materials:
+                        painted.append((o, o.data.materials[0]))
+                        o.data.materials[0] = make_mat(f"eyes_{glow['colour']}", shade, roughness=0.2, emission=6.0, pattern="solid")
+        for f_idx in range(n_frames):
+            t = f_idx / float(render_fps)
+            u = f_idx / float(max(1, n_frames - 1))
+            mf = bool(mouth_flags[f_idx]) if f_idx < len(mouth_flags) else False
+            en_val = safe_float(energy_vals[f_idx], 0.0, 0.0, 2.0) if f_idx < len(energy_vals) else 0.0
+            open_val = safe_float(open_vals[f_idx], 0.0, 0.0, 1.0) if f_idx < len(open_vals) else (0.55 if mf else 0.0)
+            wide_val = safe_float(wide_vals[f_idx], 0.5, 0.0, 1.0) if f_idx < len(wide_vals) else 0.5
+
+            # Where everyone is on this frame (walkers move from slot to to_slot).
+            now, spk_i, focus_pt, group_pt, lead_size = staging(u)
+            if peek:
+                spots = window_peek.layout([a[2] for a in active_rigs], [a[1]["scale"] for a in active_rigs], u)
+                now = [at for at, _ in spots]
             animate_set(room_cols[rk], s_idx * 3.0 + t)
             animate_doors(room_cols[rk], now)
-            day_time = str(sh.get("time") or "day")
+            village_lit = not sh.get("dark") and (out_at is None or t < out_at)
+            light_village(village_lit)
             animate_village(room_cols[rk], s_idx * 3.0 + t, day_time)
             if rk == "medieval_town" and f_idx == 0 and _USE_TEXTURES:
                 try:
@@ -4696,9 +4999,36 @@ def main():
                 except Exception as exc:
                     log(f"WARN: sky change skipped: {exc}")
 
-            for i, (c_idx, rig, m, start, rot_z, end) in enumerate(active_rigs):
+            # Long lines get a second angle halfway through, like an edited scene.
+            shot_cam, cam_u = cam_preset, u
+            punch = {"medium_dialogue": "closeup_face", "closeup_face": "medium_dialogue",
+                     "low_hero": "closeup_face", "title_wide": "medium_dialogue",
+                     "establishing": "medium_dialogue"}.get(cam_preset)
+            if cam_preset == "wide_push" and rk == "cottage" and all(a[3] == a[5] for a in active_rigs):
+                punch = "medium_dialogue"
+            if punch and n_frames / render_fps > 2.5:
+                shot_cam = punch if u >= 0.5 else cam_preset
+                cam_u = (u * 2.0) % 1.0 if u < 1.0 else 1.0
+            if active_rigs and shot_cam not in angles and not stage and not peek:
+                second = bool(punch) and n_frames / render_fps > 2.5
+                first, last = ((0.5, 1.0) if u >= 0.5 else (0.0, 0.5)) if second else (0.0, 1.0)
+                angles[shot_cam] = clear_angle(shot_cam, first, last)
+                if len(angles) == 1:
+                    face_turn = angles[shot_cam][0]
+                if angles[shot_cam] != (0.0, 1.0):
+                    log(f"  Shot {s_idx + 1}: scenery in the way, {shot_cam} camera turned "
+                        f"{angles[shot_cam][0]:+.0f} deg at {angles[shot_cam][1] * 100:.0f}% distance")
+            cam_yaw, cam_dist = angles.get(shot_cam, (0.0, 1.0))
+
+            if stage:
+                act_out(t)
+                for i, a in enumerate(active_rigs):
+                    smooth_joints(a[1], memory, 1.0 - math.exp(-1.0 / (render_fps * 0.05)))
+                    a[1]["root"].scale = (a[1]["scale"] * fits[i],) * 3
+                stage.place(t, shot_len, cast_rigs)
+            for i, (c_idx, rig, m, start, rot_z, end) in enumerate(() if stage else active_rigs):
                 pos = now[i]
-                moving = end != start
+                moving = end != start and not peek
                 # Hidden once inside a house; appears as they step out of one.
                 to_door = str(m.get("to_slot") or "").startswith("door")
                 from_door = str(m.get("slot") or "").startswith("door")
@@ -4706,6 +5036,8 @@ def main():
                 set_collection_visible(rig["col"], not inside)
                 if moving:
                     rot_z = heading_deg(start, end)
+                elif m.get("rot_z") is None:
+                    rot_z += face_turn * 0.75  # stay turned toward a camera that had to move
                 cid = rig["char_id"]
                 is_spk = (cid == speaker)
                 speaks = bool(mouth_target) and (cid.upper() == mouth_target.upper())
@@ -4736,22 +5068,32 @@ def main():
                 if i not in fits:
                     fits[i] = fit_under_ceiling(rig, room_cols[rk], act == "float")
                 rig["root"].scale = (rig["scale"] * fits[i],) * 3
+                if peek:
+                    rig["root"].scale = (spots[i][1],) * 3
                 # Listeners turn their heads toward whoever is talking.
                 if spk_i is not None and i != spk_i and not moving:
                     turn = clamp(wrap_deg(heading_deg(pos, now[spk_i]) - rot_z), -35.0, 35.0)
                     rig["head"].rotation_euler.z += math.radians(turn)
 
-            # Long lines get a second angle halfway through, like an edited scene.
-            shot_cam, cam_u = cam_preset, u
-            punch = {"medium_dialogue": "closeup_face", "closeup_face": "medium_dialogue",
-                     "low_hero": "closeup_face", "title_wide": "medium_dialogue",
-                     "establishing": "medium_dialogue"}.get(cam_preset)
-            if cam_preset == "wide_push" and rk == "cottage" and all(a[3] == a[5] for a in active_rigs):
-                punch = "medium_dialogue"
-            if punch and n_frames / render_fps > 2.6:
-                shot_cam = punch if u >= 0.5 else cam_preset
-                cam_u = (u * 2.0) % 1.0 if u < 1.0 else 1.0
-            cpos, ctgt, clens, croll = get_camera_pose(shot_cam, cam_u, focus_pt, group_pt, rk)
+            cpos, ctgt, clens, croll, anchor = camera_at(shot_cam, cam_u, focus_pt, group_pt, lead_size)
+            if stage:
+                cpos, ctgt, clens = stage_view
+                near = 1.04 - 0.05 * ease_in_out_sine(u)  # slow push in
+                cpos, croll = tuple(q + (p - q) * near for p, q in zip(cpos, ctgt)), 0.0
+                anchor = ctgt
+            if peek:
+                cpos, ctgt, clens, croll, anchor = window_peek.CAMERA, window_peek.TARGET, window_peek.LENS, 0.0, window_peek.TARGET
+                shot_cam = "window_peek"
+                cpos = (cpos[0], cpos[1] + 0.5 * ease_in_out_sine(u), cpos[2])  # slow push in
+                if f_idx == n_frames - 1:
+                    bpy.context.view_layer.update()
+                    for _i, rig, m, *_ in active_rigs:
+                        head = rig["head"].matrix_world @ Vector((0.0, 0.0, 0.32))
+                        if not stage_props.sight(scene, cpos, head, {o.name for o in rig["col"].all_objects}):
+                            raise SystemExit(f"ERROR: shot {s_idx + 1} \"{sh.get('text')}\" cannot show {m.get('id')} at the window. Not rendering it.")
+            cpos = camera_clear.turn_about(cpos, anchor, cam_yaw, cam_dist)
+            ctgt = camera_clear.turn_about(ctgt, anchor, cam_yaw, cam_dist)
+            turn_sky(room_cols[rk], cam_yaw, anchor)
             if camera_float:
                 # Gentle handheld float: keeps the frame breathing even when the
                 # preset's own move has eased to a stop at u = 0 or u = 1.
@@ -4765,6 +5107,22 @@ def main():
             cam_data.lens = clamp(safe_float(clens, 28.0), 10.0, 200.0)
             _apply_dof(cam_data, shot_cam, cpos, ctgt, cinematic=cinematic_mode)
             point_camera_at(cam_obj, cpos, ctgt, roll_deg=croll)
+
+            if day_time == "night":
+                lamps = stage.lamps(t, shot_len) if stage else []
+                if rk == "medieval_town" and village_lit:
+                    lamps += [(at, 2.6, 0.6, stage_props.WARM) for at in VILLAGE_LAMPS]
+                if rk == "medieval_town":
+                    bpy.context.view_layer.update()
+                    lamps += moonlight(scene, cam_obj, room_cols[rk])
+                if rk == "cottage":  # the fire in the hearth
+                    lamps.append(((0.0, 7.9, 0.9), 9.0, 0.6, stage_props.WARM))
+                for a in active_rigs:
+                    if a[1]["is_glow"] and not (peek and window_peek.drop(u) > 0.03):  # no glow through the wall
+                        head = a[1]["head"].matrix_world @ Vector((0.0, -0.35, 0.33))
+                        tone = (1.0, 0.16, 0.12) if glow.get("colour") == "red" else (0.3, 0.9, 1.0) if a[1]["char_id"] == "TITAN" else (0.75, 0.4, 1.0)
+                        lamps.append((head, 0.5 * a[1]["scale"], 0.9, tone))
+                lamp_log.append(lamps_in_frame(scene, cam_obj, lamps))
 
             # Workbench's cast shadows streak diagonally across the open village sky.
             if is_wb and rk == "medieval_town":
@@ -4797,6 +5155,16 @@ def main():
             if (f_idx + 1) % max(1, n_frames // 2) == 0 or f_idx == n_frames - 1:
                 log(f"  Shot {s_idx + 1}/{len(shots)} [{rk}/{cam_preset}] frame {f_idx + 1}/{n_frames}")
 
+        if lamp_log:
+            (frames_dir / "lamps.json").write_text(json.dumps(lamp_log))
+        for o, mat in painted:
+            o.data.materials[0] = mat
+        if peek:
+            peek.close()
+        if stage:
+            stage.remove()
+            for rig in cast_rigs.values():
+                rig["root"].rotation_euler.x = 0.0
         log(f"  -> Shot {s_idx + 1}/{len(shots)} rendered {shot_frames} frames in {time.time() - st0:.1f}s")
 
     if total_frames == 0:

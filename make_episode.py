@@ -6,6 +6,7 @@ Runs in standard Python (NO bpy import) and calls blender_scene.py inside Blende
 from __future__ import annotations
 
 import argparse
+import copy
 import asyncio
 import json
 import math
@@ -40,6 +41,10 @@ OUT_RES_PRESETS = {
     "vertical1080": (1080, 1920),
     "1080p": (1920, 1080),
     "1440p": (2560, 1440),
+    "4k": (3840, 2160),
+    "vertical4k": (2160, 3840),
+    "8k": (7680, 4320),
+    "vertical8k": (4320, 7680),
 }
 DEFAULT_OUT_RES = "720p"
 OUT_FPS = 24
@@ -79,6 +84,30 @@ QUALITY_PRESETS = {
         "ffmpeg_preset": "medium",
         "ffmpeg_crf": 16,
     },
+    "shorts": {
+        "desc": "Vertical shorts: 1080x1920 native, every one of the 24 fps drawn (no blended ghosts)",
+        "engine": "workbench",
+        "render_fps": 24,
+        "scale": 100,
+        "img_format": "JPEG",
+        "aa": "8",
+        "jpeg_quality": 95,
+        "ffmpeg_preset": "medium",
+        "ffmpeg_crf": 15,
+        "out_res": "1080p",
+    },
+    "shorts8k": {
+        "desc": "Vertical master: 4320x7680 native H.265, 24 fps. 16x the pixels of shorts: wants 16+ cores and 128 GB",
+        "engine": "workbench",
+        "render_fps": 24,
+        "scale": 100,
+        "img_format": "JPEG",
+        "aa": "FXAA",
+        "jpeg_quality": 95,
+        "ffmpeg_preset": "fast",
+        "ffmpeg_crf": 21,
+        "out_res": "8k",
+    },
     "long": {
         "desc": "13-17 min episodes: 1280x720 native FXAA @ 8 fps -> 24 fps, JPEG 92",
         "engine": "workbench",
@@ -111,6 +140,9 @@ RESAMPLE_LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
 
 BASE_DIR = Path(__file__).parent.resolve()
 BLENDER_SCRIPT = BASE_DIR / "blender_scene.py"
+import nightlight  # noqa: E402
+import staging  # noqa: E402
+
 BUILD_DIR = BASE_DIR / "build"
 OUT_DIR = BASE_DIR / "output"
 MUSIC_DIR = BASE_DIR / "music"
@@ -157,7 +189,7 @@ SpeakerId = Literal["NARRATOR", "ZANE", "JAKE", "MAYA", "VEX", "DOC"]
 BeatId = Literal["normal", "dramatic", "hype", "title", "list", "fast", "twist", "punchline", "shock"]
 SfxId = Literal[
     "", "whoosh", "boom", "thunder", "stone", "chime",
-    "riser", "alarm", "ding", "pop", "comic_boop",
+    "riser", "alarm", "ding", "pop", "comic_boop", "bell",
 ]
 
 VALID_ROOMS = frozenset(get_args(RoomId))
@@ -584,6 +616,9 @@ def direct_cameras(shots: list[dict]) -> None:
         room, cast = shot["room"], shot["cast"]
         if room not in ("medieval_town", "cottage"):
             continue
+        if shot["camera"] == "stage":  # already framed around what the line describes
+            last_room = room
+            continue
         walking = any(m.get("to_slot") for m in cast if m.get("action") != "idle" or len(cast) == 1)
         if room != last_room:
             camera, turn = ("title_wide" if i == 0 else "establishing"), 0
@@ -603,12 +638,12 @@ def direct_cameras(shots: list[dict]) -> None:
 TIME_WORDS = {
     "night": r"\b(night|nights|tonight|midnight|moon|moonlight|bedtime|after dark)\b",
     "sunset": r"\b(evening|dusk|sunset|twilight|nightfall)\b",
-    "morning": r"\b(morning|dawn|sunrise|daybreak|woke)\b",
+    "morning": r"\b(morning|dawn|sunrise|daybreak|woke|sunlight|first light|sun (?:rose|rises|came up))\b",
     "day": r"\b(noon|midday|afternoon|lunch)\b",
 }
 # colour multiplied over each finished frame
 TIME_TINT = {"morning": (1.05, 1.0, 0.93), "day": (1.0, 1.0, 1.0),
-             "sunset": (1.08, 0.85, 0.70), "night": (0.46, 0.55, 0.84)}
+             "sunset": (1.08, 0.85, 0.70), "night": nightlight.LAMPLIT}
 TIME_FX = {"morning": [], "day": ["leaves.light.breeze"], "sunset": ["leaves.light.breeze", "dust.light"],
            "night": ["fireflies.medium"]}
 
@@ -620,34 +655,40 @@ def set_time_of_day(shots: list[dict]) -> None:
         text = str(shot.get("text", "")).lower()
         hits = [(m.start(), name) for name, pat in TIME_WORDS.items() for m in re.finditer(pat, text)]
         found.append(max(hits)[1] if hits else "")
-    now = "day"
-    for i, (shot, said) in enumerate(zip(shots, found)):
+    outs = [staging.lights_out(shot) for shot in shots]
+    found = [said or ("night" if out is not None else "") for said, out in zip(found, outs)]
+    now, dark = "day", False
+    for i, (shot, said, out) in enumerate(zip(shots, found, outs)):
+        shot["dark"], shot["lights_out"] = False, None
+        if shot.get("flashback"):  # long ago, in its own light
+            shot["time"], shot["mood"], shot["fx"] = "day", "day", []
+            continue
         if not any(found):  # nothing said about time: let the day wear on by itself
             said = "sunset" if i >= len(shots) * 0.66 else "day"
         now = said or now
+        if out is not None:
+            now = "night"
+        relit = re.search(r"\b(?:lit|light(?:s|ed)?|relit)\b (?:\w+ ){0,2}(?:lanterns?|lamps?)\b", str(shot.get("text", "")).lower())
+        if now != "night" or relit:
+            dark = False
+        shot["dark"], shot["lights_out"] = dark, None if dark else out  # once out, they stay out until morning
+        dark = dark or out is not None
         if shot["room"] not in ("medieval_town", "cottage"):
             continue
         shot["time"], shot["mood"] = now, "day"
-        shot["fx"] = TIME_FX[now] if shot["room"] == "medieval_town" else []
+        shot["fx"] = TIME_FX[now] if shot["room"] == "medieval_town" and not dark else []  # no fireflies when only the sky is left
 
 
-def apply_time(img: Image.Image, before: str, now: str, k: float) -> Image.Image:
-    """Tint a frame for its time of day, fading over from the previous one."""
-    a, b = TIME_TINT.get(before or now, (1, 1, 1)), TIME_TINT.get(now, (1, 1, 1))
-    tint = [x + (y - x) * k for x, y in zip(a, b)]
-    if max(abs(c - 1.0) for c in tint) < 0.01:
-        return img
-    rgb = np.asarray(img.convert("RGB"), np.float32)
-    out = rgb * np.array(tint, np.float32)
-    dark = max(0.0, min(1.0, (1.0 - tint[0]) * 1.8))
-    if dark > 0:  # lanterns, windows and fires stay lit after dark
-        r, g, bl = rgb[..., 0], rgb[..., 1], rgb[..., 2]
-        lit = ((r > 236) & (g > 194) & (bl > 118) & (bl < 185) & (r - bl > 75)).astype(np.float32)
-        halo = Image.fromarray((lit * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(10 * _UI))
-        glow = np.asarray(halo, np.float32)[..., None] / 255.0
-        out = out * (1 - lit[..., None] * dark) + rgb * lit[..., None] * dark
-        out = out + glow * np.array((150, 95, 35), np.float32) * dark
-    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
+def apply_time(img: Image.Image, before: str, now: str, k: float, lamps: list | None = None, moon: float = 0.0) -> Image.Image:
+    """Light a frame for its time of day, fading over from the previous one."""
+    def lit(when: str) -> Image.Image:
+        if when == "night":
+            return nightlight.relight(img, lamps or [], moon)
+        tint = TIME_TINT.get(when, (1.0, 1.0, 1.0))
+        if max(abs(c - 1.0) for c in tint) < 0.01:
+            return img.convert("RGB")
+        return Image.fromarray(np.clip(np.asarray(img.convert("RGB"), np.float32) * np.array(tint, np.float32), 0, 255).astype(np.uint8))
+    return lit(now) if k >= 1.0 or not before or before == now else Image.blend(lit(before), lit(now), k)
 
 
 def cinema_on() -> bool:
@@ -658,7 +699,7 @@ def set_hits(shots: list[dict]) -> None:
     """Pick one or two shocked moments as impact hits; the last one is the big one."""
     if not cinema_on():
         return
-    shocked = [i for i, sh in enumerate(shots) if i and not sh.get("insert")
+    shocked = [i for i, sh in enumerate(shots) if i and not sh.get("insert") and not sh.get("stage")
                and (any(m.get("action") == "shock" or m.get("eyes") == "shock" for m in sh["cast"])
                     or "!" in str(sh.get("text", "")))]
     late = [i for i in shocked if i >= len(shots) * 0.5]
@@ -676,7 +717,8 @@ def cinematic_finish(img: Image.Image) -> Image.Image:
     """Glow around bright things, deeper blacks, warm light from one side and dark corners."""
     img = img.convert("RGB")
     w, h = img.size
-    small = img.resize((w // 8, h // 8))
+    cell = max(8, round(min(w, h) / 135))  # the glow keeps its size on bigger frames
+    small = img.resize((w // cell, h // cell))
     bright = Image.fromarray(np.clip((np.asarray(small, np.float32) - 175.0) * 2.4, 0, 255).astype(np.uint8))
     bloom = bright.filter(ImageFilter.GaussianBlur(5)).resize((w, h), Image.BILINEAR)
     if (w, h) not in _VIGNETTE:
@@ -696,7 +738,8 @@ def cinematic_finish(img: Image.Image) -> Image.Image:
 def float_bits(img: Image.Image, t: float, seed: int) -> Image.Image:
     """Dust and embers drifting past the lens: near ones large and soft, far ones small."""
     w, h = img.size
-    sw, sh_ = w // 3, h // 3
+    cell = max(3, round(min(w, h) / 360))
+    sw, sh_ = w // cell, h // cell
     layer = Image.new("RGB", (sw, sh_), (0, 0, 0))
     d = ImageDraw.Draw(layer)
     rng = random.Random(seed)
@@ -864,6 +907,7 @@ def validate_and_normalize_story(story: dict) -> dict:
 
     if not cleaned:
         raise ValueError("Story contained zero valid shots after normalization.")
+    staging.stage_story(cleaned, village_room("city_street"), staging.players_of(story))
     direct_cameras(cleaned)
     set_time_of_day(cleaned)
     set_hits(cleaned)
@@ -889,6 +933,24 @@ def build_demo_story(quick_test: bool = False) -> dict:
 
 
 # ---------- GEMINI STORY GENERATOR ----------
+class NotShown(ValueError):
+    """The story says something the viewer would not see."""
+
+
+def require_shown(story: dict, blank_ok: bool = False) -> None:
+    """Every thing and action in the script has to be on screen, or the story is not rendered."""
+    missing = staging.problems(story["shots"], blank_ok)
+    if missing:
+        raise NotShown("\n".join(missing))
+    plans = [sh["stage"] for sh in story["shots"] if sh.get("stage")]
+    log(f"Script check passed: {sum(len(p['things']) for p in plans)} things and "
+        f"{sum(len(p['moves']) for p in plans)} actions will be on screen")
+
+
+def _rewrite_note(err: Exception | None) -> str:
+    return f"\n\nYour last draft was rejected. Rewrite these lines using only the lists above:\n{err}" if isinstance(err, NotShown) else ""
+
+
 def generate_long_story_with_gemini(topic: str, target_min: float, target_max: float) -> dict:
     from google import genai
     from pydantic import BaseModel, Field
@@ -918,6 +980,7 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
         insert_text: str = ""
         text: str = Field(description="Punchy spoken line, 2-22 words.")
         cast: list[CastMember]
+        physical_things: list[str] = Field(default=[], description="Every physical object named in text")
 
     class ActScript(BaseModel):
         shots: list[Shot]
@@ -944,7 +1007,7 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
     for act_idx, (act_name, act_goal) in enumerate(acts, start=1):
         prompt = (
             f"Write {act_name} ({act_idx}/4) for an original 'What If...' 3D animated YouTube story about: '{topic}'.\n"
-            f"{SETTING_RULE}\nGoal: {act_goal}\nTarget: ~{words_per_act} words, {shots_lo}-{shots_hi} shots.\n"
+            f"{SETTING_RULE}\n{staging.PROMPT}\nGoal: {act_goal}\nTarget: ~{words_per_act} words, {shots_lo}-{shots_hi} shots.\n"
             f"Last scene: {last_context or 'Opening scene'}\nRecap: {recap or 'None'}\n"
             "The world is a medieval village: use room=medieval_town outdoors and room=cottage indoors, with no modern things in the story. A character can walk into a house with to_slot=door_left, door_right or door_barn, or come out by starting at that slot. "
         "Use flashback=true for backstory lines. When a line is about a written message or a time, set insert=note or clock and put the words or HH:MM in insert_text. "
@@ -956,22 +1019,23 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
         )
         dicts: list[dict] = []
         last_err: Exception | None = None
-        for attempt in range(1, 4):
+        for attempt in range(1, 6):
             try:
                 interaction = client.interactions.create(
                     model=model_id,
-                    input=prompt,
+                    input=prompt + _rewrite_note(last_err),
                     response_format={"type": "text", "mime_type": "application/json", "schema": ActScript.model_json_schema()},
                 )
                 act = ActScript.model_validate_json((interaction.output_text or "").strip())
                 if not act.shots:
                     raise ValueError(f"{act_name} returned zero shots.")
                 dicts = [s.model_dump(exclude_none=True) for s in act.shots]
+                require_shown(validate_and_normalize_story({"title": topic, "shots": copy.deepcopy(dicts)}))
                 break
             except Exception as exc:
                 last_err = exc
-                log(f"WARN: {act_name} attempt {attempt}/3 failed: {exc}")
-                if attempt < 3:
+                log(f"WARN: {act_name} attempt {attempt}/5 failed: {exc}")
+                if attempt < 5:
                     time.sleep((2 ** attempt) + random.uniform(0.1, 0.7))
         if not dicts:
             raise RuntimeError(f"Failed to generate {act_name}: {last_err}")
@@ -1031,6 +1095,7 @@ def generate_short_story_with_gemini(topic: str, target_seconds: float = 75.0) -
         insert_text: str = ""
         text: str = Field(description="Punchy spoken line, 2-18 words.")
         cast: list[CastMember]
+        physical_things: list[str] = Field(default=[], description="Every physical object named in text")
 
     class ShortScript(BaseModel):
         title: str = Field(description="Short, clickable title, max 8 words")
@@ -1049,7 +1114,7 @@ def generate_short_story_with_gemini(topic: str, target_seconds: float = 75.0) -
     prompt = (
         f"{SHORT_HOOK_PROMPT}\n\n"
         f"Subject: {subject}\n"
-        f"{SETTING_RULE}\n"
+        f"{SETTING_RULE}\n{staging.PROMPT}\n"
         f"Format: ONE vertical short, {target:.0f} seconds, {shots_target} shots "
         f"({max(8, shots_target - 3)}-{shots_target + 3} is fine).\n"
         "Structure that keeps retention on Roblox shorts:\n"
@@ -1068,11 +1133,11 @@ def generate_short_story_with_gemini(topic: str, target_seconds: float = 75.0) -
         "DOC, TITAN and ENTITY are optional supporting roles."
     )
     last_err: Exception | None = None
-    for attempt in range(1, 4):
+    for attempt in range(1, 6):
         try:
             interaction = client.interactions.create(
                 model=model_id,
-                input=prompt,
+                input=prompt + _rewrite_note(last_err),
                 response_format={"type": "text", "mime_type": "application/json", "schema": ShortScript.model_json_schema()},
             )
             script = ShortScript.model_validate_json((interaction.output_text or "").strip())
@@ -1081,13 +1146,14 @@ def generate_short_story_with_gemini(topic: str, target_seconds: float = 75.0) -
             story = validate_and_normalize_story(
                 {"title": script.title or subject, "shots": [s.model_dump(exclude_none=True) for s in script.shots]}
             )
+            require_shown(story)
             log(f"Short: '{story['title']}' | {len(story['shots'])} shots | hook: {script.hook}")
             _atomic_write_json(BUILD_DIR / "story.json", story)
             return story
         except Exception as exc:
             last_err = exc
-            log(f"WARN: short generation attempt {attempt}/3 failed: {exc}")
-            if attempt < 3:
+            log(f"WARN: short generation attempt {attempt}/5 failed: {exc}")
+            if attempt < 5:
                 time.sleep((2 ** attempt) + random.uniform(0.1, 0.7))
     raise RuntimeError(f"Short story generation failed: {last_err}")
 
@@ -1451,6 +1517,10 @@ def make_sfx(kind: str, sr: int = SR, seed: int = 42) -> np.ndarray:
     elif k == "pop":
         d = 0.16; t = np.linspace(0, d, int(sr * d), endpoint=False)
         raw = np.sin(2 * np.pi * np.cumsum(320.0 + 980.0 * np.exp(-26.0 * t)) / sr) * np.exp(-18.0 * t) * 0.65
+    elif k == "bell":
+        d = 2.4; t = np.linspace(0, d, int(sr * d), endpoint=False)
+        raw = sum(a * np.sin(2 * np.pi * 196.0 * r * t) * np.exp(-c * t) for r, a, c in
+                  ((0.5, 0.35, 1.1), (1.0, 0.5, 1.5), (1.19, 0.3, 2.0), (1.5, 0.22, 2.4), (2.0, 0.35, 2.8), (2.67, 0.18, 4.5), (4.1, 0.12, 7.0)))
     elif k == "comic_boop":
         d = 0.24; t = np.linspace(0, d, int(sr * d), endpoint=False)
         raw = np.sin(2 * np.pi * np.cumsum(240.0 + 360.0 * (t / d)) / sr) * np.sin(np.pi * t / d) * 0.55
@@ -1553,6 +1623,21 @@ def mix_episode_audio(story: dict, shot_samples: list[np.ndarray], enable_music:
         lead_n = int(round(0.05 * sr))
         raw_len = int(np.asarray(arr).size if arr is not None else 0)
         dur = max(0.35, (lead_n + raw_len + pause_n) / float(sr))
+        longer = dur
+        if shot.get("lights_out") is not None:  # long enough to see the dark settle
+            longer = staging.clock({"at": shot["lights_out"]}, dur) + 2.3
+        if shot.get("words") and not shot.get("insert"):  # stay until the paper has been read
+            shot["words_at"], done = staging.words_time(shot, dur)
+            longer = max(longer, done)
+        if longer > dur:
+            for mv in (shot.get("stage") or {}).get("moves", []):  # actions keep landing on their words
+                mv["at"] = mv["at"] * dur / longer
+            for k in ("sfx_at", "lights_out"):
+                if shot.get(k) is not None:
+                    shot[k] = shot[k] * dur / longer
+            dur = longer
+        if shot.get("insert") == "note":
+            dur = max(dur, 0.8 + 0.34 * len(str(shot.get("insert_text", "")).split()))
         out_frames = max(1, int(round(dur * OUT_FPS)))
         target_n = int(round((out_frames / float(OUT_FPS)) * sr))
         clip = _aligned_shot_clip(shot, arr, target_n / float(sr), sr)
@@ -1562,6 +1647,7 @@ def mix_episode_audio(story: dict, shot_samples: list[np.ndarray], enable_music:
             "room": shot["room"],
             "mood": shot["mood"],
             "sfx": shot.get("sfx", ""),
+            "sfx_at": shot.get("sfx_at"),
             "clock": shot.get("insert") == "clock",
             "music_cut": bool(shot.get("music_cut", False)),
             "start_sec": sec_cursor,
@@ -1586,6 +1672,8 @@ def mix_episode_audio(story: dict, shot_samples: list[np.ndarray], enable_music:
         s_idx = int(round(sp["start_sec"] * sr))
         if sp["sfx"]:
             fx = make_sfx(sp["sfx"], sr=sr, seed=100 + sp["index"])
+            if sp.get("sfx_at") is not None:  # on the action, not on the cut
+                s_idx += int(staging.clock({"at": sp["sfx_at"]}, sp["duration"]) * sr)
             if fx.size and s_idx < mix.size:
                 e_idx = min(mix.size, s_idx + fx.size)
                 mix[s_idx:e_idx] += fx[:e_idx - s_idx] * 0.55
@@ -2069,7 +2157,7 @@ def _apply_fake_bloom(img: Image.Image, mood: str) -> Image.Image:
     thresh = float(p["bloom_thresh"])
     if strength <= 0.01:
         return img
-    bw, bh = max(80, img.width // 4), max(45, img.height // 4)
+    bw, bh = max(80, img.width // max(4, round(min(img.size) / 270))), max(45, img.height // max(4, round(min(img.size) / 270)))
     small = np.asarray(img.resize((bw, bh), Image.Resampling.BILINEAR), dtype=np.float32)
     luma = small[..., 0] * 0.299 + small[..., 1] * 0.587 + small[..., 2] * 0.114
     mask = np.clip((luma - thresh) / max(1.0, 255.0 - thresh), 0.0, 1.0)[..., None]
@@ -2147,15 +2235,30 @@ def apply_flash(img: Image.Image, local_t: float, mood: str = "") -> Image.Image
 
 def _draw_badge(overlay: Image.Image, badge: str) -> None:
     d = ImageDraw.Draw(overlay)
-    font = load_font(26, heavy=True)
-    bb = d.textbbox((0, 0), badge, font=font)
-    tw, th = bb[2] - bb[0], bb[3] - bb[1]
-    pad_x, pad_y = 18, 10
-    box = (36, 28, 36 + tw + pad_x * 2, 28 + th + pad_y * 2)
-    shadow = (box[0] + 2, box[1] + 4, box[2] + 2, box[3] + 4)
-    d.rounded_rectangle(shadow, radius=12, fill=(0, 0, 0, 110))
-    d.rounded_rectangle(box, radius=12, fill=(10, 16, 30, 218), outline=(56, 214, 255, 235), width=3)
-    d.text((36 + pad_x, 28 + pad_y - bb[1]), badge, font=font, fill=(255, 255, 255, 255))
+    w, h = overlay.size
+    tall = h > w  # a phone screen needs bigger letters, clear of the app's own buttons at the top
+    size = int(w * 0.085) if tall else 26
+    while size > 20 and d.textlength(badge, font=load_font(size, heavy=True)) > w * 0.7:
+        size -= 2
+    font = load_font(size, heavy=True)
+    when = re.match(r"^(\d{1,2}):(\d\d)\b", badge)
+    face = int(size * 1.15) if when else 0  # a time gets a little clock in front of it
+    pad = int(size * 0.42)
+    tw, th = int(d.textlength(badge, font=font)), int(size * 1.15)
+    x = (w - (tw + face + pad * (3 if when else 2))) // 2 if tall else 36
+    y = int(h * 0.075) if tall else 28
+    box = (x, y, x + tw + face + pad * (3 if when else 2), y + th + pad)
+    d.rounded_rectangle([v + o for v, o in zip(box, (3, 6, 3, 6))], radius=pad, fill=(0, 0, 0, 110))
+    d.rounded_rectangle(box, radius=pad, fill=(10, 16, 30, 225), outline=(255, 214, 110, 255), width=max(3, size // 16))
+    mid = (box[1] + box[3]) // 2
+    if when:
+        cx, r = x + pad + face // 2, face / 2
+        d.ellipse((cx - r, mid - r, cx + r, mid + r), fill=(247, 235, 205, 255), outline=(120, 70, 35, 255), width=max(2, size // 14))
+        hour, minute = int(when.group(1)) % 12, int(when.group(2))
+        for turn, reach, thick in ((hour + minute / 60.0, 0.45, 9), (minute / 5.0, 0.7, 14)):
+            a = math.radians(turn * 30.0)
+            d.line([(cx, mid), (cx + math.sin(a) * r * reach, mid - math.cos(a) * r * reach)], fill=(45, 32, 28, 255), width=max(2, size // thick))
+    d.text((box[2] - pad - tw / 2, mid), badge, font=font, fill=(255, 255, 255, 255), anchor="mm")
 
 
 def _wrap_balanced(text: str, width: int = 38, max_lines: int = 3) -> list[str]:
@@ -2249,6 +2352,11 @@ def _pick_keyword(text: str) -> str:
     if not scored:
         return max(words, key=len)
     return max(scored)[2]
+
+
+def _px(n: int) -> int:
+    """A line width drawn for 1080p, kept in proportion on bigger frames."""
+    return max(n, round(n * min(W, H) / 1080))
 
 
 def _draw_outlined_text(d, xy, text, font, fill, stroke=6, shadow=True):
@@ -2348,13 +2456,13 @@ def _draw_word(overlay: Image.Image, chunk: str, keyword: str) -> None:
     size = int(min(overlay.width, overlay.height) * (0.105 if loud else 0.083))
     while True:
         font = _serif_font(size)
-        bb = d.textbbox((0, 0), chunk, font=font, stroke_width=9)
+        bb = d.textbbox((0, 0), chunk, font=font, stroke_width=_px(9))
         if bb[2] - bb[0] <= overlay.width * 0.9 or size <= 24:
             break
         size -= 4
     x = (overlay.width - (bb[2] - bb[0])) // 2 - bb[0]
     y = int(overlay.height * 0.71) - (bb[3] - bb[1]) // 2 - bb[1]
-    _draw_outlined_text(d, (x, y), chunk, font, (255, 221, 138, 255) if loud else CAPTION_WHITE, stroke=9)
+    _draw_outlined_text(d, (x, y), chunk, font, (255, 221, 138, 255) if loud else CAPTION_WHITE, stroke=_px(9))
 
 
 def _serif_font(size: int):
@@ -2420,15 +2528,28 @@ def _draw_insert(overlay: Image.Image, kind: str, text: str, t: float = 99.0) ->
         d.line([(cx, cy), point(sec / 5.0, 0.68)], fill=(190, 55, 40, 255), width=max(2, side // 110))
         k = side // 36
         d.ellipse((cx - k, cy - k, cx + k, cy + k), fill=ink)
-    else:
-        d.rectangle(box, fill=paper)
-        lines = textwrap.wrap(text or "...", width=16) or ["..."]
-        size = min(side // 7, int(side * 0.62 / len(lines)))
-        while size > 10 and max(d.textlength(ln, font=load_font(size)) for ln in lines) > side * 0.85:
-            size -= 2
+    else:  # a parchment big enough to read on a phone with the sound off
+        wide = int(min(w, h) * 0.84)
+        words = (text or "...").strip().upper()
+        size = int(wide * 0.15)
+        while True:
+            font = _serif_font(size)
+            lines = textwrap.wrap(words, width=max(6, int(wide * 0.84 / (size * 0.78)))) or ["..."]
+            if size <= 24 or (max(d.textlength(ln, font=font) for ln in lines) <= wide * 0.84 and len(lines) * size * 1.3 <= min(w * 0.95, h * 0.42)):
+                break
+            size -= 3
+        cy = int(h * 0.36) if h > w else int(h * 0.42)
+        half, roll = int(len(lines) * size * 0.65 + size * 0.75), max(12, wide // 26)
+        left, right = cx - wide // 2, cx + wide // 2
+        shade = Image.new("RGBA", overlay.size, (0, 0, 0, 0))
+        ImageDraw.Draw(shade).rectangle((left + 8, cy - half, right + 8, cy + half + roll * 2), fill=(0, 0, 0, 150))
+        overlay.alpha_composite(shade.filter(ImageFilter.GaussianBlur(18 * _UI)))
+        d.rectangle((left + roll, cy - half, right - roll, cy + half), fill=paper, outline=(196, 164, 108, 255), width=max(3, roll // 4))
+        for y in (cy - half, cy + half):  # the rolled ends
+            d.rounded_rectangle((left, y - roll, right, y + roll), radius=roll, fill=(138, 90, 51, 255), outline=(74, 48, 32, 255), width=max(2, roll // 6))
+            d.rounded_rectangle((left + roll * 2, y - roll, right - roll * 2, y + roll), radius=roll // 2, fill=(228, 204, 152, 255))
         for i, ln in enumerate(lines):
-            d.text((cx, cy + (i - (len(lines) - 1) / 2.0) * size * 1.4), ln,
-                   font=load_font(size), fill=ink, anchor="mm")
+            d.text((cx, cy + (i - (len(lines) - 1) / 2.0) * size * 1.3), ln, font=font, fill=ink, anchor="mm")
 
 
 def _sepia(img: Image.Image) -> Image.Image:
@@ -2448,9 +2569,9 @@ def _draw_hook(overlay: Image.Image, text: str) -> None:
     lh = int(font.size * 1.18) if hasattr(font, "size") else 48
     y = int(overlay.height * 0.055)
     for ln in lines:
-        bb = d.textbbox((0, 0), ln.upper(), font=font, stroke_width=8)
+        bb = d.textbbox((0, 0), ln.upper(), font=font, stroke_width=_px(8))
         x = (overlay.width - (bb[2] - bb[0])) // 2
-        _draw_outlined_text(d, (x, y - bb[1]), ln.upper(), font, CAPTION_YELLOW, stroke=8)
+        _draw_outlined_text(d, (x, y - bb[1]), ln.upper(), font, CAPTION_YELLOW, stroke=_px(8))
         y += lh
 
 
@@ -2519,6 +2640,12 @@ def fit_render_budget(cfg: dict, total_frames: int, budget: int = RENDER_BUDGET_
     return trial
 
 
+def check_frame_shape(size: tuple) -> None:
+    """A drawn frame of another shape would be stretched to fit, so stop instead."""
+    if abs(size[0] * H - size[1] * W) > 0.01 * size[1] * W:
+        raise RuntimeError(f"Blender drew {size[0]}x{size[1]} frames for a {W}x{H} video")
+
+
 def composite_frame(raw_frame: Image.Image, shot: dict, gf: int, lf: int, scale: int = 100) -> Image.Image:
     local_t = lf / float(OUT_FPS)
     mood = shot["mood"]
@@ -2564,13 +2691,14 @@ def _build_title_layers(size: tuple[int, int], title_card: str, scale: float) ->
     font_px = int(min(base, base * size[0] * 0.86 / max(1.0, widest)) * min(scale, 1.08))
     font = load_font(max(12, font_px), heavy=True)
     step = int(font_px * 1.22)
-    y_cursor = size[1] // 2 - step * len(wrapped) // 2
+    # Faces sit mid-frame in a vertical short, so the title goes above them.
+    y_cursor = int(size[1] * 0.11) if size[1] > size[0] else size[1] // 2 - step * len(wrapped) // 2
     palette = [(255, 255, 255, 255), (255, 214, 64, 255), (72, 225, 255, 255)]
     for i, ln in enumerate(wrapped):
-        bb = d.textbbox((0, 0), ln, font=font, stroke_width=6)
+        bb = d.textbbox((0, 0), ln, font=font, stroke_width=_px(6))
         x = (size[0] - (bb[2] - bb[0])) // 2
-        ds.text((x + 4, y_cursor + 8), ln, font=font, fill=(0, 0, 0, 185), stroke_width=8, stroke_fill=(0, 0, 0, 150))
-        d.text((x, y_cursor), ln, font=font, fill=palette[i % len(palette)], stroke_width=6, stroke_fill=(8, 12, 24, 248))
+        ds.text((x + 4, y_cursor + 8), ln, font=font, fill=(0, 0, 0, 185), stroke_width=_px(8), stroke_fill=(0, 0, 0, 150))
+        d.text((x, y_cursor), ln, font=font, fill=palette[i % len(palette)], stroke_width=_px(6), stroke_fill=(8, 12, 24, 248))
         y_cursor += step
     shadow = shadow.filter(ImageFilter.GaussianBlur(radius=5))
     glow = layer.filter(ImageFilter.GaussianBlur(radius=6))
@@ -2599,58 +2727,51 @@ def composite_and_encode(
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(OUT_FPS), "-i", "-",
         "-i", str(mixed_wav),
         "-vf", "unsharp=5:5:0.85:5:5:0.0,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
-        "-c:v", "libx264", "-tune", "animation", "-profile:v", "high", "-level", "4.1",
+        *(("-c:v", "libx264", "-tune", "animation", "-profile:v", "high", "-level", "4.1") if W * H <= 2_300_000
+          else ("-c:v", "libx265", "-tag:v", "hvc1", "-x265-params", "log-level=error")),  # H.264 players stop at 4K
         "-pix_fmt", "yuv420p", "-preset", preset, "-crf", crf,
         "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest",
         str(out_mp4),
     ]
-    log(f"Encoding video via FFmpeg (libx264 preset={preset}, crf={crf}, tune=animation, bt709)...")
+    log(f"Encoding video via FFmpeg ({W}x{H}, preset={preset}, crf={crf}, tune=animation, bt709)...")
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdin is not None
     total_out_frames = shot_spans[-1]["end_frame"]
     rf_total = len(rendered_frames)
     use_per_shot = rf_total == sum(cnt for _s, cnt in render_ranges) and len(render_ranges) == len(shot_spans)
-    graded_cache: dict[tuple[int, str], Image.Image] = {}
-    graded_order: list[tuple[int, str]] = []
     interpolate = bool(interp) and int(render_fps) < OUT_FPS
-    last_static_key: tuple | None = None
-    last_static_bytes: bytes | None = None
     frames_written = 0
 
     def _grade_one(idx: int, mood_key: str) -> Image.Image:
         with Image.open(rendered_frames[idx]) as im:
+            check_frame_shape(im.size)
             base = im.convert("RGB")
             if base.size != (W, H):
                 base = _apply_upscale_sharpen(base.resize((W, H), RESAMPLE_LANCZOS), render_scale)
         return apply_mood_grade(base, mood_key)
 
-    # Grading is the encoder's hot spot and PIL/numpy release the GIL, so grade
-    # each shot's frames on a small thread pool while the previous ones encode.
-    from concurrent.futures import ThreadPoolExecutor
-    grade_workers = max(1, min(4, (os.cpu_count() or 2)))
-    grade_pool = ThreadPoolExecutor(max_workers=grade_workers) if grade_workers > 1 else None
-    pending: dict[tuple[int, str], object] = {}
+    # PIL and numpy release the GIL, so several frames are finished at once and
+    # written in order. Only a short queue is kept, to hold memory down at 1080p.
+    from collections import deque
+    from concurrent.futures import Future, ThreadPoolExecutor
+    workers = max(1, int(os.getenv("COMPOSITE_JOBS") or min(8, os.cpu_count() or 2)))
+    if W * H > 2_300_000 and hasattr(os, "sysconf"):  # a finished 8K frame needs about 3 GB while it is worked on
+        ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9
+        workers = max(1, min(workers, int(ram * 0.7 / (3.0 * W * H / 33_177_600))))
+    grade_pool = ThreadPoolExecutor(max_workers=workers)
+    frame_pool = ThreadPoolExecutor(max_workers=workers)
+    graded: dict[tuple[int, str], Future] = {}
+    queue: deque[Future] = deque()
 
-    def _prefetch(start: int, count: int, mood_key: str) -> None:
-        if grade_pool is None:
-            return
-        for idx in range(start, start + count):
-            if (idx, mood_key) not in graded_cache:
-                pending[(idx, mood_key)] = grade_pool.submit(_grade_one, idx, mood_key)
-
-    def _graded(idx: int, mood_key: str) -> Image.Image:
+    def _graded(idx: int, mood_key: str) -> Future:
         ck = (idx, mood_key)
-        hit = graded_cache.get(ck)
-        if hit is not None:
-            return hit
-        fut = pending.pop(ck, None)
-        out = fut.result() if fut is not None else _grade_one(idx, mood_key)
-        graded_cache[ck] = out
-        graded_order.append(ck)
-        while len(graded_order) > 24:
-            graded_cache.pop(graded_order.pop(0), None)
-        return out
+        if ck not in graded:
+            graded[ck] = grade_pool.submit(_grade_one, idx, mood_key)
+            while len(graded) > 4:
+                graded.pop(next(iter(graded)))
+        return graded[ck]
+
     enc_t0 = time.time()
     last_log_t = enc_t0
     log_step = max(240, total_out_frames // 10)
@@ -2664,8 +2785,6 @@ def composite_and_encode(
             has_flash = bool(shot.get("flash"))
             title_card = shot.get("title_card", "")
 
-            _prefetch(rf_start, rf_count, mood)
-
             flashback = bool(shot.get("flashback"))
             insert_layer = None
             if shot.get("insert") in INSERT_KINDS:
@@ -2673,6 +2792,12 @@ def composite_and_encode(
                 _draw_insert(insert_layer, shot["insert"], str(shot.get("insert_text", "")))
                 insert_layer = _fit_overlay(insert_layer, (W, H))
 
+            words_layer, words_at = None, shot.get("words_at")
+            if words_at is not None:
+                words_layer = _new_overlay()
+                _draw_insert(words_layer, "note", shot["words"])
+            lamps = nightlight.lamps_of(rendered_frames[rf_start]) if use_per_shot and shot.get("time") == "night" else []
+            out_at = None if shot.get("lights_out") is None else staging.clock({"at": shot["lights_out"]}, sp["duration"])
             badge_layer = None
             if badge_text:
                 badge_layer = _new_overlay()
@@ -2695,6 +2820,59 @@ def composite_and_encode(
                 return sub_layers[i]
             title_settled = _build_title_layers((W, H), title_card, ease_out_back(1.0, overshoot=1.18)) if title_card else None
 
+            def _finish(first, second, frac, local_t, gf, lf, fade, day_before, day_time,
+                        shake_active, flash_active, title_animating, clock, caption, lamps_now, moon) -> bytes:
+                img, nxt = first.result(), second.result()
+                if nxt is not img and frac > 0.0:
+                    if ImageStat.Stat(ImageChops.difference(
+                            img.resize((36, 64)).convert("L"),
+                            nxt.resize((36, 64)).convert("L"))).mean[0] > 9.0:
+                        img = img if frac < 0.5 else nxt  # too different to blend
+                    else:
+                        img = Image.blend(img, nxt, frac)
+                if day_time:
+                    img = apply_time(img, day_before, day_time, fade, lamps_now, moon)
+                if cinema_on():
+                    img = cinematic_finish(img)
+                    if insert_layer is None and not shot.get("dark"):
+                        img = float_bits(img, local_t + s_idx * 2.3, seed=s_idx % 5)
+                    if shot.get("hit"):
+                        img = impact(img, local_t, shot["hit"])
+                if flashback:
+                    img = _sepia(img)
+                if insert_layer is not None:
+                    img = img.filter(ImageFilter.GaussianBlur(8 * _UI))
+                if shake_active:
+                    img = apply_shake(img, lf, local_t)
+                if flash_active:
+                    img = apply_flash(img, local_t, mood=mood)
+                rgba = img.convert("RGBA")
+                if fx:
+                    rgba = _blit_overlay(rgba, effects.render(rgba.size, fx, gf / float(OUT_FPS)))
+                if clock:
+                    rgba = _blit_overlay(rgba, _clock_layer(str(shot.get("insert_text", "")), local_t))
+                elif insert_layer is not None:
+                    rgba = _blit_overlay(rgba, insert_layer)
+                if words_layer is not None and local_t >= words_at:  # the paper comes up close, big enough to read
+                    k = min(1.0, (local_t - words_at) / 0.3)
+                    rgba = Image.blend(rgba, Image.new("RGBA", rgba.size, (8, 10, 20, 255)), 0.35 * k)
+                    grow = 0.35 + 0.65 * ease_out_back(k)
+                    card = words_layer
+                    if k < 1.0:
+                        small = words_layer.resize((max(1, int(W * grow)), max(1, int(H * grow))), RESAMPLE_LANCZOS)
+                        card = _new_overlay()
+                        card.paste(small, (int(W * (1 - grow) / 2), int(H * 0.36 * (1 - grow))))
+                    rgba = _blit_overlay(rgba, card)
+                if badge_layer is not None:
+                    rgba = _blit_overlay(rgba, badge_layer)
+                if title_card:
+                    tl = _build_title_layers((W, H), title_card, ease_out_back(local_t / 0.28, overshoot=1.18)) if title_animating else title_settled
+                    if tl is not None:
+                        shadow, glow, layer = tl
+                        rgba = _blit_overlay(_blit_overlay(_blit_overlay(rgba, shadow), glow), layer)
+                return _blit_overlay(rgba, caption).convert("RGB").tobytes()
+
+            last_static = None
             for lf in range(out_n):
                 gf = sp["start_frame"] + lf
                 local_t = lf / float(OUT_FPS)
@@ -2725,54 +2903,22 @@ def composite_and_encode(
                 word_i = _chunk_at(chunks, local_t, sp.get("speech_sec", sp["duration"])) if chunks else 0
                 day_time = shot.get("time", "")
                 day_before = story["shots"][s_idx - 1].get("time", "") if s_idx else ""
-                fade = 1.0 if not day_before or day_before == day_time else min(1.0, local_t / 1.2)
-                static_key = (s_idx, gi0, gi1, round(frac, 4), word_i, round(fade, 3))
-
-                if is_static and last_static_key == static_key and last_static_bytes is not None:
-                    proc.stdin.write(last_static_bytes)
+                cut = bool(s_idx and (shot.get("flashback") or story["shots"][s_idx - 1].get("flashback")))
+                fade = 1.0 if cut or not day_before or day_before == day_time else min(1.0, local_t / 1.2)
+                moon = 1.0 if shot.get("dark") else 0.0 if out_at is None else max(0.0, min(1.0, (local_t - out_at) / nightlight.FADE_SEC))
+                lamps_now = nightlight.between(lamps[min(i0, len(lamps) - 1)], lamps[min(i1, len(lamps) - 1)], frac) if lamps else []
+                static_key = (gi0, gi1, round(frac, 4), word_i, round(fade, 3), round(moon, 2), words_at is not None and min(local_t, words_at + 0.3))
+                if is_static and last_static is not None and last_static[0] == static_key:
+                    job = last_static[1]
                 else:
-                    img = _graded(gi0, mood)
-                    if gi1 != gi0 and frac > 0.0 and ImageStat.Stat(ImageChops.difference(
-                            _graded(gi0, mood).resize((36, 64)).convert("L"),
-                            _graded(gi1, mood).resize((36, 64)).convert("L"))).mean[0] > 9.0:
-                        img = _graded(gi0 if frac < 0.5 else gi1, mood)  # too different to blend
-                    elif gi1 != gi0 and frac > 0.0:
-                        img = Image.blend(img, _graded(gi1, mood), frac)
-                    if day_time:
-                        img = apply_time(img, day_before, day_time, fade)
-                    if cinema_on():
-                        img = cinematic_finish(img)
-                        if insert_layer is None:
-                            img = float_bits(img, local_t + s_idx * 2.3, seed=s_idx % 5)
-                        if shot.get("hit"):
-                            img = impact(img, local_t, shot["hit"])
-                    if flashback:
-                        img = _sepia(img)
-                    if insert_layer is not None:
-                        img = img.filter(ImageFilter.GaussianBlur(8 * _UI))
-                    if shake_active:
-                        img = apply_shake(img, lf, local_t)
-                    if flash_active:
-                        img = apply_flash(img, local_t, mood=mood)
-                    rgba = img.convert("RGBA")
-                    if fx:
-                        rgba = _blit_overlay(rgba, effects.render(rgba.size, fx, gf / float(OUT_FPS)))
-                    if clock:
-                        rgba = _blit_overlay(rgba, _clock_layer(str(shot.get("insert_text", "")), local_t))
-                    elif insert_layer is not None:
-                        rgba = _blit_overlay(rgba, insert_layer)
-                    if badge_layer is not None:
-                        rgba = _blit_overlay(rgba, badge_layer)
-                    if title_card:
-                        tl = _build_title_layers((W, H), title_card, ease_out_back(local_t / 0.28, overshoot=1.18)) if title_animating else title_settled
-                        if tl is not None:
-                            shadow, glow, layer = tl
-                            rgba = _blit_overlay(_blit_overlay(_blit_overlay(rgba, shadow), glow), layer)
-                    frame_bytes = _blit_overlay(rgba, _caption(word_i)).convert("RGB").tobytes()
-                    if is_static:
-                        last_static_key = static_key
-                        last_static_bytes = frame_bytes
-                    proc.stdin.write(frame_bytes)
+                    job = frame_pool.submit(
+                        _finish, _graded(gi0, mood), _graded(gi1, mood), frac, local_t, gf, lf, fade,
+                        day_before, day_time, shake_active, flash_active, title_animating, clock,
+                        _caption(word_i), lamps_now, moon)
+                    last_static = (static_key, job) if is_static else None
+                queue.append(job)
+                if len(queue) > workers * 2:
+                    proc.stdin.write(queue.popleft().result())
 
                 frames_written += 1
                 now = time.time()
@@ -2782,12 +2928,15 @@ def composite_and_encode(
                     eta = (total_out_frames - frames_written) / max(0.1, fps_rate)
                     log(f"  Composite/encode: {frames_written}/{total_out_frames} ({100.0 * frames_written / max(1, total_out_frames):.0f}%) | {fps_rate:.1f} fps | ETA {eta:.0f}s")
                     last_log_t = now
+            # Frames use this shot's layers, so finish them before the next shot begins.
+            while queue:
+                proc.stdin.write(queue.popleft().result())
         proc.stdin.close()
     except BrokenPipeError:
         pass
     finally:
-        if grade_pool is not None:
-            grade_pool.shutdown(wait=False)
+        for pool in (frame_pool, grade_pool):
+            pool.shutdown(wait=False, cancel_futures=True)
     err = proc.stderr.read().decode(errors="ignore") if proc.stderr else ""
     if proc.wait() != 0 or not out_mp4.is_file() or out_mp4.stat().st_size == 0:
         sys.exit(f"ERROR: ffmpeg encode failed: {err.strip()}")
@@ -2827,7 +2976,7 @@ def resolve_render_config(args: argparse.Namespace) -> dict:
         use_textures = True
     out_res = str(args.out_res or p.get("out_res") or DEFAULT_OUT_RES).lower().strip()
     if getattr(args, "aspect", None) == "9:16" and not args.out_res:
-        out_res = "vertical"
+        out_res = {"1080p": "vertical1080", "vertical1080": "vertical1080", "4k": "vertical4k", "8k": "vertical8k"}.get(out_res, "vertical")
     if out_res not in OUT_RES_PRESETS:
         out_res = DEFAULT_OUT_RES
 
@@ -2876,10 +3025,10 @@ def resolve_render_config(args: argparse.Namespace) -> dict:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Automated Headless Blender 3D 'What If...' Episode Builder")
-    p.add_argument("--preset", choices=("fast", "balanced", "long", "sharp", "youtube"), default=DEFAULT_PRESET, help="Quality/speed preset (explicit flags override preset)")
+    p.add_argument("--preset", choices=tuple(QUALITY_PRESETS), default=DEFAULT_PRESET, help="Quality/speed preset (explicit flags override preset)")
     p.add_argument("--out-res", dest="out_res", choices=tuple(OUT_RES_PRESETS), default=None, help="Output resolution (default 720p; the youtube preset picks 1080p)")
     p.add_argument("--no-interp", action="store_true", help="Disable motion cross-blending (held frames instead of smooth 24 fps)")
-    p.add_argument("--list-presets", action="store_true", help="Show the 3 built-in render presets and exit")
+    p.add_argument("--list-presets", action="store_true", help="Show the built-in render presets and exit")
     p.add_argument("--mode", choices=("demo", "file", "generate", "short", "voice_test"), default="demo")
     p.add_argument("--target-seconds", type=float, default=75.0, dest="target_seconds",
                    help="Target length for --mode short (default 75 = a 1:15 short)")
@@ -2917,6 +3066,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="Fill every uncast role with a stable pick from the character library")
     p.add_argument("--list-characters", action="store_true",
                    help="List the character library and the current cast, then exit")
+    p.add_argument("--allow-unshown", action="store_true",
+                   help="Render even if the script mentions things or actions the video cannot show")
     p.add_argument("--no-props", action="store_true",
                    help="Skip the downloaded Poly Pizza / Poly Haven background props")
     p.add_argument("--props-per-room", type=int, default=None,
@@ -2998,6 +3149,16 @@ def main(argv: list[str] | None = None) -> None:
         auto=bool(args.auto_cast),
     )
     story = validate_and_normalize_story(raw_story)
+    try:
+        for n, sh in enumerate(story["shots"], 1):
+            if args.mode == "file" and staging.has_paper(sh) and not sh.get("words"):
+                log(f"NOTE shot {n}: nobody can read the paper, put its words in insert_text")
+        require_shown(story, blank_ok=args.mode == "file")
+    except NotShown as exc:
+        if not args.allow_unshown:
+            sys.exit(f"ERROR: not rendering, the script says things the video would not show:\n{exc}\n"
+                     "Reword those lines, or pass --allow-unshown to render anyway.")
+        log(f"WARN: rendering although some things are not shown:\n{exc}")
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
     audio_dir = BUILD_DIR / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
@@ -3036,7 +3197,7 @@ def main(argv: list[str] | None = None) -> None:
     if render_jobs is None:
         env_jobs = os.getenv("RENDER_JOBS", "").strip()
         render_jobs = int(env_jobs) if env_jobs.isdigit() else min(4, os.cpu_count() or 1)
-    render_jobs = max(1, min(16, int(render_jobs)))
+    render_jobs = max(1, min(16, int(render_jobs), len(story["shots"])))
     log(f"Render jobs: {render_jobs} Blender process(es)")
     tail = run_blender_render(
         manifest_path, frames_dir,

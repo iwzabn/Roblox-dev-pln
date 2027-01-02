@@ -249,15 +249,16 @@ on:
           - eevee
         default: workbench
       preset:
-        description: "long = 720p FXAA@8fps for 13-17 min eps | fast | balanced | sharp | youtube"
+        description: "shorts (best, smooth 24 fps) | sharp (about 3x faster) | long (13-17 min eps) | fast | balanced | youtube"
         type: choice
         options:
+          - shorts
+          - sharp
           - long
           - fast
           - balanced
-          - sharp
           - youtube
-        default: sharp
+        default: shorts
       render_jobs:
         description: "Parallel Blender processes (4 = every runner core; 1 = serial)"
         type: choice
@@ -286,14 +287,14 @@ on:
           - "vertical1080"
         default: "vertical1080"
       render_fps:
-        description: "12 (default, twice as fast), 24 (smoothest), auto or 8"
+        description: "auto (default, the preset decides: 24 for shorts), 24 (smoothest), 12 (twice as fast) or 8"
         type: choice
         options:
           - auto
           - "8"
           - "12"
           - "24"
-        default: "12"
+        default: auto
       profile:
         description: "Render profile: preview (fast test) | standard (default) | cinematic (Eevee) | film (ray traced village, extremely slow: short clips only)"
         type: choice
@@ -678,7 +679,7 @@ jobs:
           # One rolling release holds every MP4, so downloads never expire the way
           # workflow artifacts do, and the Pages index lists them all.
           gh release view videos >/dev/null 2>&1 ||             gh release create videos --title "Video library" \
-              --notes "Every generated episode and short. Newest first: https://iwzabn.github.io/Roblox-dev-pln/"
+              --notes "Every generated episode and short."
           TITLE=$(python3 -c "import json;print(json.load(open('build/story.json')).get('title',''))" 2>/dev/null || true)
           [ -z "$TITLE" ] && TITLE="Episode $(date -u +%Y-%m-%d)"
           # Unique asset name so a new episode never overwrites the previous one.
