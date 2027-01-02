@@ -341,6 +341,8 @@ fast     |  960x540 (75%) @  8 fps | AA=FXAA | JPEG q=88 | x264 veryfast crf=19
 balanced | 1024x576 (80%) @ 10 fps | AA=FXAA | JPEG q=92 | x264 medium crf=17
 sharp    | 1280x720 (100%) @ 12 fps | AA=5   | JPEG q=95 | x264 medium crf=16
 youtube  | 1920x1080 (100%) @ 12 fps | AA=8  | PNG q=95  | x264 medium crf=15
+shorts   | 1080x1920 (100%) @ 24 fps | AA=8  | JPEG q=95 | x264 medium crf=15
+shorts8k | 4320x7680 (100%) @ 24 fps | AA=FXAA | JPEG q=95 | x265 fast crf=21
 ```
 
 `youtube` is the upload grade: native 1080p, PNG frames, 8x MSAA, cross-blended
@@ -360,14 +362,37 @@ Vertical shorts are a first-class mode now:
 
 ```bash
 python3 make_episode.py --mode short --topic "the locker nobody opens" \
-  --target-seconds 75 --aspect 9:16 --preset long --render-jobs 4 \
+  --target-seconds 75 --aspect 9:16 --preset shorts --render-jobs 4 \
   --out output/shorts/short.mp4
 ```
 
 `--mode short` asks Gemini for one 60-90 s story built around a proven Roblox
-hook, `--aspect 9:16` renders 720x1280 (the camera keeps its horizontal field of
+hook, `--aspect 9:16` turns the frame upright, 1080x1920 with the `shorts` preset (the camera keeps its horizontal field of
 view and grows vertically, so shots are reframed rather than cropped), and
 `--target-seconds` sets the length.
+
+**Script check (every mode, before any voice or render work):** each line is read
+for the things it names and the actions it describes. Those props are built and
+those actions are performed in that shot (`staging.py` has both lists). If a line
+needs something the renderer cannot show, the run stops and names the line; Gemini
+stories get the rejected lines back and are rewritten, up to 5 attempts. During the
+render, a shot stops the run if something it mentions is hidden from every camera
+angle. `--allow-unshown` skips the script check. In a handwritten story file, a shot
+can also ask for extras: `"show": ["bell"]` or
+`"moves": [{"do": "shove", "who": "VEX", "to": "ZANE"}]`. An unusual object that is
+not in the word lists can still slip through a handwritten story.
+
+**Night and lights:** when a line says the lanterns die or the lights go out, the village
+turns to night, windows and lamps go black, and only moonlight is left until a line says
+morning or sunlight (`nightlight.py`). Flashbacks keep their own daylight.
+
+**Papers can be read on mute:** a note, parchment or sign carries its words, and a large
+copy comes up long enough to read. Put the words in `insert_text` with `"insert": "note"`.
+Gemini stories with a blank paper are sent back; a handwritten story gets a note in the log.
+
+**8K:** `--preset shorts8k` draws 4320x7680, 16 times the pixels of `shorts`. It wants a
+big machine (16+ cores, 128 GB of memory and about 200 GB of free disk for a one-minute
+short), so the autopilot stays on `shorts`. YouTube Shorts tops out at 1080p.
 
 **Autopilot:** run the `shorts-autopilot` workflow with `max_hours=9` and it
 generates and renders shorts back to back until the budget is gone. GitHub ends
