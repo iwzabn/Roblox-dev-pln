@@ -370,6 +370,17 @@ hook, `--aspect 9:16` turns the frame upright, 1080x1920 with the `shorts` prese
 view and grows vertically, so shots are reframed rather than cropped), and
 `--target-seconds` sets the length.
 
+**Script check (every mode, before any voice or render work):** each line is read
+for the things it names and the actions it describes. Those props are built and
+those actions are performed in that shot (`staging.py` has both lists). If a line
+needs something the renderer cannot show, the run stops and names the line; Gemini
+stories get the rejected lines back and are rewritten, up to 5 attempts. During the
+render, a shot stops the run if something it mentions is hidden from every camera
+angle. `--allow-unshown` skips the script check. In a handwritten story file, a shot
+can also ask for extras: `"show": ["bell"]` or
+`"moves": [{"do": "shove", "who": "VEX", "to": "ZANE"}]`. An unusual object that is
+not in the word lists can still slip through a handwritten story.
+
 **Autopilot:** run the `shorts-autopilot` workflow with `max_hours=9` and it
 generates and renders shorts back to back until the budget is gone. GitHub ends
 a job at 6 hours, so each run stops around 5 h 30 m and re-dispatches itself

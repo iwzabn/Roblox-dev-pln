@@ -6,6 +6,7 @@ Runs in standard Python (NO bpy import) and calls blender_scene.py inside Blende
 from __future__ import annotations
 
 import argparse
+import copy
 import asyncio
 import json
 import math
@@ -123,6 +124,8 @@ RESAMPLE_LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
 
 BASE_DIR = Path(__file__).parent.resolve()
 BLENDER_SCRIPT = BASE_DIR / "blender_scene.py"
+import staging  # noqa: E402
+
 BUILD_DIR = BASE_DIR / "build"
 OUT_DIR = BASE_DIR / "output"
 MUSIC_DIR = BASE_DIR / "music"
@@ -169,7 +172,7 @@ SpeakerId = Literal["NARRATOR", "ZANE", "JAKE", "MAYA", "VEX", "DOC"]
 BeatId = Literal["normal", "dramatic", "hype", "title", "list", "fast", "twist", "punchline", "shock"]
 SfxId = Literal[
     "", "whoosh", "boom", "thunder", "stone", "chime",
-    "riser", "alarm", "ding", "pop", "comic_boop",
+    "riser", "alarm", "ding", "pop", "comic_boop", "bell",
 ]
 
 VALID_ROOMS = frozenset(get_args(RoomId))
@@ -596,6 +599,9 @@ def direct_cameras(shots: list[dict]) -> None:
         room, cast = shot["room"], shot["cast"]
         if room not in ("medieval_town", "cottage"):
             continue
+        if shot["camera"] == "stage":  # already framed around what the line describes
+            last_room = room
+            continue
         walking = any(m.get("to_slot") for m in cast if m.get("action") != "idle" or len(cast) == 1)
         if room != last_room:
             camera, turn = ("title_wide" if i == 0 else "establishing"), 0
@@ -670,7 +676,7 @@ def set_hits(shots: list[dict]) -> None:
     """Pick one or two shocked moments as impact hits; the last one is the big one."""
     if not cinema_on():
         return
-    shocked = [i for i, sh in enumerate(shots) if i and not sh.get("insert")
+    shocked = [i for i, sh in enumerate(shots) if i and not sh.get("insert") and not sh.get("stage")
                and (any(m.get("action") == "shock" or m.get("eyes") == "shock" for m in sh["cast"])
                     or "!" in str(sh.get("text", "")))]
     late = [i for i in shocked if i >= len(shots) * 0.5]
@@ -876,6 +882,7 @@ def validate_and_normalize_story(story: dict) -> dict:
 
     if not cleaned:
         raise ValueError("Story contained zero valid shots after normalization.")
+    staging.stage_story(cleaned, village_room("city_street"), staging.players_of(story))
     direct_cameras(cleaned)
     set_time_of_day(cleaned)
     set_hits(cleaned)
@@ -901,6 +908,24 @@ def build_demo_story(quick_test: bool = False) -> dict:
 
 
 # ---------- GEMINI STORY GENERATOR ----------
+class NotShown(ValueError):
+    """The story says something the viewer would not see."""
+
+
+def require_shown(story: dict) -> None:
+    """Every thing and action in the script has to be on screen, or the story is not rendered."""
+    missing = staging.problems(story["shots"])
+    if missing:
+        raise NotShown("\n".join(missing))
+    plans = [sh["stage"] for sh in story["shots"] if sh.get("stage")]
+    log(f"Script check passed: {sum(len(p['things']) for p in plans)} things and "
+        f"{sum(len(p['moves']) for p in plans)} actions will be on screen")
+
+
+def _rewrite_note(err: Exception | None) -> str:
+    return f"\n\nYour last draft was rejected. Rewrite these lines using only the lists above:\n{err}" if isinstance(err, NotShown) else ""
+
+
 def generate_long_story_with_gemini(topic: str, target_min: float, target_max: float) -> dict:
     from google import genai
     from pydantic import BaseModel, Field
@@ -930,6 +955,7 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
         insert_text: str = ""
         text: str = Field(description="Punchy spoken line, 2-22 words.")
         cast: list[CastMember]
+        physical_things: list[str] = Field(default=[], description="Every physical object named in text")
 
     class ActScript(BaseModel):
         shots: list[Shot]
@@ -956,7 +982,7 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
     for act_idx, (act_name, act_goal) in enumerate(acts, start=1):
         prompt = (
             f"Write {act_name} ({act_idx}/4) for an original 'What If...' 3D animated YouTube story about: '{topic}'.\n"
-            f"{SETTING_RULE}\nGoal: {act_goal}\nTarget: ~{words_per_act} words, {shots_lo}-{shots_hi} shots.\n"
+            f"{SETTING_RULE}\n{staging.PROMPT}\nGoal: {act_goal}\nTarget: ~{words_per_act} words, {shots_lo}-{shots_hi} shots.\n"
             f"Last scene: {last_context or 'Opening scene'}\nRecap: {recap or 'None'}\n"
             "The world is a medieval village: use room=medieval_town outdoors and room=cottage indoors, with no modern things in the story. A character can walk into a house with to_slot=door_left, door_right or door_barn, or come out by starting at that slot. "
         "Use flashback=true for backstory lines. When a line is about a written message or a time, set insert=note or clock and put the words or HH:MM in insert_text. "
@@ -968,22 +994,23 @@ def generate_long_story_with_gemini(topic: str, target_min: float, target_max: f
         )
         dicts: list[dict] = []
         last_err: Exception | None = None
-        for attempt in range(1, 4):
+        for attempt in range(1, 6):
             try:
                 interaction = client.interactions.create(
                     model=model_id,
-                    input=prompt,
+                    input=prompt + _rewrite_note(last_err),
                     response_format={"type": "text", "mime_type": "application/json", "schema": ActScript.model_json_schema()},
                 )
                 act = ActScript.model_validate_json((interaction.output_text or "").strip())
                 if not act.shots:
                     raise ValueError(f"{act_name} returned zero shots.")
                 dicts = [s.model_dump(exclude_none=True) for s in act.shots]
+                require_shown(validate_and_normalize_story({"title": topic, "shots": copy.deepcopy(dicts)}))
                 break
             except Exception as exc:
                 last_err = exc
-                log(f"WARN: {act_name} attempt {attempt}/3 failed: {exc}")
-                if attempt < 3:
+                log(f"WARN: {act_name} attempt {attempt}/5 failed: {exc}")
+                if attempt < 5:
                     time.sleep((2 ** attempt) + random.uniform(0.1, 0.7))
         if not dicts:
             raise RuntimeError(f"Failed to generate {act_name}: {last_err}")
@@ -1043,6 +1070,7 @@ def generate_short_story_with_gemini(topic: str, target_seconds: float = 75.0) -
         insert_text: str = ""
         text: str = Field(description="Punchy spoken line, 2-18 words.")
         cast: list[CastMember]
+        physical_things: list[str] = Field(default=[], description="Every physical object named in text")
 
     class ShortScript(BaseModel):
         title: str = Field(description="Short, clickable title, max 8 words")
@@ -1061,7 +1089,7 @@ def generate_short_story_with_gemini(topic: str, target_seconds: float = 75.0) -
     prompt = (
         f"{SHORT_HOOK_PROMPT}\n\n"
         f"Subject: {subject}\n"
-        f"{SETTING_RULE}\n"
+        f"{SETTING_RULE}\n{staging.PROMPT}\n"
         f"Format: ONE vertical short, {target:.0f} seconds, {shots_target} shots "
         f"({max(8, shots_target - 3)}-{shots_target + 3} is fine).\n"
         "Structure that keeps retention on Roblox shorts:\n"
@@ -1080,11 +1108,11 @@ def generate_short_story_with_gemini(topic: str, target_seconds: float = 75.0) -
         "DOC, TITAN and ENTITY are optional supporting roles."
     )
     last_err: Exception | None = None
-    for attempt in range(1, 4):
+    for attempt in range(1, 6):
         try:
             interaction = client.interactions.create(
                 model=model_id,
-                input=prompt,
+                input=prompt + _rewrite_note(last_err),
                 response_format={"type": "text", "mime_type": "application/json", "schema": ShortScript.model_json_schema()},
             )
             script = ShortScript.model_validate_json((interaction.output_text or "").strip())
@@ -1093,13 +1121,14 @@ def generate_short_story_with_gemini(topic: str, target_seconds: float = 75.0) -
             story = validate_and_normalize_story(
                 {"title": script.title or subject, "shots": [s.model_dump(exclude_none=True) for s in script.shots]}
             )
+            require_shown(story)
             log(f"Short: '{story['title']}' | {len(story['shots'])} shots | hook: {script.hook}")
             _atomic_write_json(BUILD_DIR / "story.json", story)
             return story
         except Exception as exc:
             last_err = exc
-            log(f"WARN: short generation attempt {attempt}/3 failed: {exc}")
-            if attempt < 3:
+            log(f"WARN: short generation attempt {attempt}/5 failed: {exc}")
+            if attempt < 5:
                 time.sleep((2 ** attempt) + random.uniform(0.1, 0.7))
     raise RuntimeError(f"Short story generation failed: {last_err}")
 
@@ -1463,6 +1492,10 @@ def make_sfx(kind: str, sr: int = SR, seed: int = 42) -> np.ndarray:
     elif k == "pop":
         d = 0.16; t = np.linspace(0, d, int(sr * d), endpoint=False)
         raw = np.sin(2 * np.pi * np.cumsum(320.0 + 980.0 * np.exp(-26.0 * t)) / sr) * np.exp(-18.0 * t) * 0.65
+    elif k == "bell":
+        d = 2.4; t = np.linspace(0, d, int(sr * d), endpoint=False)
+        raw = sum(a * np.sin(2 * np.pi * 196.0 * r * t) * np.exp(-c * t) for r, a, c in
+                  ((0.5, 0.35, 1.1), (1.0, 0.5, 1.5), (1.19, 0.3, 2.0), (1.5, 0.22, 2.4), (2.0, 0.35, 2.8), (2.67, 0.18, 4.5), (4.1, 0.12, 7.0)))
     elif k == "comic_boop":
         d = 0.24; t = np.linspace(0, d, int(sr * d), endpoint=False)
         raw = np.sin(2 * np.pi * np.cumsum(240.0 + 360.0 * (t / d)) / sr) * np.sin(np.pi * t / d) * 0.55
@@ -1574,6 +1607,7 @@ def mix_episode_audio(story: dict, shot_samples: list[np.ndarray], enable_music:
             "room": shot["room"],
             "mood": shot["mood"],
             "sfx": shot.get("sfx", ""),
+            "sfx_at": shot.get("sfx_at"),
             "clock": shot.get("insert") == "clock",
             "music_cut": bool(shot.get("music_cut", False)),
             "start_sec": sec_cursor,
@@ -1598,6 +1632,8 @@ def mix_episode_audio(story: dict, shot_samples: list[np.ndarray], enable_music:
         s_idx = int(round(sp["start_sec"] * sr))
         if sp["sfx"]:
             fx = make_sfx(sp["sfx"], sr=sr, seed=100 + sp["index"])
+            if sp.get("sfx_at") is not None:  # on the action, not on the cut
+                s_idx += int(staging.clock({"at": sp["sfx_at"]}, sp["duration"]) * sr)
             if fx.size and s_idx < mix.size:
                 e_idx = min(mix.size, s_idx + fx.size)
                 mix[s_idx:e_idx] += fx[:e_idx - s_idx] * 0.55
@@ -2159,7 +2195,7 @@ def apply_flash(img: Image.Image, local_t: float, mood: str = "") -> Image.Image
 
 def _draw_badge(overlay: Image.Image, badge: str) -> None:
     d = ImageDraw.Draw(overlay)
-    font = load_font(26, heavy=True)
+    font = load_font(44 if H > W else 26, heavy=True)  # a phone screen needs bigger letters
     bb = d.textbbox((0, 0), badge, font=font)
     tw, th = bb[2] - bb[0], bb[3] - bb[1]
     pad_x, pad_y = 18, 10
@@ -2927,6 +2963,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="Fill every uncast role with a stable pick from the character library")
     p.add_argument("--list-characters", action="store_true",
                    help="List the character library and the current cast, then exit")
+    p.add_argument("--allow-unshown", action="store_true",
+                   help="Render even if the script mentions things or actions the video cannot show")
     p.add_argument("--no-props", action="store_true",
                    help="Skip the downloaded Poly Pizza / Poly Haven background props")
     p.add_argument("--props-per-room", type=int, default=None,
@@ -3008,6 +3046,13 @@ def main(argv: list[str] | None = None) -> None:
         auto=bool(args.auto_cast),
     )
     story = validate_and_normalize_story(raw_story)
+    try:
+        require_shown(story)
+    except NotShown as exc:
+        if not args.allow_unshown:
+            sys.exit(f"ERROR: not rendering, the script says things the video would not show:\n{exc}\n"
+                     "Reword those lines, or pass --allow-unshown to render anyway.")
+        log(f"WARN: rendering although some things are not shown:\n{exc}")
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
     audio_dir = BUILD_DIR / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)

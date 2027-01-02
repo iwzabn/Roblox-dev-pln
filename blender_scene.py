@@ -23,6 +23,7 @@ from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import camera_clear
+import stage_props
 
 # ---------------------------------------------------------------------------
 # UTILITIES & VERSION-SAFE HELPERS
@@ -1641,6 +1642,80 @@ def pose_character(rig, slot_pos, rot_z_deg, action, eyes, mouth_state, t, energ
         armR_e = (-0.42, 0.0, 0.62)
         hipL_e = (0.18, 0.0, 0.0)
         hipR_e = (-0.12, 0.0, 0.0)
+
+    elif act in ("shove", "punch", "windup"):
+        lean = {"shove": -1.55, "punch": -1.55, "windup": 0.55}[act]
+        armR_e, elR = (lean, 0.0, 0.0), (-0.05 if act != "windup" else -1.5)
+        armL_e, elL = ((lean, 0.0, 0.0), elR) if act == "shove" else ((-0.5, 0.0, -0.1), -1.3)
+        body_rx = 0.20 if act != "windup" else -0.12
+        hipL_e, hipR_e, kneeR_e = (-0.45, 0.0, 0.0), (0.45, 0.0, 0.0), (0.25, 0.0, 0.0)
+    elif act == "kick":
+        hipR_e, hipL_e, body_rx = (-1.35, 0.0, 0.0), (0.1, 0.0, 0.0), -0.28
+        armL_e, armR_e = (-0.7, 0.0, -0.6), (0.3, 0.0, 0.6)
+    elif act == "floor":  # sitting where they landed, propped on both arms
+        root_dz, body_rx, head_rx = -0.72, -0.28, 0.12
+        hipL_e, hipR_e = (-1.45, 0.0, -0.16), (-1.30, 0.0, 0.16)
+        kneeL_e, kneeR_e = (0.25, 0.0, 0.0), (0.75, 0.0, 0.0)
+        armL_e, armR_e = (0.75, 0.0, -0.35), (0.75, 0.0, 0.35)
+        elL = elR = -0.05
+    elif act == "flail":
+        armL_e, armR_e = (-2.3, 0.0, -0.8), (-2.0, 0.0, 0.8)
+        hipL_e, hipR_e, head_rx = (-0.7, 0.0, 0.0), (-0.25, 0.0, 0.0), -0.2
+    elif act == "stagger":
+        armL_e, armR_e, body_rx = (-0.6, 0.0, -0.7), (-0.3, 0.0, 0.7), -0.18
+        hipL_e, hipR_e = (-0.35, 0.0, 0.0), (0.3, 0.0, 0.0)
+    elif act in ("run", "climb"):
+        sw = math.sin(t * (11.0 if act == "run" else 8.0))
+        hipL_e, hipR_e = (sw * 0.95, 0.0, 0.0), (-sw * 0.95, 0.0, 0.0)
+        kneeL_e, kneeR_e = (0.3 + max(0.0, sw) * 1.1, 0.0, 0.0), (0.3 + max(0.0, -sw) * 1.1, 0.0, 0.0)
+        armL_e, armR_e, elL, elR = (-sw * 1.1, 0.0, -0.08), (sw * 1.1, 0.0, 0.08), -1.45, -1.45
+        body_rx = 0.22
+        if act == "climb":
+            armL_e, armR_e, elL, elR = (-2.3 - 0.5 * sw, 0.0, 0.0), (-2.3 + 0.5 * sw, 0.0, 0.0), -0.4, -0.4
+            hipL_e, hipR_e, body_rx = (-0.6 + 0.5 * sw, 0.0, 0.0), (-0.6 - 0.5 * sw, 0.0, 0.0), 0.0
+        else:
+            body_z += abs(math.cos(t * 11.0)) * 0.09
+    elif act in ("crouch", "kneel"):
+        root_dz = -0.42
+        hipL_e, kneeL_e = (-1.45, 0.0, 0.0), (1.5, 0.0, 0.0)
+        hipR_e, kneeR_e = (0.0, 0.0, 0.0), (1.5, 0.0, 0.0)
+        body_rx, head_rx = (0.12, -0.1) if act == "crouch" else (0.28, 0.35)
+        armL_e, armR_e, elL, elR = (-0.5, 0.0, 0.0), (-0.5, 0.0, 0.0), -0.9, -0.9
+    elif act == "peek":
+        body_ry, armR_e, elR = 0.3, (-1.1, 0.0, 0.1), -0.9
+        head_rz = 0.15 * math.sin(t * 2.5)
+    elif act == "hug":
+        armL_e, armR_e, elL, elR, body_rx = (-1.35, 0.0, 0.35), (-1.35, 0.0, -0.35), -0.5, -0.5, 0.1
+    elif act == "laugh":
+        ha = abs(math.sin(t * 10.0))
+        body_rx, head_rx, body_z = -0.14 + 0.10 * ha, -0.28 + 0.12 * ha, body_z + 0.035 * ha
+        armL_e, armR_e, elL, elR = (-0.45, 0.0, 0.1), (-0.45, 0.0, -0.1), -1.75, -1.75
+    elif act == "cry":
+        body_rx, head_rx = 0.16, 0.34 + 0.05 * math.sin(t * 9.0)
+        armL_e, armR_e, elL, elR = (-1.35, 0.0, 0.25), (-1.35, 0.0, -0.25), -1.75, -1.75
+    elif act == "dance":
+        sw = math.sin(t * 6.5)
+        root_dz, body_ry, head_rz = abs(sw) * 0.1, 0.16 * sw, 0.15 * sw
+        armL_e, armR_e, elL, elR = (-1.6 - 0.9 * sw, 0.0, -0.5), (-1.6 + 0.9 * sw, 0.0, 0.5), -0.7, -0.7
+        hipL_e, hipR_e = (-0.5 * max(0.0, sw), 0.0, 0.0), (-0.5 * max(0.0, -sw), 0.0, 0.0)
+    elif act == "dig":
+        sw = math.sin(t * 5.0)
+        body_rx, head_rx = 0.38 + 0.18 * sw, 0.1
+        armL_e, armR_e, elL, elR = (-1.0 + 0.45 * sw, 0.0, 0.2), (-0.8 + 0.45 * sw, 0.0, -0.1), -0.5, -0.5
+    elif act == "lie":
+        root_dz, head_rx = 0.25, 0.1 + 0.03 * math.sin(t * 1.6)
+    elif act == "summon":
+        up = math.sin(t * 4.0) * 0.08
+        armL_e, armR_e, elL, elR = (-2.55 + up, 0.0, -0.5), (-2.55 - up, 0.0, 0.5), -0.2, -0.2
+        body_rx, head_rx = -0.10, -0.25
+    elif act == "pickup":
+        armR_e, elR, body_rx = (-1.25, 0.0, 0.35), -0.1, 0.3
+    elif act == "hold":
+        armR_e, elR = (-1.05, 0.0, 0.18), -0.75
+    elif act == "readit":
+        armL_e, armR_e, elL, elR, head_rx = (-0.8, 0.0, 0.2), (-0.8, 0.0, 0.0), -1.0, -1.0, 0.2
+    elif act == "drinkit":
+        armR_e, elR, head_rx = (-1.35, 0.0, -0.25), -1.45, -0.12
 
     if act == "idle":  # listeners shift about and nod along instead of freezing
         head_rx -= 0.13 * max(0.0, math.sin(t * 2.2 + phase * 1.7)) ** 6
@@ -3421,7 +3496,8 @@ def merge_static(col) -> int:
     """Join the town's 2,000 fixed pieces into a few meshes so each frame draws faster."""
     parts = [o for o in col.objects
              if o.type == "MESH" and o.parent is None and not o.hide_render
-             and not o.name.startswith(("md_sky", "md_cloud_", "md_smoke_", "md_bird_", "md_flag_", "md_fly_"))]
+             and not o.name.startswith(("md_sky", "md_cloud_", "md_smoke_", "md_bird_", "md_flag_", "md_fly_", "md_cope_"))
+             and "well" not in o.name]
     if len(parts) < 2:
         return 0
     for obj in parts:
@@ -4762,6 +4838,92 @@ def main():
                                             (x, y, z - 0.8 * size)]))
             return camera_clear.choose_angle(views, scenery_between([a[1] for a in active_rigs]), face_turn)
 
+        stage = None
+        if sh.get("stage") and cam_preset == "stage":
+            stage = stage_props.Stage(sys.modules[__name__], scene, sh, resolve_slot_pos(rk, "center"), s_idx)
+        shot_len = n_frames / float(render_fps)
+        cast_rigs = {str(a[2].get("id")): a[1] for a in active_rigs}
+
+        def act_out(t):
+            """Pose everyone and everything for the action at time t; returns who is where."""
+            states = {}
+            for c_idx, rig, m, _pos, _rot, _end in active_rigs:
+                who = str(m.get("id"))
+                st = states[who] = stage.person(who, t, shot_len)
+                set_collection_visible(rig["col"], not st["hidden"])
+                act = st["act"] or str(m.get("action") or "idle").lower().strip()
+                speaks = bool(mouth_target) and rig["char_id"].upper() == mouth_target.upper()
+                f_i = min(n_frames - 1, int(t * render_fps))
+                if act == "idle" and speaks:
+                    act = "talk"
+                eyes = str(m.get("eyes") or "open").lower().strip()
+                open_now = safe_float(open_vals[f_i], 0.0, 0.0, 1.0) if speaks and f_i < len(open_vals) else 0.0
+                if act == "laugh":
+                    open_now = 0.35 + 0.3 * abs(math.sin(t * 10.0))
+                clock = st["k"] if st["still"] else t
+                pose_character(
+                    rig, st["pos"], st["rot"] if st["rot"] is not None else 0.0, act, eyes,
+                    "shock" if eyes == "shock" else "smile" if eyes == "happy" else "open" if open_now > 0.05 else "closed",
+                    clock + s_idx * 0.3, 0.0, blink_at(t + c_idx * 0.37, rig.get("blink_seed", 0.0)) and not rig["is_glow"],
+                    mouth_open=open_now, mouth_wide=0.5, shot_t=clock, variant=s_idx + c_idx)
+                rig["root"].rotation_euler.x = st["tilt"] - (1.45 if act == "lie" else 0.0)
+            return states
+
+        def stage_camera():
+            """A view that holds the whole action, tested by looking: stop if anything mentioned is hidden."""
+            times = stage_props.staging.moments(sh, shot_len)
+            points, faces, people = [], [], set(cast_rigs)
+            for t in times:  # a giant indoors is measured at the size it is drawn, head below the ceiling
+                act_out(t)
+                for i, a in enumerate(active_rigs):
+                    fits[i] = min(fits.get(i, 1.0), fit_under_ceiling(a[1], room_cols[rk], False))
+            for i, a in enumerate(active_rigs):
+                a[1]["root"].scale = (a[1]["scale"] * fits[i],) * 3
+            sizes = {str(a[2].get("id")): a[1]["scale"] * fits[i] for i, a in enumerate(active_rigs)}
+            for t in times:
+                states = act_out(t)
+                stage.place(t, shot_len, cast_rigs)
+                for who, st in states.items():
+                    if not st["hidden"]:
+                        size, (x, y, z) = sizes[who], st["pos"]
+                        points += [(x + dx * size, y, z + dz * size) for dx, dz in ((-0.5, 0.1), (0.5, 0.1), (0.0, 2.35))]
+                        faces.append(tuple(cast_rigs[who]["head"].matrix_world.translation))
+                for name in stage.spots["things"]:
+                    points += [tuple(p) for p in stage.frame_points(name)]
+            aspect = scene.render.resolution_x / scene.render.resolution_y
+            views = [(yaw, *stage_props.staging.fit_camera(points, faces, aspect, yaw)) for yaw in (0, 12, -12, 25, -25, 40, -40, 55, -55)]
+            seen = [dict() for _ in views]
+            for t in times:
+                states = act_out(t)
+                stage.place(t, shot_len, cast_rigs)
+                for v, (_yaw, cpos, _tgt, _lens) in enumerate(views):
+                    for who, st in states.items():
+                        if st["hidden"]:
+                            continue
+                        rig = cast_rigs[who]
+                        mine = {o.name for o in rig["col"].all_objects}
+                        head = rig["head"].matrix_world @ Vector((0.0, 0.0, 0.32))
+                        seen[v].setdefault(who, []).append(stage_props.sight(scene, cpos, head, mine))
+                    for name in stage.spots["things"]:
+                        pts = stage.key_points(name)
+                        ok = sum(stage_props.sight(scene, cpos, p, stage.owned[name]) for p in pts)
+                        seen[v].setdefault(name, []).append(ok >= max(1, len(pts) // 4))
+            def score(v):
+                never = sum(not any(r) for r in seen[v].values())
+                return never, sum(r.count(False) for r in seen[v].values()), abs(views[v][0])
+            best = min(range(len(views)), key=score)
+            lost = [n for n, r in seen[best].items() if not any(r)] + [p for p in people if p not in seen[best]]
+            if lost:
+                raise SystemExit(f"ERROR: shot {s_idx + 1} \"{sh.get('text')}\" cannot show {', '.join(lost)}. Not rendering it.")
+            log(f"  Shot {s_idx + 1}: on screen {', '.join(seen[best])}; acted out {', '.join(m['do'] for m in sh['stage']['moves']) or 'nothing'}")
+            return views[best][1:]
+
+        stage_view = stage_camera() if stage else None
+        if rk == "medieval_town":  # the set's own well steps aside while the story's well is in shot
+            for o in room_cols[rk].objects:
+                if o.name.startswith("md_cope_") or "well" in o.name:
+                    o.hide_render = o.hide_viewport = bool(stage) and "well" in stage.spots["things"]
+
         for f_idx in range(n_frames):
             t = f_idx / float(render_fps)
             u = f_idx / float(max(1, n_frames - 1))
@@ -4794,7 +4956,7 @@ def main():
             if punch and n_frames / render_fps > 2.5:
                 shot_cam = punch if u >= 0.5 else cam_preset
                 cam_u = (u * 2.0) % 1.0 if u < 1.0 else 1.0
-            if active_rigs and shot_cam not in angles:
+            if active_rigs and shot_cam not in angles and not stage:
                 second = bool(punch) and n_frames / render_fps > 2.5
                 first, last = ((0.5, 1.0) if u >= 0.5 else (0.0, 0.5)) if second else (0.0, 1.0)
                 angles[shot_cam] = clear_angle(shot_cam, first, last)
@@ -4805,7 +4967,13 @@ def main():
                         f"{angles[shot_cam][0]:+.0f} deg at {angles[shot_cam][1] * 100:.0f}% distance")
             cam_yaw, cam_dist = angles.get(shot_cam, (0.0, 1.0))
 
-            for i, (c_idx, rig, m, start, rot_z, end) in enumerate(active_rigs):
+            if stage:
+                act_out(t)
+                for i, a in enumerate(active_rigs):
+                    smooth_joints(a[1], memory, 1.0 - math.exp(-1.0 / (render_fps * 0.05)))
+                    a[1]["root"].scale = (a[1]["scale"] * fits[i],) * 3
+                stage.place(t, shot_len, cast_rigs)
+            for i, (c_idx, rig, m, start, rot_z, end) in enumerate(() if stage else active_rigs):
                 pos = now[i]
                 moving = end != start
                 # Hidden once inside a house; appears as they step out of one.
@@ -4853,6 +5021,11 @@ def main():
                     rig["head"].rotation_euler.z += math.radians(turn)
 
             cpos, ctgt, clens, croll, anchor = camera_at(shot_cam, cam_u, focus_pt, group_pt, lead_size)
+            if stage:
+                cpos, ctgt, clens = stage_view
+                near = 1.04 - 0.05 * ease_in_out_sine(u)  # slow push in
+                cpos, croll = tuple(q + (p - q) * near for p, q in zip(cpos, ctgt)), 0.0
+                anchor = ctgt
             cpos = camera_clear.turn_about(cpos, anchor, cam_yaw, cam_dist)
             ctgt = camera_clear.turn_about(ctgt, anchor, cam_yaw, cam_dist)
             turn_sky(room_cols[rk], cam_yaw, anchor)
@@ -4901,6 +5074,10 @@ def main():
             if (f_idx + 1) % max(1, n_frames // 2) == 0 or f_idx == n_frames - 1:
                 log(f"  Shot {s_idx + 1}/{len(shots)} [{rk}/{cam_preset}] frame {f_idx + 1}/{n_frames}")
 
+        if stage:
+            stage.remove()
+            for rig in cast_rigs.values():
+                rig["root"].rotation_euler.x = 0.0
         log(f"  -> Shot {s_idx + 1}/{len(shots)} rendered {shot_frames} frames in {time.time() - st0:.1f}s")
 
     if total_frames == 0:
