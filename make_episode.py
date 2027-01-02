@@ -79,6 +79,18 @@ QUALITY_PRESETS = {
         "ffmpeg_preset": "medium",
         "ffmpeg_crf": 16,
     },
+    "shorts": {
+        "desc": "Vertical shorts: 1080x1920 native, FXAA @ 12 fps -> smooth 24 fps",
+        "engine": "workbench",
+        "render_fps": 12,
+        "scale": 100,
+        "img_format": "JPEG",
+        "aa": "FXAA",
+        "jpeg_quality": 95,
+        "ffmpeg_preset": "medium",
+        "ffmpeg_crf": 17,
+        "out_res": "1080p",
+    },
     "long": {
         "desc": "13-17 min episodes: 1280x720 native FXAA @ 8 fps -> 24 fps, JPEG 92",
         "engine": "workbench",
@@ -2564,7 +2576,8 @@ def _build_title_layers(size: tuple[int, int], title_card: str, scale: float) ->
     font_px = int(min(base, base * size[0] * 0.86 / max(1.0, widest)) * min(scale, 1.08))
     font = load_font(max(12, font_px), heavy=True)
     step = int(font_px * 1.22)
-    y_cursor = size[1] // 2 - step * len(wrapped) // 2
+    # Faces sit mid-frame in a vertical short, so the title goes above them.
+    y_cursor = int(size[1] * 0.11) if size[1] > size[0] else size[1] // 2 - step * len(wrapped) // 2
     palette = [(255, 255, 255, 255), (255, 214, 64, 255), (72, 225, 255, 255)]
     for i, ln in enumerate(wrapped):
         bb = d.textbbox((0, 0), ln, font=font, stroke_width=6)
@@ -2611,11 +2624,7 @@ def composite_and_encode(
     total_out_frames = shot_spans[-1]["end_frame"]
     rf_total = len(rendered_frames)
     use_per_shot = rf_total == sum(cnt for _s, cnt in render_ranges) and len(render_ranges) == len(shot_spans)
-    graded_cache: dict[tuple[int, str], Image.Image] = {}
-    graded_order: list[tuple[int, str]] = []
     interpolate = bool(interp) and int(render_fps) < OUT_FPS
-    last_static_key: tuple | None = None
-    last_static_bytes: bytes | None = None
     frames_written = 0
 
     def _grade_one(idx: int, mood_key: str) -> Image.Image:
@@ -2625,32 +2634,24 @@ def composite_and_encode(
                 base = _apply_upscale_sharpen(base.resize((W, H), RESAMPLE_LANCZOS), render_scale)
         return apply_mood_grade(base, mood_key)
 
-    # Grading is the encoder's hot spot and PIL/numpy release the GIL, so grade
-    # each shot's frames on a small thread pool while the previous ones encode.
-    from concurrent.futures import ThreadPoolExecutor
-    grade_workers = max(1, min(4, (os.cpu_count() or 2)))
-    grade_pool = ThreadPoolExecutor(max_workers=grade_workers) if grade_workers > 1 else None
-    pending: dict[tuple[int, str], object] = {}
+    # PIL and numpy release the GIL, so several frames are finished at once and
+    # written in order. Only a short queue is kept, to hold memory down at 1080p.
+    from collections import deque
+    from concurrent.futures import Future, ThreadPoolExecutor
+    workers = max(1, int(os.getenv("COMPOSITE_JOBS") or min(8, os.cpu_count() or 2)))
+    grade_pool = ThreadPoolExecutor(max_workers=workers)
+    frame_pool = ThreadPoolExecutor(max_workers=workers)
+    graded: dict[tuple[int, str], Future] = {}
+    queue: deque[Future] = deque()
 
-    def _prefetch(start: int, count: int, mood_key: str) -> None:
-        if grade_pool is None:
-            return
-        for idx in range(start, start + count):
-            if (idx, mood_key) not in graded_cache:
-                pending[(idx, mood_key)] = grade_pool.submit(_grade_one, idx, mood_key)
-
-    def _graded(idx: int, mood_key: str) -> Image.Image:
+    def _graded(idx: int, mood_key: str) -> Future:
         ck = (idx, mood_key)
-        hit = graded_cache.get(ck)
-        if hit is not None:
-            return hit
-        fut = pending.pop(ck, None)
-        out = fut.result() if fut is not None else _grade_one(idx, mood_key)
-        graded_cache[ck] = out
-        graded_order.append(ck)
-        while len(graded_order) > 24:
-            graded_cache.pop(graded_order.pop(0), None)
-        return out
+        if ck not in graded:
+            graded[ck] = grade_pool.submit(_grade_one, idx, mood_key)
+            while len(graded) > 4:
+                graded.pop(next(iter(graded)))
+        return graded[ck]
+
     enc_t0 = time.time()
     last_log_t = enc_t0
     log_step = max(240, total_out_frames // 10)
@@ -2663,8 +2664,6 @@ def composite_and_encode(
             has_shake = bool(shot.get("shake"))
             has_flash = bool(shot.get("flash"))
             title_card = shot.get("title_card", "")
-
-            _prefetch(rf_start, rf_count, mood)
 
             flashback = bool(shot.get("flashback"))
             insert_layer = None
@@ -2695,6 +2694,49 @@ def composite_and_encode(
                 return sub_layers[i]
             title_settled = _build_title_layers((W, H), title_card, ease_out_back(1.0, overshoot=1.18)) if title_card else None
 
+            def _finish(first, second, frac, local_t, gf, lf, fade, day_before, day_time,
+                        shake_active, flash_active, title_animating, clock, caption) -> bytes:
+                img, nxt = first.result(), second.result()
+                if nxt is not img and frac > 0.0:
+                    if ImageStat.Stat(ImageChops.difference(
+                            img.resize((36, 64)).convert("L"),
+                            nxt.resize((36, 64)).convert("L"))).mean[0] > 9.0:
+                        img = img if frac < 0.5 else nxt  # too different to blend
+                    else:
+                        img = Image.blend(img, nxt, frac)
+                if day_time:
+                    img = apply_time(img, day_before, day_time, fade)
+                if cinema_on():
+                    img = cinematic_finish(img)
+                    if insert_layer is None:
+                        img = float_bits(img, local_t + s_idx * 2.3, seed=s_idx % 5)
+                    if shot.get("hit"):
+                        img = impact(img, local_t, shot["hit"])
+                if flashback:
+                    img = _sepia(img)
+                if insert_layer is not None:
+                    img = img.filter(ImageFilter.GaussianBlur(8 * _UI))
+                if shake_active:
+                    img = apply_shake(img, lf, local_t)
+                if flash_active:
+                    img = apply_flash(img, local_t, mood=mood)
+                rgba = img.convert("RGBA")
+                if fx:
+                    rgba = _blit_overlay(rgba, effects.render(rgba.size, fx, gf / float(OUT_FPS)))
+                if clock:
+                    rgba = _blit_overlay(rgba, _clock_layer(str(shot.get("insert_text", "")), local_t))
+                elif insert_layer is not None:
+                    rgba = _blit_overlay(rgba, insert_layer)
+                if badge_layer is not None:
+                    rgba = _blit_overlay(rgba, badge_layer)
+                if title_card:
+                    tl = _build_title_layers((W, H), title_card, ease_out_back(local_t / 0.28, overshoot=1.18)) if title_animating else title_settled
+                    if tl is not None:
+                        shadow, glow, layer = tl
+                        rgba = _blit_overlay(_blit_overlay(_blit_overlay(rgba, shadow), glow), layer)
+                return _blit_overlay(rgba, caption).convert("RGB").tobytes()
+
+            last_static = None
             for lf in range(out_n):
                 gf = sp["start_frame"] + lf
                 local_t = lf / float(OUT_FPS)
@@ -2726,53 +2768,18 @@ def composite_and_encode(
                 day_time = shot.get("time", "")
                 day_before = story["shots"][s_idx - 1].get("time", "") if s_idx else ""
                 fade = 1.0 if not day_before or day_before == day_time else min(1.0, local_t / 1.2)
-                static_key = (s_idx, gi0, gi1, round(frac, 4), word_i, round(fade, 3))
-
-                if is_static and last_static_key == static_key and last_static_bytes is not None:
-                    proc.stdin.write(last_static_bytes)
+                static_key = (gi0, gi1, round(frac, 4), word_i, round(fade, 3))
+                if is_static and last_static is not None and last_static[0] == static_key:
+                    job = last_static[1]
                 else:
-                    img = _graded(gi0, mood)
-                    if gi1 != gi0 and frac > 0.0 and ImageStat.Stat(ImageChops.difference(
-                            _graded(gi0, mood).resize((36, 64)).convert("L"),
-                            _graded(gi1, mood).resize((36, 64)).convert("L"))).mean[0] > 9.0:
-                        img = _graded(gi0 if frac < 0.5 else gi1, mood)  # too different to blend
-                    elif gi1 != gi0 and frac > 0.0:
-                        img = Image.blend(img, _graded(gi1, mood), frac)
-                    if day_time:
-                        img = apply_time(img, day_before, day_time, fade)
-                    if cinema_on():
-                        img = cinematic_finish(img)
-                        if insert_layer is None:
-                            img = float_bits(img, local_t + s_idx * 2.3, seed=s_idx % 5)
-                        if shot.get("hit"):
-                            img = impact(img, local_t, shot["hit"])
-                    if flashback:
-                        img = _sepia(img)
-                    if insert_layer is not None:
-                        img = img.filter(ImageFilter.GaussianBlur(8 * _UI))
-                    if shake_active:
-                        img = apply_shake(img, lf, local_t)
-                    if flash_active:
-                        img = apply_flash(img, local_t, mood=mood)
-                    rgba = img.convert("RGBA")
-                    if fx:
-                        rgba = _blit_overlay(rgba, effects.render(rgba.size, fx, gf / float(OUT_FPS)))
-                    if clock:
-                        rgba = _blit_overlay(rgba, _clock_layer(str(shot.get("insert_text", "")), local_t))
-                    elif insert_layer is not None:
-                        rgba = _blit_overlay(rgba, insert_layer)
-                    if badge_layer is not None:
-                        rgba = _blit_overlay(rgba, badge_layer)
-                    if title_card:
-                        tl = _build_title_layers((W, H), title_card, ease_out_back(local_t / 0.28, overshoot=1.18)) if title_animating else title_settled
-                        if tl is not None:
-                            shadow, glow, layer = tl
-                            rgba = _blit_overlay(_blit_overlay(_blit_overlay(rgba, shadow), glow), layer)
-                    frame_bytes = _blit_overlay(rgba, _caption(word_i)).convert("RGB").tobytes()
-                    if is_static:
-                        last_static_key = static_key
-                        last_static_bytes = frame_bytes
-                    proc.stdin.write(frame_bytes)
+                    job = frame_pool.submit(
+                        _finish, _graded(gi0, mood), _graded(gi1, mood), frac, local_t, gf, lf, fade,
+                        day_before, day_time, shake_active, flash_active, title_animating, clock,
+                        _caption(word_i))
+                    last_static = (static_key, job) if is_static else None
+                queue.append(job)
+                if len(queue) > workers * 2:
+                    proc.stdin.write(queue.popleft().result())
 
                 frames_written += 1
                 now = time.time()
@@ -2782,12 +2789,15 @@ def composite_and_encode(
                     eta = (total_out_frames - frames_written) / max(0.1, fps_rate)
                     log(f"  Composite/encode: {frames_written}/{total_out_frames} ({100.0 * frames_written / max(1, total_out_frames):.0f}%) | {fps_rate:.1f} fps | ETA {eta:.0f}s")
                     last_log_t = now
+            # Frames use this shot's layers, so finish them before the next shot begins.
+            while queue:
+                proc.stdin.write(queue.popleft().result())
         proc.stdin.close()
     except BrokenPipeError:
         pass
     finally:
-        if grade_pool is not None:
-            grade_pool.shutdown(wait=False)
+        for pool in (frame_pool, grade_pool):
+            pool.shutdown(wait=False, cancel_futures=True)
     err = proc.stderr.read().decode(errors="ignore") if proc.stderr else ""
     if proc.wait() != 0 or not out_mp4.is_file() or out_mp4.stat().st_size == 0:
         sys.exit(f"ERROR: ffmpeg encode failed: {err.strip()}")
@@ -2827,7 +2837,7 @@ def resolve_render_config(args: argparse.Namespace) -> dict:
         use_textures = True
     out_res = str(args.out_res or p.get("out_res") or DEFAULT_OUT_RES).lower().strip()
     if getattr(args, "aspect", None) == "9:16" and not args.out_res:
-        out_res = "vertical"
+        out_res = "vertical1080" if out_res in ("1080p", "vertical1080") else "vertical"
     if out_res not in OUT_RES_PRESETS:
         out_res = DEFAULT_OUT_RES
 
@@ -2876,10 +2886,10 @@ def resolve_render_config(args: argparse.Namespace) -> dict:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Automated Headless Blender 3D 'What If...' Episode Builder")
-    p.add_argument("--preset", choices=("fast", "balanced", "long", "sharp", "youtube"), default=DEFAULT_PRESET, help="Quality/speed preset (explicit flags override preset)")
+    p.add_argument("--preset", choices=tuple(QUALITY_PRESETS), default=DEFAULT_PRESET, help="Quality/speed preset (explicit flags override preset)")
     p.add_argument("--out-res", dest="out_res", choices=tuple(OUT_RES_PRESETS), default=None, help="Output resolution (default 720p; the youtube preset picks 1080p)")
     p.add_argument("--no-interp", action="store_true", help="Disable motion cross-blending (held frames instead of smooth 24 fps)")
-    p.add_argument("--list-presets", action="store_true", help="Show the 3 built-in render presets and exit")
+    p.add_argument("--list-presets", action="store_true", help="Show the built-in render presets and exit")
     p.add_argument("--mode", choices=("demo", "file", "generate", "short", "voice_test"), default="demo")
     p.add_argument("--target-seconds", type=float, default=75.0, dest="target_seconds",
                    help="Target length for --mode short (default 75 = a 1:15 short)")

@@ -161,7 +161,7 @@ jobs:
               --topic "$topic" \
               --target-seconds "$TARGET_SECONDS" \
               --aspect "$ASPECT" \
-              --preset long \
+              --preset shorts \
               --render-jobs 4 \
               --tts kokoro \
               --out "$out" || {

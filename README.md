@@ -341,6 +341,7 @@ fast     |  960x540 (75%) @  8 fps | AA=FXAA | JPEG q=88 | x264 veryfast crf=19
 balanced | 1024x576 (80%) @ 10 fps | AA=FXAA | JPEG q=92 | x264 medium crf=17
 sharp    | 1280x720 (100%) @ 12 fps | AA=5   | JPEG q=95 | x264 medium crf=16
 youtube  | 1920x1080 (100%) @ 12 fps | AA=8  | PNG q=95  | x264 medium crf=15
+shorts   | 1080x1920 (100%) @ 12 fps | AA=FXAA | JPEG q=95 | x264 medium crf=17
 ```
 
 `youtube` is the upload grade: native 1080p, PNG frames, 8x MSAA, cross-blended
@@ -360,12 +361,12 @@ Vertical shorts are a first-class mode now:
 
 ```bash
 python3 make_episode.py --mode short --topic "the locker nobody opens" \
-  --target-seconds 75 --aspect 9:16 --preset long --render-jobs 4 \
+  --target-seconds 75 --aspect 9:16 --preset shorts --render-jobs 4 \
   --out output/shorts/short.mp4
 ```
 
 `--mode short` asks Gemini for one 60-90 s story built around a proven Roblox
-hook, `--aspect 9:16` renders 720x1280 (the camera keeps its horizontal field of
+hook, `--aspect 9:16` turns the frame upright, 1080x1920 with the `shorts` preset (the camera keeps its horizontal field of
 view and grows vertically, so shots are reframed rather than cropped), and
 `--target-seconds` sets the length.
 

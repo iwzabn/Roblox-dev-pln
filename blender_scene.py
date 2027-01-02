@@ -21,6 +21,9 @@ import bpy
 import bmesh
 from mathutils import Matrix, Vector
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import camera_clear
+
 # ---------------------------------------------------------------------------
 # UTILITIES & VERSION-SAFE HELPERS
 # ---------------------------------------------------------------------------
@@ -3418,7 +3421,7 @@ def merge_static(col) -> int:
     """Join the town's 2,000 fixed pieces into a few meshes so each frame draws faster."""
     parts = [o for o in col.objects
              if o.type == "MESH" and o.parent is None and not o.hide_render
-             and not o.name.startswith(("md_sky", "md_smoke_", "md_bird_", "md_flag_", "md_fly_"))]
+             and not o.name.startswith(("md_sky", "md_cloud_", "md_smoke_", "md_bird_", "md_flag_", "md_fly_"))]
     if len(parts) < 2:
         return 0
     for obj in parts:
@@ -3428,6 +3431,30 @@ def merge_static(col) -> int:
                                    selected_editable_objects=parts):
         bpy.ops.object.join()
     return len(parts)
+
+
+def turn_sky(col, yaw_deg: float, anchor) -> None:
+    """Keep the painted sky behind a turned camera: it is one flat wall, not a dome."""
+    name = f"{col.name}_sky_pivot"
+    pivot = bpy.data.objects.get(name)
+    if pivot is None:
+        if not yaw_deg:
+            return
+        pivot = link_obj(bpy.data.objects.new(name, None), col)
+        for obj in col.objects:
+            if obj.name.startswith(("md_sky", "md_cloud_", "st_sky", "st_cloud_", "st_sun_orb")):
+                obj.parent = pivot
+    x, y, _ = camera_clear.turn_about((0.0, 0.0, 0.0), anchor, yaw_deg)
+    pivot.location = (x, y, 0.0)
+    pivot.rotation_euler = (0.0, 0.0, math.radians(yaw_deg))
+    if pivot.get("lit_for") != yaw_deg:  # keep the sky lit as if it still faced the street
+        pivot["lit_for"] = yaw_deg
+        facing = camera_clear.turn_about((0.0, -1.0, 0.0), (0.0, 0.0, 0.0), -yaw_deg)
+        for obj in pivot.children:
+            if obj.name.startswith(("md_sky", "st_sky")):
+                if hasattr(obj.data, "use_auto_smooth"):  # Blender 4.0 and older
+                    obj.data.use_auto_smooth = True
+                obj.data.normals_split_custom_set([facing] * len(obj.data.loops))
 
 
 def animate_doors(col, positions):
@@ -3998,6 +4025,33 @@ def get_camera_pose(preset, u: float, focus_pt: tuple, group_pt: tuple, room_key
     pos = (gx + 0.2 - 0.2 * e, gy - dist + 0.95 * e, gz + 0.32)
     tgt = (gx, gy + 0.6, gz - 0.08)
     return pos, tgt, 28.0 + 4.0 * e, 0.0
+
+
+def scenery_between(rigs):
+    """Return blocked(a, b): is any scenery (not a character) between two points?"""
+    people = {o.name for rig in rigs for o in rig["col"].all_objects}
+
+    def blocked(a, b) -> bool:
+        start, end = Vector(a), Vector(b)
+        ray = end - start
+        left = ray.length
+        if left < 1e-4:
+            return False
+        ray.normalize()
+        graph = bpy.context.evaluated_depsgraph_get()
+        for _ in range(64):  # step through the characters themselves
+            hit, where, _n, _i, obj, _m = bpy.context.scene.ray_cast(graph, start, ray, distance=left)
+            if not hit:
+                return False
+            if obj.name not in people:
+                return True
+            step = (where - start).length + 0.01
+            start, left = start + ray * step, left - step
+            if left <= 0:
+                return False
+        return False
+
+    return blocked
 
 
 # ---------------------------------------------------------------------------
@@ -4611,8 +4665,6 @@ def main():
                 rot_z = 0.0
             act_name = str(m.get("action") or "idle").lower().strip()
             face_z = pos[2] + (2.05 if act_name != "sit" else 1.72) * rig["scale"]
-            if cid == "TITAN":
-                face_z = max(2.2, min(4.2, pos[2] + 2.05 * rig["scale"]))
             fpt = (pos[0], pos[1], face_z)
             focus_pts.append(fpt)
             if cid == speaker:
@@ -4657,15 +4709,11 @@ def main():
         fits: dict = {}
         for _, rig, *_ in active_rigs:
             rig["root"].scale = (rig["scale"],) * 3
-        for f_idx in range(n_frames):
-            t = f_idx / float(render_fps)
-            u = f_idx / float(max(1, n_frames - 1))
-            mf = bool(mouth_flags[f_idx]) if f_idx < len(mouth_flags) else False
-            en_val = safe_float(energy_vals[f_idx], 0.0, 0.0, 2.0) if f_idx < len(energy_vals) else 0.0
-            open_val = safe_float(open_vals[f_idx], 0.0, 0.0, 1.0) if f_idx < len(open_vals) else (0.55 if mf else 0.0)
-            wide_val = safe_float(wide_vals[f_idx], 0.5, 0.0, 1.0) if f_idx < len(wide_vals) else 0.5
+        angles: dict = {}  # camera move -> (yaw, distance) that keeps the face in view
+        face_turn = 0.0
 
-            # Where everyone is on this frame (walkers move from slot to to_slot).
+        def staging(u):
+            """Where everyone stands at u, plus the points the camera works from."""
             glide = u * u * (3.0 - 2.0 * u)  # ease in and out of a walk
             now = [tuple(x + (y - x) * glide for x, y in zip(pos, end))
                    for _, _, _, pos, _, end in active_rigs]
@@ -4675,15 +4723,55 @@ def main():
             # Aim the camera at the shrunken head of anyone fitted under a ceiling.
             faces = [(x, y, z - (1.0 - fits.get(i, 1.0)) * (z - now[i][2]))
                      for i, (x, y, z) in enumerate(faces)]
+            focus, group, size = focus_pt, group_pt, 1.0
             if faces:
+                lead = spk_i or 0
+                focus = faces[lead]
+                size = max(1.0, active_rigs[lead][1]["scale"] * fits.get(lead, 1.0))
                 # Frame the people staying put, so a passing neighbour can't drag the camera.
                 still = [f for f, a in zip(faces, active_rigs) if a[3] == a[5]] or faces
-                group_pt = tuple(sum(v) / len(still) for v in zip(*still))
+                if len(still) > 1:  # a giant must not lift the shot above everyone else
+                    still = [(x, y, min(z, 4.2)) for x, y, z in still]
+                group = tuple(sum(v) / len(still) for v in zip(*still))
                 # A vertical frame is narrow: if the group is spread wide, stay on the lead.
                 if scene.render.resolution_y > scene.render.resolution_x and (
                         max(f[0] for f in still) - min(f[0] for f in still) > 3.8):
-                    group_pt = focus_pt
-                focus_pt = faces[spk_i or 0]
+                    group = focus
+            return now, spk_i, focus, group, size
+
+        def camera_at(preset, cam_u, focus, group, size):
+            """Camera pose, stepped back for a giant, plus the point it turns around."""
+            pos, tgt, lens, roll = get_camera_pose(preset, cam_u, focus, group, rk)
+            solo = preset in camera_clear.FOCUS_PRESETS
+            anchor = focus if solo else group
+            if size > 1.5 and (solo or len(active_rigs) == 1):
+                pos = camera_clear.scale_about(pos, anchor, size)
+                tgt = camera_clear.scale_about(tgt, anchor, size)
+                pos = (pos[0], pos[1], max(0.6, pos[2] - 0.5 * (size - 1.0)))  # look up at it
+            return pos, tgt, lens, roll, anchor
+
+        def clear_angle(preset, first, last):
+            """Smallest turn that stops scenery hiding the lead during this camera move."""
+            bpy.context.view_layer.update()
+            views = []
+            for k in (0.1, 0.5, 0.9):
+                _, _, focus, group, size = staging(first + (last - first) * k)
+                pos, _t, _l, _r, anchor = camera_at(preset, k, focus, group, size)
+                x, y, z = focus
+                views.append((pos, anchor, [(x, y, z), (x - 0.35 * size, y, z), (x + 0.35 * size, y, z),
+                                            (x, y, z - 0.8 * size)]))
+            return camera_clear.choose_angle(views, scenery_between([a[1] for a in active_rigs]), face_turn)
+
+        for f_idx in range(n_frames):
+            t = f_idx / float(render_fps)
+            u = f_idx / float(max(1, n_frames - 1))
+            mf = bool(mouth_flags[f_idx]) if f_idx < len(mouth_flags) else False
+            en_val = safe_float(energy_vals[f_idx], 0.0, 0.0, 2.0) if f_idx < len(energy_vals) else 0.0
+            open_val = safe_float(open_vals[f_idx], 0.0, 0.0, 1.0) if f_idx < len(open_vals) else (0.55 if mf else 0.0)
+            wide_val = safe_float(wide_vals[f_idx], 0.5, 0.0, 1.0) if f_idx < len(wide_vals) else 0.5
+
+            # Where everyone is on this frame (walkers move from slot to to_slot).
+            now, spk_i, focus_pt, group_pt, lead_size = staging(u)
             animate_set(room_cols[rk], s_idx * 3.0 + t)
             animate_doors(room_cols[rk], now)
             day_time = str(sh.get("time") or "day")
@@ -4696,6 +4784,27 @@ def main():
                 except Exception as exc:
                     log(f"WARN: sky change skipped: {exc}")
 
+            # Long lines get a second angle halfway through, like an edited scene.
+            shot_cam, cam_u = cam_preset, u
+            punch = {"medium_dialogue": "closeup_face", "closeup_face": "medium_dialogue",
+                     "low_hero": "closeup_face", "title_wide": "medium_dialogue",
+                     "establishing": "medium_dialogue"}.get(cam_preset)
+            if cam_preset == "wide_push" and rk == "cottage" and all(a[3] == a[5] for a in active_rigs):
+                punch = "medium_dialogue"
+            if punch and n_frames / render_fps > 2.5:
+                shot_cam = punch if u >= 0.5 else cam_preset
+                cam_u = (u * 2.0) % 1.0 if u < 1.0 else 1.0
+            if active_rigs and shot_cam not in angles:
+                second = bool(punch) and n_frames / render_fps > 2.5
+                first, last = ((0.5, 1.0) if u >= 0.5 else (0.0, 0.5)) if second else (0.0, 1.0)
+                angles[shot_cam] = clear_angle(shot_cam, first, last)
+                if len(angles) == 1:
+                    face_turn = angles[shot_cam][0]
+                if angles[shot_cam] != (0.0, 1.0):
+                    log(f"  Shot {s_idx + 1}: scenery in the way, {shot_cam} camera turned "
+                        f"{angles[shot_cam][0]:+.0f} deg at {angles[shot_cam][1] * 100:.0f}% distance")
+            cam_yaw, cam_dist = angles.get(shot_cam, (0.0, 1.0))
+
             for i, (c_idx, rig, m, start, rot_z, end) in enumerate(active_rigs):
                 pos = now[i]
                 moving = end != start
@@ -4706,6 +4815,8 @@ def main():
                 set_collection_visible(rig["col"], not inside)
                 if moving:
                     rot_z = heading_deg(start, end)
+                elif m.get("rot_z") is None:
+                    rot_z += face_turn * 0.75  # stay turned toward a camera that had to move
                 cid = rig["char_id"]
                 is_spk = (cid == speaker)
                 speaks = bool(mouth_target) and (cid.upper() == mouth_target.upper())
@@ -4741,17 +4852,10 @@ def main():
                     turn = clamp(wrap_deg(heading_deg(pos, now[spk_i]) - rot_z), -35.0, 35.0)
                     rig["head"].rotation_euler.z += math.radians(turn)
 
-            # Long lines get a second angle halfway through, like an edited scene.
-            shot_cam, cam_u = cam_preset, u
-            punch = {"medium_dialogue": "closeup_face", "closeup_face": "medium_dialogue",
-                     "low_hero": "closeup_face", "title_wide": "medium_dialogue",
-                     "establishing": "medium_dialogue"}.get(cam_preset)
-            if cam_preset == "wide_push" and rk == "cottage" and all(a[3] == a[5] for a in active_rigs):
-                punch = "medium_dialogue"
-            if punch and n_frames / render_fps > 2.6:
-                shot_cam = punch if u >= 0.5 else cam_preset
-                cam_u = (u * 2.0) % 1.0 if u < 1.0 else 1.0
-            cpos, ctgt, clens, croll = get_camera_pose(shot_cam, cam_u, focus_pt, group_pt, rk)
+            cpos, ctgt, clens, croll, anchor = camera_at(shot_cam, cam_u, focus_pt, group_pt, lead_size)
+            cpos = camera_clear.turn_about(cpos, anchor, cam_yaw, cam_dist)
+            ctgt = camera_clear.turn_about(ctgt, anchor, cam_yaw, cam_dist)
+            turn_sky(room_cols[rk], cam_yaw, anchor)
             if camera_float:
                 # Gentle handheld float: keeps the frame breathing even when the
                 # preset's own move has eased to a stop at u = 0 or u = 1.
