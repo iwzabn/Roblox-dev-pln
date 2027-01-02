@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import textwrap
 
 import bpy
 from mathutils import Matrix, Vector
@@ -49,6 +50,68 @@ SMALL_PARTS = {
     "clock": [("C", (0.4, 0.4, 0.14), (0, 0, 0.35), WOOD, (1.571, 0, 0)), ("C", (0.33, 0.33, 0.16), (0, 0, 0.35), "#FFFBEF", (1.571, 0, 0)), ("B", (0.04, 0.03, 0.26), (0, -0.09, 0.46), DARK), ("B", (0.18, 0.03, 0.04), (0.08, -0.09, 0.35), RED)],
 }
 
+# A whole house round a doorway, its front wall on y = 0. "@" colours use the village's own painted surfaces.
+HOUSE = (
+    [("B", (1.45, 0.24, 3.3), (sx * 1.575, 0.05, 1.65), "@plaster0") for sx in (-1, 1)] + [("B", (1.72, 0.24, 0.3), (0, 0.05, 3.18), "@plaster0")]
+    + [("B", (0.24, 3.6, 3.3), (sx * 2.18, 1.85, 1.65), "@plaster0") for sx in (-1, 1)] + [("B", (4.5, 0.2, 3.3), (0, 3.6, 1.65), "@plaster0")]
+    + [("B", (4.2, 0.1, 3.3), (0, 2.1, 1.65), "#4A3222"), ("B", (4.3, 3.4, 0.06), (0, 1.8, 0.03), WOOD), ("B", (4.3, 3.4, 0.06), (0, 1.8, 3.3), "#4A3222")]
+    + [("B", (1.5, 0.3, 0.42), (sx * 1.6, 0.0, 0.21), "@stone") for sx in (-1, 1)]
+    + [("B", (0.2, 0.32, 3.3), (sx * 2.2, 0.02, 1.65), "@beam") for sx in (-1, 1)] + [("B", (4.6, 0.34, 0.2), (0, 0.0, 3.35), "@beam")]
+    + [("P", (4.5, 3.7, 2.1), (0, 1.8, 3.4), "@plaster0")]
+    + [("B", (0.46, 4.5, 0.12), (sx * 2.65 * (1 - (r + 0.5) / 7), 1.75, 3.1 + 2.42 * (r + 0.5) / 7 + 0.1), "@roof0", (0, sx * 0.66, 0)) for sx in (-1, 1) for r in range(7)]
+    + [("B", (3.6, 0.16, 0.2), (sx * 1.33, -0.5, 4.3), "@beam", (0, sx * 0.74, 0)) for sx in (-1, 1)] + [("B", (0.26, 4.6, 0.2), (0, 1.75, 5.62), "@beam")]
+    + [("B", (0.8, 0.12, 0.8), (0, -0.08, 4.25), "@glass"), ("B", (0.08, 0.16, 0.9), (0, -0.12, 4.25), "@beam"), ("B", (0.9, 0.16, 0.08), (0, -0.12, 4.25), "@beam"), ("B", (1.05, 0.24, 0.1), (0, -0.12, 3.78), "@beam")]
+    + [p for sx in (-1, 1) for p in (
+        ("B", (0.74, 0.1, 0.84), (sx * 1.5, -0.1, 1.9), "@glass"), ("B", (0.06, 0.14, 0.84), (sx * 1.5, -0.14, 1.9), "@beam"), ("B", (0.74, 0.14, 0.06), (sx * 1.5, -0.14, 1.9), "@beam"),
+        ("B", (0.9, 0.16, 0.1), (sx * 1.5, -0.12, 2.36), "@beam"), ("B", (0.96, 0.3, 0.1), (sx * 1.5, -0.18, 1.44), "@beam"),
+        ("B", (0.2, 0.08, 0.88), (sx * 1.5 - 0.5, -0.11, 1.9), "#3D6FA8"), ("B", (0.2, 0.08, 0.88), (sx * 1.5 + 0.5, -0.11, 1.9), "#3D6FA8"),
+        ("B", (0.86, 0.26, 0.2), (sx * 1.5, -0.28, 1.3), "@wood"), ("S", 0.14, (sx * 1.5 - 0.27, -0.3, 1.46), "#FF6F91"), ("S", 0.14, (sx * 1.5, -0.3, 1.48), "#FFD166"), ("S", 0.14, (sx * 1.5 + 0.27, -0.3, 1.46), "#FF6F91"))]
+    + [("B", (0.55, 0.55, 1.7), (1.35, 2.6, 5.0), "@stone"), ("B", (0.7, 0.7, 0.14), (1.35, 2.6, 5.86), "@stone"), ("B", (1.9, 0.7, 0.12), (0, -0.25, 0.06), "@stone")])
+FRAME = [("B", (0.2, 0.3, 2.9), (sx * 0.75, 0, 1.45), DARK) for sx in (-1, 1)] + [("B", (1.9, 0.34, 0.24), (0, 0, 2.95), DARK)]
+TOWN = {"plaster0": "#EFE3C6", "plaster1": "#E8D2B0", "plaster2": "#F4EBDD", "roof0": "#A4452F", "roof1": "#5B6B8A", "roof2": "#7A5230", "stone": "#8D8A84", "beam": "#4A3020", "wood": "#8A5A33", "barnred": "#9E3B2E", "glass": "#FFD98A"}
+
+
+def surface(kit, name: str):
+    """(material, metres per repeat) for a village surface: the painted one when the town is built, else plain colour."""
+    painted = bpy.data.materials.get(f"real_md_{name}_0")
+    if painted is not None:
+        import town_realism
+        return painted, town_realism.SURFACES[f"md_{name}"][2]
+    glass = name == "glass"
+    return kit.make_mat(f"md_{name}", TOWN[name], roughness=0.3 if glass else 0.75, emission=1.2 if glass else 0.0), None
+
+
+def build_parts(kit, parts: list, col, tag: str, parent=None, at=(0.0, 0.0, 0.0), scale: float = 1.0, swap: dict | None = None) -> list:
+    """Build a list of parts; returns [(object, glows)]."""
+    made = []
+    for i, part in enumerate(parts):
+        shape, size, where, colour = part[:4]
+        colour = (swap or {}).get(colour, colour)
+        turn = part[4] if len(part) > 4 else (0.0, 0.0, 0.0)
+        glow, metres, name = colour.endswith("*"), None, f"{tag}_{i}"
+        if colour.startswith("@"):
+            mat, metres = surface(kit, colour[1:])
+        else:
+            mat = kit.make_mat(f"stage_{colour.strip('#*')}{'_glow' if glow else ''}", colour.rstrip("*"),
+                               roughness=0.6, emission=2.0 if glow else 0.0, pattern="solid")
+        size = size * scale if shape == "S" else tuple(s * scale for s in size)
+        where = tuple(o + w * scale for o, w in zip(at, where))
+        if shape == "B":
+            obj = kit.create_box(name, size, where, mat, col, bevel=min(0.03, min(size) * 0.25), parent=parent, rotation=turn)
+        elif shape == "C":
+            obj = kit.create_cylinder(name, size[0], size[2], where, mat, col, segs=18, parent=parent, rotation=turn, radius_top=size[1])
+        elif shape == "P":
+            obj = kit._prism(name, *size, where, mat, col)
+            obj.parent = parent
+        else:
+            obj = kit.create_sphere(name, size, where, mat, col, segs=16, rings=10, parent=parent)
+        if metres:
+            import town_realism
+            town_realism._uv(obj, metres)
+        made.append((obj, glow))
+    return made
+
+
 BIG_PARTS = {
     "bell": [("B", (0.2, 0.2, 5.5), (sx * 1.35, sy * 0.95, 2.75), DARK) for sx in (-1, 1) for sy in (-1, 1)]
             + [("B", (3.0, 2.2, 0.16), (0, 0, 1.98), WOOD), ("B", (2.9, 0.18, 0.2), (0, -0.3, 5.1), DARK), ("B", (3.1, 2.3, 0.14), (0, 0, 5.55), WOOD),
@@ -60,13 +123,19 @@ BIG_PARTS = {
             + [("B", (0.14, 0.14, 2.0), (sx * 0.85, 0, 1.6), DARK) for sx in (-1, 1)]
             + [("C", (0.07, 0.07, 1.8), (0, 0, 2.1), WOOD, (0, 1.571, 0)), ("B", (0.04, 0.04, 0.75), (0, 0, 1.75), PAPER), ("C", (0.17, 0.22, 0.32), (0, 0, 1.3), WOOD),
                ("B", (1.35, 1.3, 0.09), (-0.55, 0, 2.85), RED, (0, -0.62, 0)), ("B", (1.35, 1.3, 0.09), (0.55, 0, 2.85), RED, (0, 0.62, 0))],
-    "gate": [("B", (0.8, 0.8, 4.0), (sx * 2.15, 0, 2.0), STONE) for sx in (-1, 1)] + [("B", (1.0, 1.0, 0.25), (sx * 2.15, 0, 4.1), "#77746E") for sx in (-1, 1)]
-            + [("B", (5.1, 0.5, 0.45), (0, 0, 4.4), STONE)],
+    "gate": [("B", (0.8, 0.8, 4.0), (sx * 2.15, 0, 2.0), "@stone") for sx in (-1, 1)] + [("B", (1.0, 1.0, 0.25), (sx * 2.15, 0, 4.1), "#77746E") for sx in (-1, 1)]
+            + [("B", (5.1, 0.5, 0.45), (0, 0, 4.4), "@stone")]
+            # the town wall it opens through, running off past both edges of the frame
+            + [("B", (4.6, 0.6, 3.1), (sx * 4.8, 0.05, 1.55), "@stone") for sx in (-1, 1)] + [("B", (4.6, 0.8, 0.18), (sx * 4.8, 0.05, 3.15), "#77746E") for sx in (-1, 1)]
+            + [("B", (0.55, 0.62, 0.5), (sx * (2.95 + i * 0.95), 0.05, 3.45), "@stone") for sx in (-1, 1) for i in range(5)],
     "gate.leaf": [("B", (0.09, 0.09, 3.5), (0.12 + i * 0.3, 0, 1.8), IRON) for i in range(6)] + [("B", (1.68, 0.1, 0.13), (0.87, 0, z), IRON) for z in (0.4, 1.9, 3.3)],
-    "door": [("B", (0.2, 0.3, 2.9), (sx * 0.75, 0, 1.45), DARK) for sx in (-1, 1)] + [("B", (1.9, 0.34, 0.24), (0, 0, 2.95), DARK), ("B", (1.9, 0.5, 0.08), (0, 0, 0.04), STONE)],
+    "door": [*FRAME, *HOUSE],
+    "house": [*FRAME, *HOUSE],
     "door.leaf": [("B", (1.28, 0.12, 2.7), (0.65, 0, 1.45), "#9C5F2E"), ("B", (1.3, 0.15, 0.12), (0.65, 0, 0.6), IRON), ("B", (1.3, 0.15, 0.12), (0.65, 0, 2.3), IRON), ("S", 0.09, (1.1, -0.12, 1.35), GOLD)],
-    "barn": [("B", (1.5, 0.3, 4.2), (sx * 2.2, 0, 2.1), "#9E3B2E") for sx in (-1, 1)] + [("B", (6.0, 0.3, 1.2), (0, 0, 4.1), "#9E3B2E"), ("B", (3.1, 0.34, 0.16), (0, 0, 3.52), "#F4F1EA"),
-             ("B", (3.9, 0.9, 0.16), (-1.65, 0, 5.3), DARK, (0, -0.45, 0)), ("B", (3.9, 0.9, 0.16), (1.65, 0, 5.3), DARK, (0, 0.45, 0)), ("B", (2.9, 0.1, 3.4), (0, 1.9, 1.7), "#2A1B12"),
+    "barn": [("B", (1.5, 0.3, 4.2), (sx * 2.2, 0, 2.1), "@barnred") for sx in (-1, 1)] + [("B", (6.0, 0.3, 1.2), (0, 0, 4.1), "@barnred"), ("B", (3.1, 0.34, 0.16), (0, 0, 3.52), "#F4F1EA"),
+             ("B", (3.9, 5.2, 0.16), (-1.65, 2.0, 5.35), "@roof2", (0, -0.45, 0)), ("B", (3.9, 5.2, 0.16), (1.65, 2.0, 5.35), "@roof2", (0, 0.45, 0)), ("B", (2.9, 0.1, 3.4), (0, 1.9, 1.7), "#2A1B12"),
+             ("B", (0.3, 4.4, 4.6), (-2.82, 2.1, 2.3), "@barnred"), ("B", (0.3, 4.4, 4.6), (2.82, 2.1, 2.3), "@barnred"), ("B", (5.9, 0.3, 4.6), (0, 4.2, 2.3), "@barnred"), ("P", (5.9, 4.3, 1.42), (0, 2.1, 4.65), "@barnred"),
+             ("B", (1.0, 0.1, 0.9), (0, -0.18, 4.95), DARK), ("B", (1.25, 0.08, 0.1), (0, -0.22, 4.95), "#F4F1EA", (0, 0.73, 0)), ("B", (1.25, 0.08, 0.1), (0, -0.22, 4.95), "#F4F1EA", (0, -0.73, 0)),
              ("B", (2.2, 0.7, 0.9), (0, 0.8, 0.45), "#D9B35B")],
     "barn.leaf": [("B", (1.42, 0.12, 3.4), (0.72, 0, 1.72), "#B5483A"), ("B", (1.42, 0.16, 0.14), (0.72, 0, 0.15), "#F4F1EA"), ("B", (1.42, 0.16, 0.14), (0.72, 0, 3.3), "#F4F1EA"), ("B", (0.14, 0.16, 3.4), (0.72, 0, 1.72), "#F4F1EA", (0, 0.38, 0))],
     "lantern": [("C", (0.07, 0.09, 2.5), (0.25, 0, 1.25), DARK), ("B", (0.6, 0.09, 0.09), (0, 0, 2.5), DARK), ("B", (0.5, 0.5, 0.1), (-0.2, 0, 2.3), IRON), ("B", (0.5, 0.5, 0.1), (-0.2, 0, 1.66), IRON)]
@@ -80,7 +149,7 @@ BIG_PARTS = {
     "statue": [("B", (1.1, 1.1, 0.7), (0, 0, 0.35), "#77746E"), ("B", (0.7, 0.4, 0.9), (0, 0, 1.95), STONE), ("B", (0.3, 0.36, 0.85), (-0.18, 0, 1.1), STONE), ("B", (0.3, 0.36, 0.85), (0.18, 0, 1.1), STONE), ("B", (0.5, 0.48, 0.5), (0, 0, 2.68), STONE),
                ("B", (0.24, 0.28, 0.9), (-0.5, 0, 1.95), STONE), ("B", (0.24, 0.28, 0.9), (0.5, -0.2, 2.1), STONE, (-0.9, 0, 0))],
     "grave": [("B", (1.0, 0.25, 1.3), (0, 0, 0.65), STONE), ("C", (0.5, 0.5, 0.25), (0, 0, 1.3), STONE, (1.571, 0, 0)), ("B", (0.12, 0.05, 0.6), (0, -0.14, 1.05), DARK), ("B", (0.4, 0.05, 0.12), (0, -0.14, 1.15), DARK), ("B", (1.1, 1.5, 0.16), (0, -0.8, 0.06), "#6B4A2F")],
-    "ladder": [("B", (0.11, 0.11, 3.6), (sx * 0.38, 0, 1.8), WOOD) for sx in (-1, 1)] + [("B", (0.75, 0.09, 0.09), (0, 0, 0.35 + i * 0.42), WOOD) for i in range(8)] + [("B", (2.0, 0.3, 3.4), (0, 0.35, 1.7), STONE)],
+    "ladder": [("B", (0.11, 0.11, 3.6), (sx * 0.38, 0, 1.8), WOOD) for sx in (-1, 1)] + [("B", (0.75, 0.09, 0.09), (0, 0, 0.35 + i * 0.42), WOOD) for i in range(8)] + [("B", (4.6, 0.4, 3.4), (0, 0.4, 1.7), "@stone"), ("B", (4.7, 0.6, 0.16), (0, 0.4, 3.45), "#77746E")] + [("B", (0.5, 0.42, 0.42), (-1.9 + i * 0.95, 0.4, 3.72), "@stone") for i in range(5)],
     "table": [("B", (1.9, 1.0, 0.14), (0, 0, 1.0), WOOD)] + [("B", (0.14, 0.14, 0.95), (sx * 0.8, sy * 0.38, 0.48), DARK) for sx in (-1, 1) for sy in (-1, 1)] + [("C", (0.12, 0.14, 0.26), (-0.5, 0, 1.2), IRON), ("C", (0.3, 0.24, 0.08), (0.3, 0, 1.11), PAPER)],
     "bonfire": [("C", (0.1, 0.1, 1.3), (0, 0, 0.18), DARK, (1.571, 0, a)) for a in (0, 1.05, 2.1)] + [("C", (0.48, 0.0, 1.3), (0, 0, 0.9), "#FF7A1A*"), ("C", (0.3, 0.0, 0.95), (0.05, -0.22, 0.75), "#FFD04A*")]
                + [("S", 0.17, (0.75 * math.cos(i * 0.785), 0.75 * math.sin(i * 0.785), 0.08), STONE) for i in range(8)],
@@ -96,6 +165,13 @@ BIG_PARTS = {
     "crate": [("B", (0.8, 0.8, 0.85), (0, 0, 0.43), WOOD), ("B", (0.84, 0.84, 0.1), (0, 0, 0.1), DARK), ("B", (0.84, 0.84, 0.1), (0, 0, 0.8), DARK)],
 }
 SPEC = {**SMALL_PARTS, **BIG_PARTS}
+
+
+# How much of each building the camera must hold: (metres either side of its opening, height).
+WIDE = {"barn": (2.9, 4.7), "gate": (3.1, 4.7), "door": (2.0, 3.6), "house": (1.9, 3.6), "ladder": (1.1, 3.6)}
+# What a burning thing throws on its surroundings: reach in metres, strength, colour.
+LAMPS = {"lantern": (3.4, 0.85), "torch": (3.6, 0.95), "candle": (2.4, 0.75), "bonfire": (5.5, 1.0)}
+WARM = (1.0, 0.72, 0.38)
 
 
 class Stage:
@@ -117,29 +193,36 @@ class Stage:
                 self._add("ice", self.spots["people"][mv["who"]])
 
     def _build(self, spec: str, parent, owner: str):
-        for i, part in enumerate(SPEC[spec]):
-            shape, size, at, colour = part[:4]
-            turn = part[4] if len(part) > 4 else (0.0, 0.0, 0.0)
-            glow = colour.endswith("*")
-            mat = self.kit.make_mat(f"stage_{colour.strip('#*')}{'_glow' if glow else ''}", colour.rstrip("*"),
-                                    roughness=0.6, emission=2.0 if glow else 0.0, pattern="solid")
-            name = f"{self.tag}_{spec}_{i}"
-            if shape == "B":
-                obj = self.kit.create_box(name, size, at, mat, self.col, bevel=min(0.03, min(size) * 0.25), parent=parent, rotation=turn)
-            elif shape == "C":
-                obj = self.kit.create_cylinder(name, size[0], size[2], at, mat, self.col, segs=18, parent=parent, rotation=turn, radius_top=size[1])
-            else:
-                obj = self.kit.create_sphere(name, size, at, mat, self.col, segs=16, rings=10, parent=parent)
+        for obj, glow in build_parts(self.kit, SPEC[spec], self.col, f"{self.tag}_{spec}", parent):
             self.owned.setdefault(owner, set()).add(obj.name)
             if glow:
                 self.glow.setdefault(owner, []).append(obj)
+
+    def _write(self, name: str, root):
+        """Put the story's words on the paper or the sign, in place of the scribbles."""
+        for n in sorted(self.owned[name]):
+            if any(n.endswith(f"_{i}") for i in ((3, 4, 5) if name == "scroll" else (2, 3, 4))):
+                bpy.data.objects.remove(bpy.data.objects[n], do_unlink=True)
+                self.owned[name].discard(n)
+        wide, high, mid = (0.54, 0.5, (0, -0.022, 0.32)) if name == "scroll" else (1.36, 0.68, (0, -0.17, 1.9))
+        words = self.shot["words"].upper()
+        lines = min((textwrap.wrap(words, n) for n in range(6, 30)), key=lambda w: max(max(map(len, w)) * 0.66 / wide, len(w) / high))
+        font = bpy.data.curves.new(f"{self.tag}_words_{name}", "FONT")
+        font.body, font.align_x, font.align_y = "\n".join(lines), "CENTER", "CENTER"
+        font.size = min(wide / (max(map(len, lines)) * 0.66), high / len(lines))
+        font.offset = 0.008 * font.size  # a little bolder
+        font.materials.append(self.kit.make_mat("stage_ink", "#2A1A12" if name == "scroll" else PAPER, roughness=0.9, pattern="solid"))
+        obj = bpy.data.objects.new(font.name, font)
+        self.col.objects.link(obj)
+        obj.parent, obj.location, obj.rotation_euler = root, mid, (math.pi / 2, 0.0, 0.0)
+        self.owned[name].add(obj.name)
 
     def _add(self, name: str, at):
         root = self.kit.create_empty(f"{self.tag}_{name}", tuple(self.origin + Vector(at)), col=self.col)
         self.roots[name] = root
         self._build(name, root, name)
         pivots = {"bell": [("bell.swing", (-0.45, -0.3, 5.0), 0)], "gate": [("gate.leaf", (-1.74, 0, 0), 0), ("gate.leaf", (1.74, 0, 0), 180)],
-                  "door": [("door.leaf", (-0.65, 0, 0), 0)], "barn": [("barn.leaf", (-1.45, -0.1, 0), 0), ("barn.leaf", (1.45, -0.1, 0), 180)],
+                  "door": [("door.leaf", (-0.65, 0, 0), 0)], "house": [("door.leaf", (-0.65, 0, 0), 0)], "barn": [("barn.leaf", (-1.45, -0.1, 0), 0), ("barn.leaf", (1.45, -0.1, 0), 180)],
                   "chest": [("chest.lid", (0, 0.39, 0.6), 0)]}.get(name, [])
         for n, (spec, where, turn) in enumerate(pivots):
             pivot = self.kit.create_empty(f"{self.tag}_{spec}_{n}", where, col=self.col, parent=root)
@@ -152,6 +235,10 @@ class Stage:
                 obj = self.kit.create_box(f"{self.tag}_lamp_{lit}", (0.34, 0.34, 0.5), (-0.2, 0, 1.98), mat, self.col, parent=root)
                 self.owned[name].add(obj.name)
                 self.flames.append((lit, obj))
+        if name in ("scroll", "signpost") and self.shot.get("words"):
+            self._write(name, root)
+        if name in staging.SMALL and abs(at[2]) > 0.01:  # pinned to something: big enough to read
+            root.scale = (1.5,) * 3
         if name in staging.SMALL:
             crate = self.kit.create_empty(f"{self.tag}_crate_{name}", tuple(self.origin + Vector(at)), col=self.col)
             self._build("crate", crate, f"crate {name}")
@@ -220,6 +307,16 @@ class Stage:
                     obj.hide_render = obj.hide_viewport = not state["lit"]
         bpy.context.view_layer.update()
 
+    def lamps(self, t: float, dur: float) -> list:
+        """Everything burning at time t: (place, reach, strength, colour)."""
+        out = []
+        for name, (reach, strength) in LAMPS.items():
+            if name not in self.roots or not staging.thing_state(self.shot, name, t, dur)["lit"]:
+                continue
+            at = self.roots[name].matrix_world @ Vector((-0.2, -0.2, 1.98)) if name == "lantern" else self.glow[name][0].matrix_world.translation
+            out.append((at, reach, strength * (1.0 + 0.06 * math.sin(t * 17.0) * math.sin(t * 7.3)), WARM))
+        return out
+
     def _show(self, owner: str, on: bool):
         for n in self.owned.get(owner, ()):
             obj = bpy.data.objects.get(n)
@@ -231,10 +328,10 @@ class Stage:
         if name == "bell":
             pivot = self.parts[name][0][0]
             return [pivot.matrix_world @ Vector(p) for p in ((0, -0.45, -0.7), (-0.4, -0.3, -1.0), (0.4, -0.3, -1.0), (0, -0.3, -0.3))]
-        pts = []
+        pts, mid = [], self.roots[name].matrix_world.translation
         for n in self.owned[name]:
             obj = bpy.data.objects.get(n)
-            if obj and not obj.hide_render:
+            if obj and not obj.hide_render and (name not in WIDE or abs(obj.matrix_world.translation.x - mid.x) < WIDE[name][0]):
                 pts.append(obj.matrix_world.translation.copy())
         return pts
 
@@ -248,9 +345,9 @@ class Stage:
             obj = bpy.data.objects.get(n)
             if obj and not obj.hide_render:
                 pts += [obj.matrix_world @ Vector(c) for c in obj.bound_box]
-        if name in ("barn", "gate"):  # the opening matters, the walls can run out of frame
-            mid = self.roots[name].matrix_world.translation
-            pts = [p for p in pts if abs(p.x - mid.x) < 1.9 and p.z - mid.z < 4.0]
+        if name in WIDE:  # the opening matters, the walls can run out of frame
+            mid, (wide, high) = self.roots[name].matrix_world.translation, WIDE[name]
+            pts = [p for p in pts if abs(p.x - mid.x) < wide and p.z - mid.z < high]
         return pts
 
     def remove(self):

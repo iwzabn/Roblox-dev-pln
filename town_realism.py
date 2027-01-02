@@ -10,7 +10,7 @@ import random
 
 import numpy as np
 
-SIZE = 512
+SIZE = int(os.getenv("TOWN_TEXTURE", "1024"))  # pixels per surface: cobbles fill a 1080p frame
 HAZE = np.array([186, 199, 214], np.float32)
 
 
@@ -55,7 +55,7 @@ def _blocks(rng, rows, cols, gap, colour, vary):
     tone = rng.random((rows, cols)).astype(np.float32)[row % rows, col % cols]
     edge = np.minimum(np.minimum(fx, 1 - fx) / cols, np.minimum(fy, 1 - fy) / rows) * rows
     bevel = np.clip((edge - gap) / 0.16, 0, 1)
-    grain = _fbm(SIZE, SIZE, 32, rng) - 0.5
+    grain = _fbm(SIZE, SIZE, 32, rng, 5) - 0.5
     shade = (1 - vary / 2 + vary * tone + grain * 0.35) * (0.45 + 0.55 * bevel)
     return _tint(colour, shade)
 
@@ -92,7 +92,7 @@ SKIES = {  # top, middle, horizon
     "morning": ((108, 150, 205), (196, 208, 232), (255, 214, 190)),
     "day": ((62, 112, 186), (140, 184, 226), (244, 208, 170)),
     "sunset": ((70, 70, 140), (214, 118, 128), (255, 178, 90)),
-    "night": ((24, 34, 82), (52, 70, 128), (112, 124, 170)),
+    "night": ((34, 50, 122), (78, 106, 186), (150, 172, 226)),
 }
 
 

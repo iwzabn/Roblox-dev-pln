@@ -20,7 +20,8 @@ BIG = {
     "gate": r"gates?",
     "door": r"doors?|doorway|doorstep",
     "barn": r"barns?",
-    "lantern": r"lanterns?|lamps?|street ?lights?",
+    "lantern": r"lanterns?|lamps?|street ?lights?|lights(?= (?:all )?(?:went|go|goes|died|die|dying|turn|turned|flickered|blinked)\b)",
+    "house": r"houses?|cottages?|huts?|cabins?",
     "tree": r"trees?|oak",
     "cart": r"carts?|wagons?",
     "barrel": r"barrels?",
@@ -70,7 +71,7 @@ SMALL = {
 }
 THINGS = {**BIG, **SMALL}
 # Needs open sky or a street to stand in.
-OUTDOOR = {"bell", "well", "gate", "tree", "cart", "barn", "grave", "statue", "scarecrow", "bonfire"}
+OUTDOOR = {"door", "house", "bell", "well", "gate", "tree", "cart", "barn", "grave", "statue", "scarecrow", "bonfire"}
 
 DOES = {
     # needs a second person
@@ -85,7 +86,7 @@ DOES = {
     "strike": r"strikes?|struck|hit(?:s|ting)?|rang|rings?|bang(?:ed|s)?",
     "close": r"slam(?:med|s|ming)?|shut(?:s|ting)?|clos(?:ed|es|ing)|lock(?:ed|s|ing)?",
     "open": r"open(?:ed|s|ing)?|burst|unlock(?:ed|s)?",
-    "die": r"die(?:s|d)?|dying|(?:go|goes|went|blink(?:ed|s)?|flicker(?:ed|s)?) (?:out|dark)",
+    "die": r"die(?:s|d)?|dying|(?:go|goes|went|burn(?:ed|s|t)?|bl[eo]w|snuff(?:ed|s)?|turn(?:ed|s)?|blink(?:ed|s)?|flicker(?:ed|s)?) (?:out|off|dark|black)",
     "break": r"broke|breaks?|smash(?:ed|es)?|shatter(?:ed|s)?|crack(?:ed|s)?|destroy(?:ed|s)?",
     "grab": r"grab(?:bed|s|bing)?|tak(?:es|e|ing)|took|pick(?:ed|s)? up|snatch(?:ed|es)?|stole|steals?|found|finds?|"
             r"h[eo]ld(?:s|ing)?|carr(?:y|ied|ies|ying)|lift(?:ed|s)?|rais(?:ed|es)|pull(?:ed|s)?|dr[ae]w(?:s)?|clutch(?:ed|es)?|wield(?:ed|s)?",
@@ -139,6 +140,7 @@ NAMES = {
 MALE = {"ZANE", "JAKE", "VEX", "DOC", "TITAN"}
 SCALE = {"TITAN": 3.05, "ENTITY": 1.32}
 ROLES = {"ZANE": "MAIN", "JAKE": "BESTFRIEND", "MAYA": "CRUSH", "VEX": "RIVAL", "DOC": "MENTOR"}
+EYES = ("red", "green", "blue", "yellow", "white", "golden", "orange", "purple")
 MAX_THINGS = 3
 MAX_PEOPLE = 4
 
@@ -157,6 +159,8 @@ def things_in(text: str, every: bool = False) -> list[tuple[int, str]]:
             if name == "well" and (before[0] not in ("the", "a", "old", "village", "that", "this", "dark", "deep", "stone", "into", "town's")
                                    or after[0].strip(",.!?") in ("known", "done", "enough", "as")):
                 continue  # "as well", "very well"
+            if name == "house" and re.search(r"\b(?:in|inside|into|from|at|left|leaves|entered|enters|of)\s+(?:\w+\s+){0,2}$", low[:m.start()]):
+                continue  # somebody indoors, not a house seen from the street
             if name == "tree" and m.group() == "oak" and after[0].startswith(("door", "table", "chest", "barrel")):
                 continue
             if name == "stone" and after[0].strip(",.!?") in THINGS_WORDS:
@@ -322,7 +326,7 @@ def _unshowable(text: str) -> list[str]:
     return sorted({m.group() for pat in (NO_MODEL, NO_MOVE) for m in _find(pat, text.lower())})
 
 
-def problems(shots: list[dict]) -> list[str]:
+def problems(shots: list[dict], blank_ok: bool = False) -> list[str]:
     """The gate. One line for everything said but not shown; an empty list means go."""
     out = []
     for i, shot in enumerate(shots, start=1):
@@ -344,6 +348,8 @@ def problems(shots: list[dict]) -> list[str]:
             for k in ("who", "to"):
                 if mv.get(k) and mv[k] not in cast:
                     out.append(f"{where}: {mv[k]} is needed for '{mv['do']}' but not on screen")
+        if has_paper(shot) and not shot.get("words") and not blank_ok and not any(has_paper(s) and s.get("words") for s in shots[:i]):
+            out.append(f"{where}: the paper is blank, so set insert=note and put what it says in insert_text")
         declared = [str(w).lower().strip() for w in shot.get("physical_things") or []]
         known = {**{w: 1 for w in NAMES}, "street": 1, "village": 1, "town": 1, "house": 1, "cottage": 1, "houses": 1}
         extra = [w for w in declared if w and not any(re.search(rf"\b(?:{p})\b", w) for p in THINGS.values())
@@ -369,7 +375,13 @@ def stage_shot(shot: dict, outdoor_room: str, players: dict | None = None) -> No
     show = [n for _, n in things]
     show += [n for n in shot.get("show") or [] if n in THINGS and n not in show]
     show += [mv["thing"] for mv in moves if mv.get("thing") and mv["thing"] not in show]
+    if "door" in show or "barn" in show:  # the door already comes with its house
+        show = [n for n in show if n != "house"]
     show = list(dict.fromkeys(show))[:MAX_THINGS]
+    eyes = re.search(rf"\b({'|'.join(EYES)})\b(?: \w+)? eyes\b|\beyes (?:\w+ )?({'|'.join(EYES)})\b", text.lower())
+    if eyes:
+        owner = next((c for at, c, _ in reversed(people) if at < eyes.start()), None)
+        shot["eye_glow"] = {"who": owner, "colour": eyes.group(1) or eyes.group(2)} if owner else None
 
     named = list(dict.fromkeys([c for _, c, sure in people if sure] + [mv[k] for mv in moves for k in ("who", "to") if mv.get(k)]))
     physical = show or [mv for mv in moves if mv["do"] != "smile"] or [c for c in named if c in ("TITAN", "ENTITY")]
@@ -402,7 +414,10 @@ def stage_shot(shot: dict, outdoor_room: str, players: dict | None = None) -> No
         # A full-screen note or clock would cover the action: keep its words as a badge.
         covers = [n for n in show if n not in ("scroll", "clock")] or [mv for mv in moves if mv["do"] not in ("read", "point")]
         if covers:
-            shot["badge"] = shot.get("badge") or str(shot.get("insert_text", ""))[:24].strip()
+            if shot["insert"] == "note":
+                shot["words"] = str(shot.get("insert_text", "")).strip()
+            else:
+                shot["badge"] = shot.get("badge") or str(shot.get("insert_text", ""))[:24].strip()
             shot["insert"] = shot["insert_text"] = ""
         else:
             shot["stage"] = {"things": show, "moves": moves}
@@ -423,6 +438,60 @@ def stage_shot(shot: dict, outdoor_room: str, players: dict | None = None) -> No
 def stage_story(shots: list[dict], outdoor_room: str = "medieval_town", players: dict | None = None) -> None:
     for shot in shots:
         stage_shot(shot, outdoor_room, players)
+    give_words(shots)
+
+
+_MAP = r"\bmaps?\b"
+_QUOTE = re.compile(r"[\"\u201c]([^\"\u201d]{3,80})[\"\u201d]")
+_READS = re.compile(r"^(?:rule \w+|(?:it|the (?:note|letter|scroll|parchment|message|paper|sign)) (?:said|says|read|reads))\s*[:,]?\s+(.{3,80})$", re.I)
+
+
+def has_paper(shot: dict) -> bool:
+    """A paper or sign is in view, so the viewer will want to read it."""
+    return bool({"scroll", "signpost"} & set((shot.get("stage") or {}).get("things", []))) and not re.search(_MAP, shot.get("text", "").lower())
+
+
+def give_words(shots: list[dict]) -> None:
+    """Decide what each paper says: its own insert_text, a quote in the line, or what the next lines read out."""
+    told = ""
+    for i, shot in enumerate(shots):
+        own = str(shot.get("words") or "").strip()
+        if not own and shot.get("insert") == "note":
+            own = str(shot.get("insert_text") or "").strip()
+        if has_paper(shot) and not own:
+            quote = _QUOTE.search(shot["text"])
+            own = quote.group(1) if quote else ""
+            for later in shots[i + 1:i + 3]:
+                said = _READS.match(later["text"].strip())
+                own = own or str(later.get("words") or "").strip() or (later.get("insert") == "note" and str(later.get("insert_text") or "").strip()) or (said.group(1) if said else "")
+        own = own.strip(" .\"'")[:80]
+        if own and own.lower() == told and not has_paper(shot) and not shot.get("insert"):
+            own = ""  # the viewer has just read it
+        shot["words"] = own
+        told = own.lower() or told
+
+
+def words_time(shot: dict, dur: float) -> tuple[float, float]:
+    """Second at which the paper comes up close, and the second by which everyone has read it."""
+    moves = (shot.get("stage") or {}).get("moves", [])
+    paper = [mv for mv in moves if mv.get("thing") in ("scroll", "signpost")]
+    at = next((at for at, n in things_in(shot["text"]) if n in ("scroll", "signpost")), 0) / max(1, len(shot["text"]))
+    up = max([clock({"at": at}, dur) + 0.25] + [clock(mv, dur) + 0.75 for mv in (paper if has_paper(shot) else moves)])
+    return up, up + 0.8 + 0.34 * len(shot["words"].split())
+
+
+DARK = (r"(?:lights|lanterns?|lamps?)\b.{0,24}\b(?:di(?:e|es|ed)|(?:went|go|goes|turned|turn|blew|flickered|blinked|burned) (?:out|off|dark|black))|"
+        r"(?:everything|town|village|street|world|sky) (?:\w+ )?(?:went|goes|turned|fell) (?:dark|black)|darkness (?:fell|falls)|blackout|pitch[- ]black")
+
+
+def lights_out(shot: dict) -> float | None:
+    """How far into the line the village lights die, or None when they stay on."""
+    die = next((mv for mv in (shot.get("stage") or {}).get("moves", []) if mv["do"] == "die" and mv.get("thing") == "lantern"), None)
+    if die:
+        return die["at"]
+    low = shot.get("text", "").lower()
+    said = next(iter(_find(DARK, low)), None)
+    return None if said is None or re.search(_NOT, low[:said.start()]) or re.search(r"\b(?:not|never|no)\b|n't", said.group()) else round(said.start() / max(1, len(low)), 3)
 
 
 PROMPT = (
@@ -431,6 +500,8 @@ PROMPT = (
     "No animals, vehicles, castles, rivers or bridges. At most two things and two actions per line. "
     "Say who does it and to whom by name ('Vex shoved Zane'). Put the actors in cast. In physical_things list every physical "
     "object the line names, one or two words each. "
+    "When a line shows a note, letter, scroll, parchment or sign, set insert=note and put its exact words in insert_text, at most "
+    "8 words: the viewer reads them on screen. Start the story by day; when the lanterns die it turns to night until a line says morning or sunlight. "
 )
 
 
@@ -455,17 +526,22 @@ def layout(shot: dict) -> dict:
     travels = any(mv["do"] in ("run", "chase", "walk") for mv in moves)
     if giants and "bell" in things:
         people[giants[0]] = (2.4, 6.5, 0.0)
+    if giants and "house" in things:  # in the gap beside it, not behind it
+        people[giants[0]] = (-1.5, 6.5, 0.0)
     edge = max([abs(p[0]) for c, p in people.items() if c in small_folk] + [0.0])
     places, side = {}, 1
     for name in things:
         if name == "bell":
             places[name] = (-2.6, 3.6, 0.0) if travels or giants else (0.0, 2.6, 0.0)
+        elif name == "house":  # beside the street, with its door and windows facing us
+            places[name] = (side * (3.3 if travels or giants else 2.2), 4.2 if travels or giants else 2.6, 0.0)
+            side = -side
         elif name in ("gate", "barn", "tree"):
             aside = {"tree": 1.6 * side, "barn": 0.0 if any(mv.get("thing") == "barn" or mv["do"] in ("kick", "open", "close") for mv in moves) else 2.6}.get(name, 0.0)  # not hidden behind whoever stands there
             places[name] = (aside, 3.0, 0.0)
         else:
             reach = {"door": 1.5, "well": 1.75, "cart": 1.9, "table": 1.6, "ladder": 1.3}.get(name, 1.25)
-            places[name] = (side * (edge + reach), 0.5 if name in BIG else 0.0, 0.0)
+            places[name] = (side * (edge + reach), 1.3 if name == "door" else 0.5 if name in BIG else 0.0, 0.0)
             side = -side
     wall = next((n for n in things if n in BIG), None)
     if wall and re.search(r"\b(?:nailed|pinned|stuck|tied|attached|hung|hanging|carved|written)\b", shot.get("text", "")):
@@ -578,7 +654,8 @@ def actor(shot: dict, spots: dict, who: str, t: float, dur: float) -> dict:
             s["tilt"] = 0.22 * ease((k + 0.3) / 0.4)
             s["act"] = "peek"
         elif me and do == "knock" and thing:
-            s["pos"][0], s["rot"] = thing[0] - (1.15 if thing[0] > x else -1.15), toward(thing, 0.75)
+            s["pos"][0], s["rot"] = thing[0] - (0.75 if thing[0] > x else -0.75), toward(thing, 1.6)
+            s["pos"][1] = thing[1] - 0.95
             s["act"] = "windup" if int(max(0.0, k) * 5) % 2 and k < 1.3 else "punch"
         elif me and do == "close" and mv.get("thing") == "door":  # standing in the doorway, gone once it shuts
             s["pos"][0], s["pos"][1] = thing[0], thing[1] + 0.75
@@ -661,11 +738,11 @@ def moments(shot: dict, dur: float) -> list[float]:
     return sorted({round(max(0.0, v), 2) for v in marks} | {round(dur * 0.1, 2), round(dur * 0.9, 2)})
 
 
-def fit_camera(points: list, faces: list, aspect: float, yaw_deg: float = 0.0, lens: float = 32.0):
+def fit_camera(points: list, faces: list, aspect: float, yaw_deg: float = 0.0, lens: float = 32.0, roof: float = 0.72):
     """Camera position, target and lens that hold every point in frame with faces above the captions."""
     half_w = 18.0 / lens
     half_h = half_w / aspect
-    top, low, face_low = (0.72, 0.94, 0.22) if aspect < 1 else (0.84, 0.94, 0.30)
+    top, low, face_low = (roof, 0.94, 0.22) if aspect < 1 else (0.84, 0.94, 0.30)
     xs, ys, zs = zip(*points)
     mx, my = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
     a = math.radians(yaw_deg)

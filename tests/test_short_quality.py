@@ -54,7 +54,21 @@ def test_wide_title_stays_centred():
 def test_shorts_preset_is_full_hd_vertical():
     cfg = me.resolve_render_config(me.parse_args(["--aspect", "9:16", "--preset", "shorts"]))
     assert me.OUT_RES_PRESETS[cfg["out_res"]] == (1080, 1920)
-    assert cfg["render_fps"] == 12
+    assert cfg["render_fps"] == 24  # every frame drawn, no blended ghosts
+
+
+def test_8k_preset_is_real_8k():
+    cfg = me.resolve_render_config(me.parse_args(["--aspect", "9:16", "--preset", "shorts8k"]))
+    assert me.OUT_RES_PRESETS[cfg["out_res"]] == (4320, 7680)
+
+
+def test_stretched_frames_stop_the_render(monkeypatch):
+    monkeypatch.setattr(me, "W", 4320)
+    monkeypatch.setattr(me, "H", 7680)
+    me.check_frame_shape((4320, 7680))
+    me.check_frame_shape((1080, 1920))
+    with pytest.raises(RuntimeError, match="4320x4320"):
+        me.check_frame_shape((4320, 4320))
 
 
 def test_finishing_frames_in_parallel_changes_nothing(tmp_path, monkeypatch):

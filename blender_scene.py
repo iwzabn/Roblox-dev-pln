@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import math
 from array import array
 import sys
@@ -3056,6 +3057,45 @@ def _prism(name, w, d, h, loc, mat, col):
     return link_obj(obj, col)
 
 
+VILLAGE_LAMPS = [(side * 3.33, y, 2.4) for y in (2.4, 9.6, 17.4, 24.5) for side in (-1, 1)]
+
+
+def light_village(on: bool) -> None:
+    """Windows and street lanterns glow, or go black."""
+    lit = bpy.data.materials.get("md_glass")
+    black = make_mat("unlit_glass", "#131A2B", roughness=0.3, pattern="solid")
+    old, new = (black, lit) if on else (lit, black)
+    if lit is not None and old.users:
+        old.user_remap(new)
+
+
+def moonlight(scene, cam, col) -> list:
+    """The moon painted on the sky (town_realism.sky_texture), when nothing stands in front of it."""
+    sky = next((o for o in col.objects if o.name.startswith("md_sky")), None)
+    pivot = bpy.data.objects.get(f"{col.name}_sky_pivot")
+    at = Vector((5.4, 51.5, 21.6))
+    if sky is None:
+        return []
+    if pivot is not None:
+        at = pivot.matrix_world @ at
+    start = cam.matrix_world.translation
+    ray = at - start
+    hit, _p, _n, _i, obj, _m = scene.ray_cast(bpy.context.evaluated_depsgraph_get(), start, ray.normalized(), distance=ray.length)
+    return [] if hit and not obj.name.startswith(("md_sky", "md_cloud")) else [(at, 8.0, 0.7, (0.60, 0.75, 1.0))]
+
+
+def lamps_in_frame(scene, cam, lamps: list) -> list:
+    """Lamps as the camera sees them, for nightlight.py: [x, y, reach, strength, r, g, b], sizes as a share of the width."""
+    from bpy_extras.object_utils import world_to_camera_view
+    bpy.context.view_layer.update()
+    out = []
+    for at, reach, strength, colour in lamps:
+        x, y, depth = world_to_camera_view(scene, cam, Vector(at))
+        size = reach * cam.data.lens / cam.data.sensor_width / max(0.1, depth)
+        out.append([round(v, 4) for v in (x, 1.0 - y, size, strength if depth > 0.4 else 0.0, *colour)])
+    return out
+
+
 # (side, y): the doors the "door_*" slots walk into.
 VILLAGE_DOORS = {"door_left": (-1, 4.0), "door_right": (1, 5.0),
                  "door_far_left": (-1, 12.0), "door_far_right": (1, 13.0),
@@ -3279,12 +3319,10 @@ def build_medieval_town():
         house(i, side, y, walls[i % 3], roofs[i % 3])
     house("barn_a", -1, 21.0, red, roofs[2], barn=True)
     house("barn_b", 1, 22.0, wood, roofs[0], barn=True)
-    for i, (x, y) in enumerate(((-7.5, 31.0), (-2.5, 38.0), (5.5, 34.0))):  # houses closing the far end
-        box(f"far_{i}", (4.6, 4.0, 3.2), (x, y, 1.6), walls[i])
-        roof(f"far_{i}", x, y, 3.2, 4.6, 4.0, 2.2, roofs[i])
-        box(f"far_door_{i}", (1.1, 0.1, 2.0), (x, y - 2.05, 1.0), wood)
-        for dx in (-1.4, 1.4):
-            box(f"far_win_{i}_{dx}", (0.8, 0.1, 0.8), (x + dx, y - 2.05, 1.9), glass)
+    for i, (x, y, k) in enumerate(((-4.5, 26.0, 1.25), (4.5, 27.0, 1.25), (0.0, 34.0, 1.35))):  # houses closing the far end
+        parts = stage_props.FRAME + stage_props.HOUSE + [(p[0], p[1], (p[2][0] - 0.65, *p[2][1:]), *p[3:]) for p in stage_props.BIG_PARTS["door.leaf"]]
+        stage_props.build_parts(sys.modules[__name__], parts, col, f"md_far_{i}", at=(x, y, 0.0), scale=k,
+                                swap={"@plaster0": f"@plaster{i}", "@roof0": f"@roof{i}"})
 
     # well, hay, crates, barrels, fences
     create_cylinder("md_well", 0.75, 0.8, (-4.4, 8.4, 0.4), stone, col, segs=14)
@@ -3306,11 +3344,6 @@ def build_medieval_town():
         create_cylinder(f"md_barrel_{i}", 0.36, 0.9, (x, y, 0.45), wood, col, segs=12)
         for j, z in enumerate((0.16, 0.74)):
             create_cylinder(f"md_hoop_{i}_{j}", 0.38, 0.07, (x, y, z), iron, col, segs=12)
-    for side in (-1, 1):
-        for i in range(18):
-            y = 25.5 + i * 0.8
-            box(f"fence_{side}_{i}", (0.1, 0.12, 0.9), (side * 4.4, y, 0.45), wood)
-        box(f"fence_rail_{side}", (0.07, 14.4, 0.1), (side * 4.4, 32.3, 0.65), wood)
 
     # greenery: trees between and behind the houses, shrubs and tufts by the road
     n = 0
@@ -3327,8 +3360,6 @@ def build_medieval_town():
             _instance(f"md_tuft_{side}_{i}", blades[i % 3], col, (x, y, 0.0), (0.17, 0.17, rng.uniform(0.18, 0.32)))
             if i % 7 == 0:
                 ball(f"wild_{side}_{i}", 0.06, (x, y, 0.27), blooms[i % 3])
-    for x, y, k in ((-4.7, 8.0, 0.9), (4.7, 9.0, 1.0), (-4.7, 16.2, 1.0), (4.7, 17.0, 0.9), (4.8, 1.5, 0.8)):
-        tree(n, x, y, k); n += 1
     for i in range(30):
         tree(n, -34.0 + i * 2.35, 43.0 + rng.uniform(-1.5, 2.5), rng.uniform(1.3, 2.0)); n += 1
 
@@ -4544,7 +4575,7 @@ def main():
 
     engine_choice = args.engine or manifest.get("engine", "workbench")
     width = safe_int(args.width if args.width is not None else manifest.get("width", 1280), 1280, 64, 7680)
-    height = safe_int(args.height if args.height is not None else manifest.get("height", 720), 720, 64, 4320)
+    height = safe_int(args.height if args.height is not None else manifest.get("height", 720), 720, 64, 7680)
     # Honor pre-scaled manifests (resolution_percentage=100) so we never double-scale.
     if args.scale is not None:
         scale_pct = safe_int(args.scale, 100, 25, 100)
@@ -4891,7 +4922,8 @@ def main():
                 for name in stage.spots["things"]:
                     points += [tuple(p) for p in stage.frame_points(name)]
             aspect = scene.render.resolution_x / scene.render.resolution_y
-            views = [(yaw, *stage_props.staging.fit_camera(points, faces, aspect, yaw)) for yaw in (0, 12, -12, 25, -25, 40, -40, 55, -55)]
+            roof = 0.64 if sh.get("badge") else 0.72  # room for the clock at the top
+            views = [(yaw, *stage_props.staging.fit_camera(points, faces, aspect, yaw, roof=roof)) for yaw in (0, 12, -12, 25, -25, 40, -40, 55, -55)]
             seen = [dict() for _ in views]
             for t in times:
                 states = act_out(t)
@@ -4910,7 +4942,10 @@ def main():
                         seen[v].setdefault(name, []).append(ok >= max(1, len(pts) // 4))
             def score(v):
                 never = sum(not any(r) for r in seen[v].values())
-                return never, sum(r.count(False) for r in seen[v].values()), abs(views[v][0])
+                return never, sum(r.count(False) for r in seen[v].values()), off_road[v] + abs(views[v][0] - (lean if plain else 0))
+            plain = rk == "medieval_town" and not set(stage.spots["things"]) & set(stage_props.WIDE)
+            off_road = [20.0 * (abs(v[1][0]) > 3.2) for v in views]  # not from among the flowers
+            lean = 20 if s_idx % 2 else -20  # turned a little, so a row of houses stands behind them
             best = min(range(len(views)), key=score)
             lost = [n for n, r in seen[best].items() if not any(r)] + [p for p in people if p not in seen[best]]
             if lost:
@@ -4924,6 +4959,18 @@ def main():
                 if o.name.startswith("md_cope_") or "well" in o.name:
                     o.hide_render = o.hide_viewport = bool(stage) and "well" in stage.spots["things"]
 
+        day_time, lamp_log = str(sh.get("time") or "day"), []
+        out_at = None if sh.get("lights_out") is None else stage_props.staging.clock({"at": sh["lights_out"]}, shot_len)
+        glow = sh.get("eye_glow") or {}
+        painted = []  # eyes recoloured for this line only
+        for a in active_rigs:
+            if str(a[2].get("id")) == glow.get("who"):
+                shade = {"red": "#FF2A1F", "green": "#3DFF6E", "blue": "#3DA5FF", "yellow": "#FFE14D", "white": "#FFFFFF",
+                         "golden": "#FFC83D", "orange": "#FF8A1F", "purple": "#B44CFF"}[glow["colour"]]
+                for o in a[1]["col"].all_objects:
+                    if re.search(r"_(?:eye|iris|blink)_", o.name) and o.type == "MESH" and o.data.materials:
+                        painted.append((o, o.data.materials[0]))
+                        o.data.materials[0] = make_mat(f"eyes_{glow['colour']}", shade, roughness=0.2, emission=6.0, pattern="solid")
         for f_idx in range(n_frames):
             t = f_idx / float(render_fps)
             u = f_idx / float(max(1, n_frames - 1))
@@ -4936,7 +4983,8 @@ def main():
             now, spk_i, focus_pt, group_pt, lead_size = staging(u)
             animate_set(room_cols[rk], s_idx * 3.0 + t)
             animate_doors(room_cols[rk], now)
-            day_time = str(sh.get("time") or "day")
+            village_lit = not sh.get("dark") and (out_at is None or t < out_at)
+            light_village(village_lit)
             animate_village(room_cols[rk], s_idx * 3.0 + t, day_time)
             if rk == "medieval_town" and f_idx == 0 and _USE_TEXTURES:
                 try:
@@ -5043,6 +5091,22 @@ def main():
             _apply_dof(cam_data, shot_cam, cpos, ctgt, cinematic=cinematic_mode)
             point_camera_at(cam_obj, cpos, ctgt, roll_deg=croll)
 
+            if day_time == "night":
+                lamps = stage.lamps(t, shot_len) if stage else []
+                if rk == "medieval_town" and village_lit:
+                    lamps += [(at, 2.6, 0.6, stage_props.WARM) for at in VILLAGE_LAMPS]
+                if rk == "medieval_town":
+                    bpy.context.view_layer.update()
+                    lamps += moonlight(scene, cam_obj, room_cols[rk])
+                if rk == "cottage":  # the fire in the hearth
+                    lamps.append(((0.0, 7.9, 0.9), 9.0, 0.6, stage_props.WARM))
+                for a in active_rigs:
+                    if a[1]["is_glow"]:
+                        head = a[1]["head"].matrix_world @ Vector((0.0, -0.35, 0.33))
+                        tone = (1.0, 0.16, 0.12) if glow.get("colour") == "red" else (0.3, 0.9, 1.0) if a[1]["char_id"] == "TITAN" else (0.75, 0.4, 1.0)
+                        lamps.append((head, 0.5 * a[1]["scale"], 0.9, tone))
+                lamp_log.append(lamps_in_frame(scene, cam_obj, lamps))
+
             # Workbench's cast shadows streak diagonally across the open village sky.
             if is_wb and rk == "medieval_town":
                 scene.display.shading.show_shadows = False
@@ -5074,6 +5138,10 @@ def main():
             if (f_idx + 1) % max(1, n_frames // 2) == 0 or f_idx == n_frames - 1:
                 log(f"  Shot {s_idx + 1}/{len(shots)} [{rk}/{cam_preset}] frame {f_idx + 1}/{n_frames}")
 
+        if lamp_log:
+            (frames_dir / "lamps.json").write_text(json.dumps(lamp_log))
+        for o, mat in painted:
+            o.data.materials[0] = mat
         if stage:
             stage.remove()
             for rig in cast_rigs.values():

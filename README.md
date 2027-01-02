@@ -341,7 +341,8 @@ fast     |  960x540 (75%) @  8 fps | AA=FXAA | JPEG q=88 | x264 veryfast crf=19
 balanced | 1024x576 (80%) @ 10 fps | AA=FXAA | JPEG q=92 | x264 medium crf=17
 sharp    | 1280x720 (100%) @ 12 fps | AA=5   | JPEG q=95 | x264 medium crf=16
 youtube  | 1920x1080 (100%) @ 12 fps | AA=8  | PNG q=95  | x264 medium crf=15
-shorts   | 1080x1920 (100%) @ 12 fps | AA=FXAA | JPEG q=95 | x264 medium crf=17
+shorts   | 1080x1920 (100%) @ 24 fps | AA=8  | JPEG q=95 | x264 medium crf=15
+shorts8k | 4320x7680 (100%) @ 24 fps | AA=FXAA | JPEG q=95 | x265 fast crf=21
 ```
 
 `youtube` is the upload grade: native 1080p, PNG frames, 8x MSAA, cross-blended
@@ -380,6 +381,18 @@ angle. `--allow-unshown` skips the script check. In a handwritten story file, a 
 can also ask for extras: `"show": ["bell"]` or
 `"moves": [{"do": "shove", "who": "VEX", "to": "ZANE"}]`. An unusual object that is
 not in the word lists can still slip through a handwritten story.
+
+**Night and lights:** when a line says the lanterns die or the lights go out, the village
+turns to night, windows and lamps go black, and only moonlight is left until a line says
+morning or sunlight (`nightlight.py`). Flashbacks keep their own daylight.
+
+**Papers can be read on mute:** a note, parchment or sign carries its words, and a large
+copy comes up long enough to read. Put the words in `insert_text` with `"insert": "note"`.
+Gemini stories with a blank paper are sent back; a handwritten story gets a note in the log.
+
+**8K:** `--preset shorts8k` draws 4320x7680, 16 times the pixels of `shorts`. It wants a
+big machine (16+ cores, 128 GB of memory and about 200 GB of free disk for a one-minute
+short), so the autopilot stays on `shorts`. YouTube Shorts tops out at 1080p.
 
 **Autopilot:** run the `shorts-autopilot` workflow with `max_hours=9` and it
 generates and renders shorts back to back until the budget is gone. GitHub ends
